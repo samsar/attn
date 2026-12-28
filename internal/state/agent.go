@@ -12,9 +12,7 @@ import (
 // conversations it is in. It includes agents the board no longer shows (done,
 // dropped or ended). The API adds the host's name.
 func (s *State) Agent(id string) (model.AgentDetail, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, err := s.followed(id)
+	a, err := s.readAgent(id)
 	if err != nil {
 		return model.AgentDetail{}, err
 	}
@@ -24,7 +22,10 @@ func (s *State) Agent(id string) (model.AgentDetail, error) {
 	if err != nil {
 		return model.AgentDetail{}, fmt.Errorf("read the conversations of %s: %w", id, err)
 	}
-	d := model.AgentDetail{Agent: s.leftView(a), Conversations: len(sessions)}
+	s.mu.RLock()
+	view := s.leftView(a)
+	s.mu.RUnlock()
+	d := model.AgentDetail{Agent: view, Conversations: len(sessions)}
 	if i := slices.IndexFunc(sessions, func(c store.Conversation) bool { return c.SessionID == a.rec.SessionID }); a.rec.SessionID != "" && i >= 0 {
 		d.Conversation = i + 1
 	}
@@ -34,9 +35,7 @@ func (s *State) Agent(id string) (model.AgentDetail, error) {
 // RunOf returns the key of agent id's live run, or ErrNotFound when attn
 // doesn't know the agent or its run has ended.
 func (s *State) RunOf(id string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, err := s.followed(id)
+	a, err := s.readAgent(id)
 	switch {
 	case err != nil:
 		return "", err
@@ -49,8 +48,8 @@ func (s *State) RunOf(id string) (string, error) {
 // AgentOfRun returns the agent whose live run has the given key, as clients
 // see it; ok is false when no followed agent has that run.
 func (s *State) AgentOfRun(key string) (model.Agent, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	_, a, ok := s.agentOfRun(key)
 	if !ok {
 		return model.Agent{}, false

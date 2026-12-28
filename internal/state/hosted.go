@@ -13,6 +13,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Hosted runs and their recovery. attn records each run it starts and judges
@@ -243,17 +244,31 @@ func (s *State) StartedOn(run, server string, now time.Time) {
 // goes on, or is stopped if skipped or being ended. An unlisted run has
 // ended if its server answered; otherwise it was lost once gone says its
 // server stopped, and its agent is resumed: on this Mac by itself, on
-// another host once you ask (u), its card saying so. gone is called with mu
-// held. It writes what it finds at once.
+// another host once you ask (u), its card saying so. gone is called without mu
+// held, at most once per distinct server. It writes what it finds at once.
 func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server string) (bool, error), now time.Time) Judged {
+	probed := map[string]goneResult{}
 	s.mu.Lock()
+	var starting map[string]store.Operation
+	for {
+		starting = make(map[string]store.Operation, len(s.resuming))
+		for _, op := range s.resuming {
+			starting[op.RunID] = op
+		}
+		need := s.serversToProbe(host, h, starting, probed)
+		if len(need) == 0 {
+			break
+		}
+		s.mu.Unlock()
+		for _, server := range need {
+			stopped, err := gone(server)
+			probed[server] = goneResult{stopped: stopped, err: err}
+		}
+		s.mu.Lock()
+	}
 	defer s.mu.Unlock()
 	looked := now // with its monotonic reading, which stands still while this Mac sleeps
 	now = stamp(now)
-	starting := map[string]store.Operation{}
-	for _, op := range s.resuming {
-		starting[op.RunID] = op
-	}
 	delete(s.unconfirmed, host)
 	delete(s.unshown, host)
 	if s.unanswered[serverOn(host, h.Server)] {
@@ -293,7 +308,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			// Whether its Claude is still exiting isn't observed yet (the
 			// daemon just started): judged once it is. Of a harness that is off
 			// no look will tell, so there it counts as ended.
-		case r.Ending && r.Server != "" && r.Server != h.Server && s.mayBeYours(r) && !s.serverGone(host, r.Server, gone):
+		case r.Ending && r.Server != "" && r.Server != h.Server && s.mayBeYours(r) && !s.serverGone(host, r.Server, probed[r.Server]):
 			// Its server runs but didn't answer, so its TUI may never have been
 			// stopped: judged, and stopped if it runs, once it answers.
 		case r.Ending && s.stillExits(r, looked):
@@ -312,7 +327,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			// answers, at a later poll, will tell whether it runs.
 		case resuming && (r.Server == "" || r.Server == h.Server):
 			exited = append(exited, op)
-		case resuming && !s.serverGone(host, r.Server, gone):
+		case resuming && !s.serverGone(host, r.Server, probed[r.Server]):
 			// Its server didn't answer but runs: every poll rejudges while a
 			// resume awaits Claude.
 		case resuming:
@@ -354,7 +369,7 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			// Lost, but the agent's process isn't observed yet (first poll
 			// failed) or is still ending: judged once it has, which signals
 			// judging again.
-		case !s.serverGone(host, r.Server, gone):
+		case !s.serverGone(host, r.Server, probed[r.Server]):
 			// Its server didn't answer but runs: judged again next poll.
 			s.unconfirmed[host] = true
 		case s.unlooked(r):
@@ -412,11 +427,53 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 // every host's: two machines may give their servers the same name.
 func serverOn(host, server string) string { return host + "\x00" + server }
 
+type goneResult struct {
+	stopped bool
+	err     error
+}
+
+// serversToProbe returns the distinct server names among host's live hosted
+// runs that JudgeHosting needs to probe via gone, excluding those already in
+// probed. Callers hold mu.
+func (s *State) serversToProbe(host string, h node.Hosting, starting map[string]store.Operation, probed map[string]goneResult) []string {
+	var need []string
+	add := func(server string) {
+		if server == "" {
+			return
+		}
+		if _, ok := probed[server]; ok || slices.Contains(need, server) {
+			return
+		}
+		need = append(need, server)
+	}
+	for _, r := range s.liveOn(host) {
+		op, resuming := starting[r.RunID]
+		switch {
+		case slices.Contains(h.Runs, r.RunID):
+		case r.Ending && (!s.polled || s.unlooked(r) && s.runsHarness(s.opts.NodeID, r.Harness)):
+		case r.Ending && r.Server != "" && r.Server != h.Server && s.mayBeYours(r):
+			add(r.Server)
+		case r.Ending:
+		case resuming && !s.awaiting[op.ID]:
+		case resuming && r.Server == "" && h.Server == "":
+		case resuming && (r.Server == "" || r.Server == h.Server):
+		case resuming:
+			add(r.Server)
+		case r.Server == h.Server && s.restartLate(r) && s.restartOutlives(r):
+		case r.Server == "" || r.Server == h.Server:
+		case !s.polled, s.agents[r.AgentID].runID == r.RunID:
+		default:
+			add(r.Server)
+		}
+	}
+	return need
+}
+
 // serverGone reports whether server, on host, which a listing didn't name,
-// no longer runs, per gone; when gone can't tell, the server counts as
+// no longer runs, per res; when probing couldn't tell, the server counts as
 // running. Each change of answer is logged once. Callers hold mu.
-func (s *State) serverGone(host, server string, gone func(string) (bool, error)) bool {
-	stopped, err := gone(server)
+func (s *State) serverGone(host, server string, res goneResult) bool {
+	stopped, err := res.stopped, res.err
 	switch {
 	case err != nil:
 		if !s.cantTell[host] {
@@ -915,7 +972,7 @@ func (s *State) followResumed(id string, now time.Time) {
 	defer cancel()
 	rec, err := s.store.Agent(ctx, id)
 	if err != nil {
-		s.log.Error("follow an agent attn resumes", "agent", id, "err", err)
+		s.log.Error("follow an agent attn resumes", "agent", textutil.LogValue(id), "err", textutil.LogError(err))
 		return
 	}
 	s.take(endedAgent(rec, now))
@@ -1506,6 +1563,33 @@ func (s *State) stopped(run string, now time.Time) {
 	delete(s.stopping, run)
 	if sp, skipped := s.skippedRuns[id]; skipped && sp.until.IsZero() {
 		s.skippedRuns[id] = span{from: sp.from, until: now}
+	}
+	const (
+		skippedRunKeep = time.Hour
+		maxSkippedRuns = 256
+	)
+	if len(s.skippedRuns) > 16 {
+		for aid, sp := range s.skippedRuns {
+			if !sp.until.IsZero() && now.Sub(sp.until) > skippedRunKeep {
+				delete(s.skippedRuns, aid)
+			}
+		}
+		for len(s.skippedRuns) > maxSkippedRuns {
+			var oldestID string
+			var oldest time.Time
+			for aid, sp := range s.skippedRuns {
+				if sp.until.IsZero() {
+					continue
+				}
+				if oldestID == "" || sp.until.Before(oldest) {
+					oldestID, oldest = aid, sp.until
+				}
+			}
+			if oldestID == "" {
+				break
+			}
+			delete(s.skippedRuns, oldestID)
+		}
 	}
 }
 

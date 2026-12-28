@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+	"unsafe"
 )
 
 func TestText(t *testing.T) {
@@ -51,5 +52,24 @@ func TestText(t *testing.T) {
 				t.Errorf("%q keeps a control", got)
 			}
 		})
+	}
+}
+
+// What is kept of a long text mustn't keep all of it in memory, so Clean and Text
+// return copies, of what they needn't change too.
+func TestResultsAreCopies(t *testing.T) {
+	long := strings.Repeat("x", 100) + " a title " + strings.Repeat("y", 100)
+	part := long[101:108]
+	text, _ := Text(part, 0)
+	lone, _ := Text(long[100:109], 0) // its trailing space goes, the line stays a part
+	for name, got := range map[string]string{"Clean": Clean(part, 0), "Text": text, "Text, of a lone line": lone} {
+		if strings.TrimSpace(got) != "a title" {
+			t.Errorf("%s: %q", name, got)
+		}
+		at := uintptr(unsafe.Pointer(unsafe.StringData(got)))
+		from := uintptr(unsafe.Pointer(unsafe.StringData(long)))
+		if at >= from && at < from+uintptr(len(long)) {
+			t.Errorf("%s returned a part of the text it was given", name)
+		}
 	}
 }

@@ -408,11 +408,17 @@ type Store interface {
 	// id, of the agents with a live run.
 	LastActivities(ctx context.Context) (map[string]Event, error)
 
-	// For the stats tools: EventsSince returns every agent's events at or
-	// after since, oldest first, for the stats to replay; ErrandsBegun the
-	// chief's card errands begun in [from, to), oldest first, titles left
-	// empty.
+	// For the stats tools: StatsAgents returns the minimal agent metadata
+	// stats queries need without loading full cards or run histories;
+	// EventsSince returns every agent's events at or after since, oldest
+	// first, for the stats to replay; EventsForWindow returns every event at
+	// or after from together with only the earlier state-affecting events
+	// needed to reconstruct agents carried into from (plus whether any event
+	// exists in the table); ErrandsBegun the chief's card errands begun in
+	// [from, to), oldest first, titles left empty.
+	StatsAgents(ctx context.Context) ([]StatsAgent, error)
 	EventsSince(ctx context.Context, since time.Time) ([]Event, error)
+	EventsForWindow(ctx context.Context, from time.Time) ([]Event, bool, error)
 	ErrandsBegun(ctx context.Context, from, to time.Time) ([]model.Errand, error)
 	// AgentDays returns the rolled-up numbers for the local days from
 	// through to, and RolledDays which of those days are rolled up.
@@ -652,6 +658,16 @@ type TokenConversation struct {
 	AgentID   string
 	Harness   string
 	Cwd       string
+}
+
+// StatsAgent is the minimal agent metadata stats queries need.
+type StatsAgent struct {
+	ID      string
+	Title   string
+	Cwd     string
+	Harness string
+	Host    string
+	Intent  model.Intent
 }
 
 // AgentDay is one named number for an agent on a local day.

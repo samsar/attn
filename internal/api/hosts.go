@@ -12,6 +12,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Hosts is the nodes the daemon holds, its own first: internal/node/fleet's
@@ -137,7 +138,7 @@ func (s *Server) hostName(host string) string {
 // since it isn't a daemon failure and an open agent view retries every few
 // seconds.
 func (s *Server) notAnswering(w http.ResponseWriter, r *http.Request, err error) {
-	s.log.Debug("its host isn't answering", "request_id", requestID(r.Context()), "path", r.URL.Path, "err", err)
+	s.log.Debug("its host isn't answering", "request_id", textutil.LogValue(requestID(r.Context())), "path", textutil.LogValue(r.URL.Path), "err", textutil.LogError(err))
 	w.Header().Set("Retry-After", strconv.Itoa(notAnsweringRetrySeconds))
 	writeProblem(w, r, http.StatusServiceUnavailable, problemHostNotAnswering, err.Error())
 }

@@ -84,21 +84,40 @@ func (s *State) Changes(after int64, since time.Time, limit int) (model.Changes,
 // views returns each of ids as clients see it, leaving out agents attn no
 // longer has and the chief of staff's desk, which sits beside the board.
 func (s *State) views(ids []string) (map[string]model.Agent, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make(map[string]model.Agent, len(ids))
+	var missing []string
+	s.mu.RLock()
 	for _, id := range ids {
 		if s.isChief(id) {
 			continue
 		}
-		a, err := s.followed(id)
+		if a, ok := s.agents[id]; ok {
+			out[id] = s.view(a)
+		} else {
+			missing = append(missing, id)
+		}
+	}
+	s.mu.RUnlock()
+	if len(missing) == 0 {
+		return out, nil
+	}
+	fetched := make(map[string]agent, len(missing))
+	for _, id := range missing {
+		a, err := s.readAgent(id)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			continue
 		case err != nil:
 			return nil, err
 		}
-		out[id] = s.view(a)
+		fetched[id] = a
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for id, a := range fetched {
+		if !s.isChief(id) {
+			out[id] = s.view(a)
+		}
 	}
 	return out, nil
 }

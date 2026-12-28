@@ -1,8 +1,11 @@
 package claude
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 
@@ -174,11 +177,16 @@ const (
 // mistyped field is dropped alone. An unreadable prompt is reported as
 // model.PromptUnreadable.
 func ReadHook(event string, payload []byte) model.HookEvent {
+	return ReadHookReader(event, bytes.NewReader(payload))
+}
+
+// ReadHookReader streams a Claude hook's JSON input from r, skipping ignored
+// fields (such as multi-megabyte tool_response or tool_input blobs on
+// PostToolUse) without buffering them in memory.
+func ReadHookReader(event string, r io.Reader) model.HookEvent {
 	e := model.HookEvent{V: model.HookEventVersion, Event: event}
-	var in hookInput
-	err := json.Unmarshal(payload, &in)
-	typeErr, mistyped := errors.AsType[*json.UnmarshalTypeError](err)
-	if err != nil && !mistyped {
+	in, promptMistyped, err := parseHookStream(event, r)
+	if err != nil {
 		if event == HookUserPromptSubmit {
 			e.PromptHash = model.PromptUnreadable
 		}
@@ -212,11 +220,405 @@ func ReadHook(event string, payload []byte) model.HookEvent {
 	}
 	if event == HookUserPromptSubmit && !e.Subagent {
 		e.PromptHash = model.PromptHash(in.Prompt)
-		if mistyped && typeErr.Field == "prompt" {
+		if promptMistyped {
 			e.PromptHash = model.PromptUnreadable
 		}
 	}
 	return e
+}
+
+const (
+	hookBufSize        = 8 << 10
+	maxHookFieldBytes  = 256 << 10
+	maxHookPromptBytes = 8 << 20
+)
+
+var errBadHookJSON = errors.New("invalid hook JSON")
+
+// wantHookField reports whether key at the top level of a Claude hook payload
+// is read for event.
+func wantHookField(event, key string) bool {
+	switch key {
+	case "session_id", "agent_id":
+		return true
+	case "source":
+		return event == HookSessionStart
+	case "reason":
+		return event == HookSessionEnd
+	case "notification_type":
+		return event == HookNotification
+	case "trigger":
+		return event == HookPreCompact
+	case "error", "error_type":
+		return event == HookStopFailure
+	case "tool_name":
+		return event == HookPermissionRequest || event == HookPostToolUse || event == HookPostToolUseFailure
+	case "tool_input":
+		return event == HookPermissionRequest
+	case "background_tasks":
+		return event == HookStop
+	case "prompt":
+		return event == HookUserPromptSubmit
+	}
+	return false
+}
+
+// parseHookStream scans a top-level JSON object from r, decoding only the
+// fields needed for event and skipping all other values in O(1) memory.
+func parseHookStream(event string, r io.Reader) (hookInput, bool, error) {
+	var (
+		in             hookInput
+		promptMistyped bool
+	)
+	br := bufio.NewReaderSize(r, hookBufSize)
+	b, err := skipWS(br)
+	if err != nil || b != '{' {
+		return hookInput{}, false, errBadHookJSON
+	}
+	b, err = skipWS(br)
+	if err != nil {
+		return hookInput{}, false, errBadHookJSON
+	}
+	if b == '}' {
+		if _, err := skipWS(br); !errors.Is(err, io.EOF) {
+			return hookInput{}, false, errBadHookJSON
+		}
+		return in, false, nil
+	}
+	for {
+		if b != '"' {
+			return hookInput{}, false, errBadHookJSON
+		}
+		keyRaw, err := readJSONString(br, 256)
+		if err != nil {
+			return hookInput{}, false, err
+		}
+		var key string
+		if len(keyRaw) > 0 && bytes.IndexByte(keyRaw, '\\') < 0 {
+			key = string(keyRaw[1 : len(keyRaw)-1])
+		} else if err := json.Unmarshal(keyRaw, &key); err != nil {
+			return hookInput{}, false, err
+		}
+		if colon, err := skipWS(br); err != nil || colon != ':' {
+			return hookInput{}, false, errBadHookJSON
+		}
+		if wantHookField(event, key) {
+			capBytes := maxHookFieldBytes
+			if key == "prompt" {
+				capBytes = maxHookPromptBytes
+			}
+			val, err := readJSONValue(br, capBytes)
+			if err != nil {
+				return hookInput{}, false, err
+			}
+			decodeHookField(&in, key, val, &promptMistyped)
+		} else {
+			if err := skipJSONValue(br); err != nil {
+				return hookInput{}, false, err
+			}
+		}
+		next, err := skipWS(br)
+		if err != nil {
+			return hookInput{}, false, errBadHookJSON
+		}
+		if next == '}' {
+			if _, err := skipWS(br); !errors.Is(err, io.EOF) {
+				return hookInput{}, false, errBadHookJSON
+			}
+			return in, promptMistyped, nil
+		}
+		if next != ',' {
+			return hookInput{}, false, errBadHookJSON
+		}
+		b, err = skipWS(br)
+		if err != nil {
+			return hookInput{}, false, errBadHookJSON
+		}
+	}
+}
+
+func decodeHookField(in *hookInput, key string, raw []byte, promptMistyped *bool) {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return
+	}
+	var dst *string
+	switch key {
+	case "session_id":
+		dst = &in.SessionID
+	case "agent_id":
+		dst = &in.AgentID
+	case "source":
+		dst = &in.Source
+	case "reason":
+		dst = &in.Reason
+	case "notification_type":
+		dst = &in.NotificationType
+	case "trigger":
+		dst = &in.Trigger
+	case "error":
+		dst = &in.Error
+	case "error_type":
+		dst = &in.ErrorType
+	case "tool_name":
+		dst = &in.ToolName
+	case "prompt":
+		if err := json.Unmarshal(raw, &in.Prompt); err != nil {
+			if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+				*promptMistyped = true
+			}
+		}
+		return
+	case "tool_input":
+		_ = json.Unmarshal(raw, &in.ToolInput)
+		return
+	case "background_tasks":
+		// Match json.Unmarshal's lenient behavior when an element has a mistyped field.
+		var tasks []backgroundTask
+		if err := json.Unmarshal(raw, &tasks); err == nil {
+			in.BackgroundTasks = tasks
+		} else if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && len(raw) > 0 && raw[0] == '[' {
+			in.BackgroundTasks = tasks
+		}
+		return
+	}
+	if dst != nil {
+		_ = json.Unmarshal(raw, dst)
+	}
+}
+
+func skipWS(br *bufio.Reader) (byte, error) {
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return 0, err
+		}
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			return b, nil
+		}
+	}
+}
+
+// readJSONString reads the rest of a JSON string (the opening '"' was already
+// consumed) and returns the complete quoted JSON string bytes.
+func readJSONString(br *bufio.Reader, maxLen int) ([]byte, error) {
+	out := make([]byte, 1, 32)
+	out[0] = '"'
+	escaped := false
+	for {
+		chunk, err := br.ReadSlice('"')
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, errBadHookJSON
+		}
+		if len(out)+len(chunk) > maxLen {
+			// Still validate string end, return nil raw to drop oversized field.
+			if err == nil && !endsWithEscapedQuote(chunk, escaped) {
+				return nil, nil
+			}
+			escaped = endsEscaped(chunk, escaped)
+			if err := skipJSONStringBody(br, escaped); err != nil {
+				return nil, err
+			}
+			return nil, nil
+		}
+		out = append(out, chunk...)
+		if err == nil {
+			if !endsWithEscapedQuote(chunk, escaped) {
+				return out, nil
+			}
+			escaped = false
+			continue
+		}
+		escaped = endsEscaped(chunk, escaped)
+	}
+}
+
+// skipJSONStringBody skips the rest of a JSON string after its opening '"'
+// without allocating.
+func skipJSONStringBody(br *bufio.Reader, escaped bool) error {
+	for {
+		chunk, err := br.ReadSlice('"')
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return errBadHookJSON
+		}
+		if err == nil {
+			if !endsWithEscapedQuote(chunk, escaped) {
+				return nil
+			}
+			escaped = false
+			continue
+		}
+		escaped = endsEscaped(chunk, escaped)
+	}
+}
+
+// endsWithEscapedQuote reports whether chunk (which ends in '"') has that
+// trailing quote escaped by an odd number of preceding backslashes.
+func endsWithEscapedQuote(chunk []byte, prevEscaped bool) bool {
+	if len(chunk) == 1 {
+		return prevEscaped
+	}
+	n := 0
+	for i := len(chunk) - 2; i >= 0 && chunk[i] == '\\'; i-- {
+		n++
+	}
+	if n == len(chunk)-1 && prevEscaped {
+		n++
+	}
+	return n%2 == 1
+}
+
+// endsEscaped reports whether chunk ends in an unescaped trailing backslash.
+func endsEscaped(chunk []byte, prevEscaped bool) bool {
+	n := 0
+	for i := len(chunk) - 1; i >= 0 && chunk[i] == '\\'; i-- {
+		n++
+	}
+	if n == len(chunk) && prevEscaped {
+		n++
+	}
+	return n%2 == 1
+}
+
+// skipJSONValue skips one JSON value from br without allocating.
+func skipJSONValue(br *bufio.Reader) error {
+	b, err := skipWS(br)
+	if err != nil {
+		return errBadHookJSON
+	}
+	switch b {
+	case '"':
+		return skipJSONStringBody(br, false)
+	case '{', '[':
+		depth := 1
+		for depth > 0 {
+			c, err := br.ReadByte()
+			if err != nil {
+				return errBadHookJSON
+			}
+			switch c {
+			case '"':
+				if err := skipJSONStringBody(br, false); err != nil {
+					return err
+				}
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+		return nil
+	default:
+		return skipJSONPrimitive(br, b)
+	}
+}
+
+func skipJSONPrimitive(br *bufio.Reader, first byte) error {
+	if !isJSONPrimStart(first) {
+		return errBadHookJSON
+	}
+	for {
+		c, err := br.ReadByte()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return errBadHookJSON
+		}
+		switch c {
+		case ' ', '\t', '\r', '\n', ',', '}', ']':
+			_ = br.UnreadByte()
+			return nil
+		}
+	}
+}
+
+func isJSONPrimStart(b byte) bool {
+	return b == '-' || (b >= '0' && b <= '9') || b == 't' || b == 'f' || b == 'n'
+}
+
+// readJSONValue reads one JSON value up to maxLen bytes. If it exceeds maxLen,
+// the value is skipped without error and nil is returned.
+func readJSONValue(br *bufio.Reader, maxLen int) ([]byte, error) {
+	b, err := skipWS(br)
+	if err != nil {
+		return nil, errBadHookJSON
+	}
+	switch b {
+	case '"':
+		return readJSONString(br, maxLen)
+	case '{', '[':
+		out := []byte{b}
+		depth := 1
+		oversized := false
+		for depth > 0 {
+			c, err := br.ReadByte()
+			if err != nil {
+				return nil, errBadHookJSON
+			}
+			if c == '"' {
+				if oversized {
+					if err := skipJSONStringBody(br, false); err != nil {
+						return nil, err
+					}
+					continue
+				}
+				s, err := readJSONString(br, maxLen-len(out))
+				if err != nil {
+					return nil, err
+				}
+				if s == nil {
+					oversized = true
+					out = nil
+					continue
+				}
+				out = append(out, s...)
+				continue
+			}
+			switch c {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+			if !oversized {
+				if len(out)+1 > maxLen {
+					oversized = true
+					out = nil
+				} else {
+					out = append(out, c)
+				}
+			}
+		}
+		if oversized {
+			return nil, nil
+		}
+		return out, nil
+	default:
+		if !isJSONPrimStart(b) {
+			return nil, errBadHookJSON
+		}
+		out := []byte{b}
+		for {
+			c, err := br.ReadByte()
+			if err == io.EOF {
+				return out, nil
+			}
+			if err != nil {
+				return nil, errBadHookJSON
+			}
+			switch c {
+			case ' ', '\t', '\r', '\n', ',', '}', ']':
+				_ = br.UnreadByte()
+				return out, nil
+			}
+			if len(out) < maxLen {
+				out = append(out, c)
+			}
+		}
+	}
 }
 
 // backgroundWork counts background agents and workflows still at work,

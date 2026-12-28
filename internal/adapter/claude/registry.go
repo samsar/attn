@@ -151,20 +151,27 @@ func NonInteractive(entrypoint string) bool {
 // with errNotRegular. O_NONBLOCK keeps the open from blocking on a FIFO
 // planted in its place; it changes nothing for a regular file.
 func openRegular(path string) (*os.File, error) {
+	f, _, err := openRegularInfo(path)
+	return f, err
+}
+
+// openRegularInfo is openRegular, returning the FileInfo from the fstat it
+// already performs so callers don't fstat a second time.
+func openRegularInfo(path string) (*os.File, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return nil, errNotRegular
+		return nil, nil, errNotRegular
 	}
-	return f, nil
+	return f, info, nil
 }
 
 // ErrAttr returns err as a log attribute. The os package puts paths in its

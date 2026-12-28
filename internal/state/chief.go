@@ -121,8 +121,7 @@ func (s *State) ChiefFolder(dir string) bool {
 // its process ended or attn ended it for a new desk, in which case attn chief
 // starts it again.
 func (s *State) Chief() (ChiefDesk, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
 	var out ChiefDesk
 	id := ""
 	for _, h := range s.liveHosted() {
@@ -135,16 +134,26 @@ func (s *State) Chief() (ChiefDesk, error) {
 		id = s.lastChief()
 	}
 	if id == "" {
+		s.mu.RUnlock()
 		return out, nil
 	}
-	a, err := s.followed(id)
+	if a, ok := s.agents[id]; ok {
+		v := s.view(a)
+		s.mu.RUnlock()
+		out.Desk = &v
+		return out, nil
+	}
+	s.mu.RUnlock()
+	a, err := s.readAgent(id)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return out, nil
 	case err != nil:
 		return ChiefDesk{}, err
 	}
+	s.mu.RLock()
 	v := s.view(a)
+	s.mu.RUnlock()
 	out.Desk = &v
 	return out, nil
 }
@@ -229,8 +238,8 @@ type DeskFacts struct {
 
 // RunningDesk returns the running desk's facts, false while none runs.
 func (s *State) RunningDesk() (DeskFacts, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	a, ok := s.runningDesk()
 	if !ok {
 		return DeskFacts{}, false
@@ -241,12 +250,12 @@ func (s *State) RunningDesk() (DeskFacts, bool) {
 // Folders returns the folders of every agent attn keeps, on the board and
 // off it, the chief's desk's left out.
 func (s *State) Folders() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	stored, err := s.storedArchived()
+	stored, err := s.loadArchived()
 	if err != nil {
 		s.log.Warn("read the archived agents' folders", "err", err)
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	seen := map[string]bool{}
 	for id, a := range s.agents {
 		if !s.isChief(id) {

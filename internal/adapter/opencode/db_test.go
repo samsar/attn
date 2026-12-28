@@ -391,3 +391,49 @@ func TestModelOf(t *testing.T) {
 		}
 	}
 }
+
+func TestDBStampDetectsWALAndIdleWrites(t *testing.T) {
+	path, conn := openCodeDB(t)
+	r := reader{path: path}
+	s1 := r.stamp()
+	if !s1.valid || !s1.hasWAL {
+		t.Fatalf("WAL stamp: %+v, want valid+hasWAL", s1)
+	}
+	if s1Again := r.stamp(); s1Again != s1 {
+		t.Fatalf("unchanged WAL stamp changed")
+	}
+	if _, err := conn.Exec("UPDATE session_v2 SET title = 'changed-1' WHERE id = 'ses_fakedone0002'"); err != nil {
+		t.Fatal(err)
+	}
+	s2 := r.stamp()
+	if !s2.valid || s2 == s1 {
+		t.Fatalf("stamp did not change after WAL write: s1=%+v s2=%+v", s1, s2)
+	}
+	// Checkpoint passively (WAL file remains, then next write reuses frames).
+	if _, err := conn.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
+		t.Fatal(err)
+	}
+	s3 := r.stamp()
+	if !s3.valid || s3 == s2 {
+		t.Fatalf("stamp did not change after passive checkpoint")
+	}
+	if _, err := conn.Exec("UPDATE session_v2 SET title = 'changed-2' WHERE id = 'ses_fakedone0002'"); err != nil {
+		t.Fatal(err)
+	}
+	s4 := r.stamp()
+	if !s4.valid || s4 == s3 {
+		t.Fatalf("stamp did not change after post-checkpoint WAL write")
+	}
+	// Closing removes WAL; stamp transitions cleanly without creating files.
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := names(t, filepath.Dir(path))
+	s5 := r.stamp()
+	if !s5.valid || s5.hasWAL || s5 == s4 {
+		t.Fatalf("idle stamp: %+v, want valid and !hasWAL", s5)
+	}
+	if after := names(t, filepath.Dir(path)); !slices.Equal(before, after) {
+		t.Fatalf("stamp created files: %v -> %v", before, after)
+	}
+}

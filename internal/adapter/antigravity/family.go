@@ -77,6 +77,13 @@ func (t *transcripts) headOf(ctx context.Context, id string) (head, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	const maxCachedHeads = 1024
+	if _, exists := t.heads[id]; !exists && len(t.heads) >= maxCachedHeads {
+		for old := range t.heads {
+			delete(t.heads, old)
+			break
+		}
+	}
 	t.heads[id] = h
 	return h, nil
 }

@@ -63,7 +63,7 @@ func scanErrand(s scanner) (model.Errand, error) {
 // errands runs query and scans its errands; what names the read in
 // errors.
 func (d *DB) errands(ctx context.Context, what, query string, args ...any) ([]model.Errand, error) {
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := d.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -89,7 +89,7 @@ func (d *DB) Errands(ctx context.Context, before string, since time.Time, limit 
 			ORDER BY started_at DESC, id DESC LIMIT ?`, ms(since), limit)
 	}
 	var at int64
-	err := d.db.QueryRowContext(ctx, `SELECT started_at FROM errands WHERE id = ?`, before).Scan(&at)
+	err := d.reader.QueryRowContext(ctx, `SELECT started_at FROM errands WHERE id = ?`, before).Scan(&at)
 	if err != nil {
 		return nil, notFound(err, "errand "+before)
 	}
@@ -115,7 +115,7 @@ func (d *DB) RunningErrands(ctx context.Context) ([]model.Errand, error) {
 
 func (d *DB) ErrandsSince(ctx context.Context, since time.Time) (model.ErrandsDay, error) {
 	var day model.ErrandsDay
-	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE kind <> 'card'), COUNT(*) FILTER (WHERE kind = 'compact'),
+	err := d.reader.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE kind <> 'card'), COUNT(*) FILTER (WHERE kind = 'compact'),
 		COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COALESCE(SUM(tokens_cached), 0), COALESCE(SUM(cost_usd), 0)
 		FROM errands WHERE started_at >= ? AND NOT (state = 'skipped' AND model = '')`, ms(since)).
 		Scan(&day.Count, &day.Memory, &day.Compactions, &day.TokensIn, &day.TokensOut, &day.TokensCached, &day.CostUSD)
@@ -127,7 +127,7 @@ func (d *DB) ErrandsSince(ctx context.Context, since time.Time) (model.ErrandsDa
 
 func (d *DB) CardFieldsNamed(ctx context.Context, name string) (map[string]store.CardField, error) {
 	what := "load every card's " + name
-	rows, err := d.db.QueryContext(ctx, `SELECT agent_id, value, author, at, version FROM card_fields WHERE field = ?`, name)
+	rows, err := d.reader.QueryContext(ctx, `SELECT agent_id, value, author, at, version FROM card_fields WHERE field = ?`, name)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}

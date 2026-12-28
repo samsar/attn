@@ -42,6 +42,7 @@ type deps struct {
 	stopDaemon    func(ctx context.Context, h home.Home) (int, error)
 	restartDaemon func(ctx context.Context, h home.Home) (daemon.Restarted, error)
 	newClient     func(socket string) *client.Client
+	sendHook      func(ctx context.Context, socket string, e model.HookEvent) error
 	now           func() time.Time
 	stdout        io.Writer
 	stderr        io.Writer
@@ -110,6 +111,19 @@ type deps struct {
 	auth func(ctx context.Context, k harness.Kind, q harness.Asking) (harness.Auth, error)
 }
 
+// defaultHookDeps builds only the minimal dependencies needed by `attn hook`,
+// skipping Cobra command setup and daemon/TUI wiring on the per-tool-call path.
+func defaultHookDeps() deps {
+	return deps{
+		sendHook: client.SendHook,
+		now:      time.Now,
+		stdout:   os.Stdout,
+		stdin:    os.Stdin,
+		getenv:   os.Getenv,
+		ancestry: hookAncestry,
+	}
+}
+
 func defaultDeps() deps {
 	return deps{
 		ensureDaemon: func(ctx context.Context, h home.Home) (daemon.Upgrade, error) {
@@ -128,6 +142,7 @@ func defaultDeps() deps {
 			return daemon.Restart(ctx, h, jobs)
 		},
 		newClient: client.New,
+		sendHook:  client.SendHook,
 		now:       time.Now,
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
@@ -172,7 +187,7 @@ func defaultDeps() deps {
 		tmux: func(h home.Home) tmuxServer {
 			return tmux.New(h.Tmux(), tmux.Options{Env: os.Environ()})
 		},
-		where:       func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) },
+		where:       locate.Local,
 		shells:      locate.Shells{Proc: platform.ProcInfo},
 		ghosttyTab:  tui.GhosttyTab,
 		rexWindow:   tui.RexWindow,

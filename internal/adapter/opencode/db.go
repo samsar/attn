@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
 )
 
 // attn reads opencode.db read-only, and only its session tables
@@ -96,9 +98,7 @@ const (
 				ORDER BY m.seq DESC LIMIT 1)
 			FROM json_each(?) r
 		)
-		SELECT n.id, json_extract(m.data, '$.tokens.input'), json_extract(m.data, '$.tokens.output'),
-			json_extract(m.data, '$.tokens.reasoning'), json_extract(m.data, '$.tokens.cache.read'),
-			json_extract(m.data, '$.tokens.cache.write'), json_extract(m.data, '$.model.providerID'), json_extract(m.data, '$.model.id')
+		SELECT n.id, json_extract(m.data, '$.tokens'), json_extract(m.data, '$.model')
 		FROM newest n JOIN session_message m ON m.session_id = n.id AND m.seq = n.seq`
 	// queryFailures is each session's last error type; OpenCode keeps it
 	// only in the turn's idle message.
@@ -133,6 +133,84 @@ type sessions struct {
 	rows  map[string]session
 	root  map[string]string
 	usage map[string]usage
+}
+
+// dbStamp identifies one committed state of opencode.db and its WAL without
+// taking any SQLite lock or creating any file. Two equal valid stamps mean no
+// transaction committed between them.
+type dbStamp struct {
+	valid    bool
+	path     string
+	dbDev    uint64
+	dbIno    uint64
+	dbSize   int64
+	dbMtime  int64
+	dbHdr    [20]byte // SQLite header bytes [24:44] when no WAL is present
+	hasWAL   bool
+	walDev   uint64
+	walIno   uint64
+	walSize  int64
+	walMtime int64
+	shmHdr   [52]byte // WAL-index header copy 1 [0:48] + nBackfill [96:100]
+}
+
+// stamp takes a lock-free snapshot of the database and WAL state. It returns
+// valid=false when the database is absent, a WAL commit is in flight, or file
+// identity cannot be read, so callers fall back to opening SQLite normally.
+func (r reader) stamp() dbStamp {
+	info, err := os.Stat(r.path)
+	if err != nil {
+		return dbStamp{}
+	}
+	dbDev, dbIno, ok := platform.FileID(info)
+	if !ok {
+		return dbStamp{}
+	}
+	s := dbStamp{
+		path:    r.path,
+		dbDev:   dbDev,
+		dbIno:   dbIno,
+		dbSize:  info.Size(),
+		dbMtime: info.ModTime().UnixNano(),
+	}
+	winfo, err := os.Stat(r.path + "-wal")
+	if errors.Is(err, fs.ErrNotExist) {
+		f, err := os.Open(r.path)
+		if err != nil {
+			return dbStamp{}
+		}
+		_, rerr := f.ReadAt(s.dbHdr[:], 24)
+		_ = f.Close()
+		if rerr != nil {
+			return dbStamp{}
+		}
+		s.valid = true
+		return s
+	}
+	if err != nil {
+		return dbStamp{}
+	}
+	walDev, walIno, ok := platform.FileID(winfo)
+	if !ok {
+		return dbStamp{}
+	}
+	sf, err := os.Open(r.path + "-shm")
+	if err != nil {
+		return dbStamp{}
+	}
+	var shm [100]byte
+	_, srerr := sf.ReadAt(shm[:], 0)
+	_ = sf.Close()
+	if srerr != nil || !bytes.Equal(shm[:48], shm[48:96]) {
+		return dbStamp{}
+	}
+	s.hasWAL = true
+	s.walDev, s.walIno = walDev, walIno
+	s.walSize, s.walMtime = winfo.Size(), winfo.ModTime().UnixNano()
+	copy(s.shmHdr[:48], shm[:48])
+	copy(s.shmHdr[48:52], shm[96:100])
+	s.valid = true
+	return s
 }
 
 // reader reads OpenCode's database at path, waiting busy (busyTimeout if
@@ -355,16 +433,30 @@ func (r reader) readUsage(ctx context.Context, tx *sql.Tx, roots []string, out m
 	}
 	return r.each(ctx, tx, queryUsage, []any{jsonList(roots)}, func(res *sql.Rows) error {
 		var (
-			id                                       string
-			input, output, reasoning, cacheR, cacheW sql.Null[int64]
-			provider, modelID                        sql.Null[string]
+			id                  string
+			tokensRaw, modelRaw sql.Null[string]
 		)
-		if err := res.Scan(&id, &input, &output, &reasoning, &cacheR, &cacheW, &provider, &modelID); err != nil {
+		if err := res.Scan(&id, &tokensRaw, &modelRaw); err != nil {
 			return err
 		}
-		tokens := input.V + output.V + reasoning.V + cacheR.V + cacheW.V
+		if !tokensRaw.Valid || tokensRaw.V == "" {
+			return nil
+		}
+		var t struct {
+			Input     int64 `json:"input"`
+			Output    int64 `json:"output"`
+			Reasoning int64 `json:"reasoning"`
+			Cache     struct {
+				Read  int64 `json:"read"`
+				Write int64 `json:"write"`
+			} `json:"cache"`
+		}
+		if err := json.Unmarshal([]byte(tokensRaw.V), &t); err != nil {
+			return fmt.Errorf("a response's tokens: %w", err)
+		}
+		tokens := t.Input + t.Output + t.Reasoning + t.Cache.Read + t.Cache.Write
 		if tokens > 0 {
-			out[id] = usage{tokens: tokens, model: modelRef(provider.V, modelID.V)}
+			out[id] = usage{tokens: tokens, model: modelOf(modelRaw.V)}
 		}
 		return nil
 	})

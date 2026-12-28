@@ -31,7 +31,7 @@ func TestStatusRunning(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, c.stdout.String(), c.stderr.String())
 	}
 	out := c.stdout.String()
-	if !regexp.MustCompile(`\ndb      \d+\.\d KiB · no backup yet\n`).MatchString(out) {
+	if !regexp.MustCompile(`\ndb      \d+\.\d [KM]iB · no backup yet\n`).MatchString(out) {
 		t.Errorf("no db line in:\n%s", out)
 	}
 	exe, err := os.Executable()

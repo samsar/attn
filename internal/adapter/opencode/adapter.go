@@ -158,6 +158,19 @@ type Adapter struct {
 	factsMu sync.Mutex
 	facts   map[string]factsRead
 
+	// obsCache caches the last Observe database read (and verified V2 status)
+	// keyed by dbStamp so unchanged polls skip opening SQLite.
+	obsCacheMu sync.Mutex
+	obsV2Stamp dbStamp
+	obsStamp   dbStamp
+	obsWant    []string
+	obsGot     sessions
+
+	// followEnds caches each followed session's end position keyed by dbStamp
+	// so unchanged followOnce ticks skip opening SQLite and scanning tables.
+	followMu   sync.Mutex
+	followEnds map[followKey]followEnd
+
 	// pluginSeen and its answers cache the last look at attn's plugin:
 	// installed that OpenCode's config holds one, of any attn; current that
 	// it is this attn's (pluginCurrent).
@@ -227,13 +240,13 @@ func New(cfg Config) *Adapter {
 		cfg.LookPath = exec.LookPath
 	}
 	if cfg.ProcInfo == nil {
-		cfg.ProcInfo = platform.ProcInfo
+		cfg.ProcInfo = platform.ProcBasic
 	}
 	if cfg.ProcArgs == nil {
 		cfg.ProcArgs = platform.ProcArgs
 	}
 	if cfg.Locate == nil {
-		cfg.Locate = func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) }
+		cfg.Locate = locate.Local
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -422,8 +435,20 @@ func (a *Adapter) reportTabs(e model.HookEvent) {
 		}
 		t.waiting = e.Waiting
 	}
+	const maxModelWindows = 256
 	for _, tab := range e.Tabs {
 		if tab.Model != "" && tab.Window > 0 {
+			if _, exists := a.windows[tab.Model]; !exists && len(a.windows) >= maxModelWindows {
+				rebuilt := make(map[string]int64, len(a.tuis))
+				for _, known := range a.tuis {
+					for _, kt := range known.tabs {
+						if kt.Model != "" && kt.Window > 0 && len(rebuilt) < maxModelWindows-1 {
+							rebuilt[kt.Model] = kt.Window
+						}
+					}
+				}
+				a.windows = rebuilt
+			}
 			a.windows[tab.Model] = tab.Window
 		}
 	}
@@ -584,7 +609,41 @@ func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
 	a.learned = map[string]string{}
 	a.mu.Unlock()
 
-	got, err := a.database().read(ctx, want)
+	db := a.database()
+	var (
+		got    sessions
+		err    error
+		before dbStamp
+		cached bool
+	)
+	if db.log == nil {
+		before = db.stamp()
+		if before.valid {
+			a.obsCacheMu.Lock()
+			switch {
+			case len(want) == 0 && !expected && before == a.obsV2Stamp:
+				got = sessions{rows: map[string]session{}, root: map[string]string{}, usage: map[string]usage{}}
+				cached = true
+			case len(want) > 0 && before == a.obsStamp && slices.Equal(want, a.obsWant):
+				got = sessions{rows: maps.Clone(a.obsGot.rows), root: a.obsGot.root, usage: a.obsGot.usage}
+				cached = true
+			}
+			a.obsCacheMu.Unlock()
+		}
+	}
+	if !cached {
+		got, err = db.read(ctx, want)
+		if err == nil && before.valid && db.stamp() == before {
+			a.obsCacheMu.Lock()
+			a.obsV2Stamp = before
+			if len(want) > 0 {
+				a.obsStamp = before
+				a.obsWant = slices.Clone(want)
+				a.obsGot = sessions{rows: maps.Clone(got.rows), root: got.root, usage: got.usage}
+			}
+			a.obsCacheMu.Unlock()
+		}
+	}
 	switch {
 	case errors.Is(err, ErrNoDatabase) && expected:
 		// The database moved or went while TUIs show sessions; that
@@ -716,11 +775,12 @@ func (a *Adapter) place(got sessions) ([]node.Run, map[string]model.Exit) {
 	a.work = workOf(got, served)
 	waiting := a.awaitBegin(got)
 	shows := a.shows(got)
+	spentByRoot := allSpent(got)
 	next := map[string]run{}
 	runs := make([]node.Run, 0, len(shows))
 	for root, ts := range shows {
 		pane := a.paneOf(root, ts)
-		runs = append(runs, a.runOf(got, root, served, pane))
+		runs = append(runs, a.runOf(got, root, served, pane, spentByRoot[root]))
 		next[root] = run{pane: pane.key, waiting: waiting[root]}
 	}
 	exits := map[string]model.Exit{}
@@ -733,7 +793,7 @@ func (a *Adapter) place(got sessions) ([]node.Run, map[string]model.Exit) {
 			left = a.letGo(prev.pane)
 		}
 		if row, ok := got.rows[root]; ok && isRoot(row) && !row.Suspended.IsZero() {
-			runs = append(runs, a.runOf(got, root, served, nil))
+			runs = append(runs, a.runOf(got, root, served, nil, spentByRoot[root]))
 			next[root] = run{left: left}
 			continue
 		}
@@ -852,7 +912,7 @@ func (a *Adapter) letGo(key string) model.Exit {
 // runOf is root's run in pane (nil for a background run), including its
 // subagents' work and spend. A turn done while a subagent still runs sets
 // ShellLeft. Callers hold mu.
-func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui) node.Run {
+func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui, spent model.Spent) node.Run {
 	s := got.rows[root]
 	d := mapSession(s, served)
 	u := got.usage[root]
@@ -861,7 +921,7 @@ func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui) node.
 		Conversation: node.Conversation{
 			SessionID: textutil.Clean(s.ID, maxIDRunes), Title: titleOf(s), Model: textutil.Clean(cmp.Or(u.model, s.Model), maxModelRunes),
 			Context: node.Context{Tokens: u.tokens, Window: a.windows[u.model]},
-			Spent:   spentOf(got, root),
+			Spent:   &spent,
 		},
 		Activity: d.activity, Because: d.because, Detail: textutil.Clean(d.detail, maxDetailRunes), ChangedAt: d.since, By: node.ByPoll,
 		Work: a.work[root],
@@ -883,19 +943,29 @@ func (a *Adapter) runOf(got sessions, root string, served bool, pane *tui) node.
 	return r
 }
 
-// spentOf sums root's spend with every session under it; OpenCode records
-// each session's own only.
-func spentOf(got sessions, root string) *model.Spent {
-	spent := got.rows[root].Spent
-	for id, r := range got.root {
-		if r != root {
-			continue
+// allSpent sums each root's spend with every session under it in one pass;
+// OpenCode records each session's own only.
+func allSpent(got sessions) map[string]model.Spent {
+	out := make(map[string]model.Spent, len(got.rows))
+	for id, s := range got.rows {
+		if s.Parent == "" {
+			out[id] = addSpent(out[id], s.Spent)
 		}
-		s := got.rows[id].Spent
-		spent.Input, spent.Output, spent.Reasoning = spent.Input+s.Input, spent.Output+s.Output, spent.Reasoning+s.Reasoning
-		spent.CacheRead, spent.CacheWrite, spent.CostUSD = spent.CacheRead+s.CacheRead, spent.CacheWrite+s.CacheWrite, spent.CostUSD+s.CostUSD
 	}
-	return &spent
+	for id, root := range got.root {
+		out[root] = addSpent(out[root], got.rows[id].Spent)
+	}
+	return out
+}
+
+func addSpent(a, b model.Spent) model.Spent {
+	a.Input += b.Input
+	a.Output += b.Output
+	a.Reasoning += b.Reasoning
+	a.CacheRead += b.CacheRead
+	a.CacheWrite += b.CacheWrite
+	a.CostUSD += b.CostUSD
+	return a
 }
 
 // workOf counts each root's claimed subagent sessions; none count while no

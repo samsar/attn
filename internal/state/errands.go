@@ -30,8 +30,8 @@ type ErrandAgent struct {
 // conversation begun, not the chief's desk or a job under its agent, and of a
 // harness with the "transcripts" capability, since errands read transcripts.
 func (s *State) ErrandAgents() []ErrandAgent {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var out []ErrandAgent
 	for id, a := range s.agents {
 		v := s.view(a)
@@ -118,23 +118,39 @@ func (s *State) Errands(before string, since time.Time, limit int) ([]model.Erra
 	if len(page) > limit {
 		page, next = page[:limit], page[limit-1].ID
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	titles := map[string]string{}
-	for i, e := range page {
-		title, ok := titles[e.Agent]
-		if !ok {
-			title = s.titleOf(e.Agent)
-			titles[e.Agent] = title
+	var missing []string
+	s.mu.RLock()
+	for _, e := range page {
+		if _, ok := titles[e.Agent]; ok {
+			continue
 		}
-		page[i].Title = title
+		if a, ok := s.agents[e.Agent]; ok {
+			titles[e.Agent] = s.view(a).Title
+		} else {
+			titles[e.Agent] = ""
+			missing = append(missing, e.Agent)
+		}
+	}
+	s.mu.RUnlock()
+	if len(missing) > 0 {
+		fetched := make(map[string]agent, len(missing))
+		for _, id := range missing {
+			if a, err := s.readAgent(id); err == nil {
+				fetched[id] = a
+			}
+		}
+		s.mu.RLock()
+		for id, a := range fetched {
+			titles[id] = s.view(a).Title
+		}
+		s.mu.RUnlock()
+	}
+	for i, e := range page {
+		page[i].Title = titles[e.Agent]
 	}
 	return page, next, nil
 }
-
-// titleOf returns agent id's title as the board names it, or "" when attn no
-// longer keeps it. Callers hold mu.
-func (s *State) titleOf(id string) string { return s.agentShown(id).Title }
 
 // agentShown returns agent id as clients see it, zero when attn no longer keeps
 // it. Callers hold mu.
@@ -155,8 +171,8 @@ func (s *State) Stuck() ([]model.Stuck, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := []model.Stuck{}
 	for id, f := range lines {
 		a, ok := s.agents[id]

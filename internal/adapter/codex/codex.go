@@ -47,8 +47,12 @@ type Reader struct {
 	// the log last said that one was refused, in Unix nanoseconds.
 	waiting atomic.Int32
 	warned  atomic.Int64
-	// indexing is held while Codex's index is read.
-	indexing sync.Mutex
+	// indexing is held while Codex's index is read, and guards the cached
+	// index snapshot and schema verification state.
+	indexing      sync.Mutex
+	indexStamp    string
+	indexRows     []Thread
+	indexSchemaOK string
 	// origins keeps what the first line of each rollout read says, by its id.
 	originsMu sync.Mutex
 	origins   map[string]origin

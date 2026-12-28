@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,9 +65,10 @@ type StatsSQL struct {
 	// copy; asOf is when the current copy was built, zero for none;
 	// closed says Remove ran, so a late query can't rebuild a copy the
 	// daemon would leave behind.
-	turn   chan struct{}
-	asOf   time.Time
-	closed bool
+	turn     chan struct{}
+	asOf     time.Time
+	builtGen uint64
+	closed   bool
 	// buildTimeout and queryTimeout are the package's, shortened in tests.
 	buildTimeout, queryTimeout time.Duration
 }
@@ -161,11 +162,16 @@ func (s *StatsSQL) fresh(ctx context.Context) error {
 	if !s.asOf.IsZero() && now.Sub(s.asOf) <= copyEvery {
 		return nil
 	}
+	gen := s.db.writeGen.Load()
+	if !s.asOf.IsZero() && gen == s.builtGen && now.Sub(s.asOf) < time.Hour {
+		return nil
+	}
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.buildTimeout)
 	defer cancel()
 	err := s.db.buildCopy(bctx, s.dir, s.chiefHome, now)
 	if err == nil {
 		s.asOf = now
+		s.builtGen = gen
 		return nil
 	}
 	if bctx.Err() != nil {
@@ -252,11 +258,7 @@ func readRows(rows *sql.Rows) (model.SQLResult, error) {
 		if err != nil {
 			return model.SQLResult{}, err
 		}
-		b, err := json.Marshal(row)
-		if err != nil {
-			return model.SQLResult{}, fmt.Errorf("encode a row: %w", err)
-		}
-		if size += len(b); size > maxRowBytes {
+		if size += rowJSONSize(row); size > maxRowBytes {
 			out.Cut = model.SQLCutBytes
 			return out, nil
 		}
@@ -283,6 +285,61 @@ func scanRow(rows *sql.Rows, n int) ([]any, error) {
 		vals[i] = value(v)
 	}
 	return vals, nil
+}
+
+// rowJSONSize computes the encoded JSON byte length of row without allocating
+// a JSON buffer per row.
+func rowJSONSize(row []any) int {
+	if len(row) == 0 {
+		return 2 // "[]"
+	}
+	n := 2 + len(row) - 1 // '[' + ']' + commas
+	var num [32]byte
+	for _, v := range row {
+		switch x := v.(type) {
+		case nil:
+			n += 4 // null
+		case int64:
+			n += len(strconv.AppendInt(num[:0], x, 10))
+		case float64:
+			n += len(strconv.AppendFloat(num[:0], x, 'g', -1, 64))
+		case bool:
+			if x {
+				n += 4
+			} else {
+				n += 5
+			}
+		case string:
+			n += jsonStringSize(x)
+		case model.SQLBlob:
+			// {"blob_bytes":<N>}
+			n += 15 + len(strconv.AppendInt(num[:0], int64(x.Bytes), 10))
+		default:
+			n += jsonStringSize(fmt.Sprint(x))
+		}
+	}
+	return n
+}
+
+func jsonStringSize(s string) int {
+	n := 2 + len(s)
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c == '"' || c == '\\':
+			n++
+		case c == '<' || c == '>' || c == '&':
+			n += 5 // \u003c etc. as encoding/json escapes HTML
+		case c < 0x20:
+			switch c {
+			case '\b', '\f', '\n', '\r', '\t':
+				n++
+			default:
+				n += 5 // \u00xx
+			}
+		}
+	}
+	return n
 }
 
 // value converts a SQLite value for the result: integers and reals as is

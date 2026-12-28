@@ -335,39 +335,44 @@ type laid[R any] struct {
 	at, w int
 }
 
-// layout is the columns that fit w cells, at their widths, given each
-// one's cells (cells[c][r]), the header of the one sorted by (by) a cell
-// wider for its arrow: zen's alone in zen. Where the rest don't fit
-// at their least (a flexible column at its minimum), those with a drop go,
-// the lowest first. Flexible columns then share what is left, a cell at a
-// time, each up to its widest cell; and where even their minimums don't
-// fit, they give cells back, down to one each.
+// layout is the columns that fit w cells, at their widths, given each one's
+// pre-rendered cells (cells[c][r]).
 func (t table[R]) layout(w int, cells [][]string, by string) []laid[R] {
+	widest := make([]int, len(t.cols))
+	for c := range t.cols {
+		for _, cell := range cells[c] {
+			widest[c] = max(widest[c], lipgloss.Width(cell))
+		}
+	}
+	return t.layoutWidths(w, widest, by)
+}
+
+// layoutWidths is the columns that fit w cells, at their widths, given each
+// column's widest measured cell (widest[c]), the header of the one sorted by
+// (by) a cell wider for its arrow: zen's alone in zen.
+func (t table[R]) layoutWidths(w int, widest []int, by string) []laid[R] {
 	var cols []laid[R]
 	var want []int
 	for c, col := range t.cols {
 		if t.zen && !col.zen {
 			continue
 		}
-		widest := lipgloss.Width(col.header)
+		cw := max(widest[c], lipgloss.Width(col.header))
 		if by != "" && col.by == by {
-			widest++
-		}
-		for _, cell := range cells[c] {
-			widest = max(widest, lipgloss.Width(cell))
+			cw = max(cw, lipgloss.Width(col.header)+1)
 		}
 		least := col.width.n
 		switch col.width.kind {
 		case fitWidth:
-			least = widest
+			least = cw
 			if col.width.n > 0 {
 				least = min(least, col.width.n)
 			}
 		case flexWidth:
-			widest = max(widest, least)
+			cw = max(cw, least)
 		case fixedWidth:
 		}
-		cols, want = append(cols, laid[R]{col, c, least}), append(want, widest)
+		cols, want = append(cols, laid[R]{col, c, least}), append(want, cw)
 	}
 	total := func() int {
 		sum := tableGap * max(len(cols)-1, 0)
@@ -416,7 +421,7 @@ func line[R any](cols []laid[R], cells []string, w int) string {
 			parts[i] = fit(cells[i], c.w)
 		}
 	}
-	return fit(strings.Join(parts, strings.Repeat(" ", tableGap)), w)
+	return fit(strings.Join(parts, spaces(tableGap)), w)
 }
 
 // draw is the table in its box, w×h: the title and count in the top edge,
@@ -429,19 +434,80 @@ func (t table[R]) draw(s tableState, w, h int) string {
 		inner = w
 	}
 	body := inner - 3 // the selection's bar and a cell each side
-	// Each column's cells: the rows', then the measured rows' after them.
-	cells := make([][]string, len(t.cols))
-	for c, col := range t.cols {
-		cells[c] = make([]string, 0, len(t.rows)+len(t.measured))
-		for _, row := range slices.Concat(t.rows, t.measured) {
-			cells[c] = append(cells[c], col.cell(row))
+	shown := t.shown(s)
+	sel := t.at(s, shown)
+	start, end := rowStack.window(len(shown), t.room(h), max(sel, 0), s.start)
+	visCount := max(end-start, 0)
+
+	// Render visible rows once per active column, then measure off-screen rows
+	// only when needed to find the column's natural width (stopping early once
+	// a column hits its cap).
+	visCells := make([][]string, len(t.cols))
+	widest := make([]int, len(t.cols))
+	var visSet []bool
+	if visCount > 0 && visCount < len(t.rows) {
+		visSet = make([]bool, len(t.rows))
+		for i := start; i < end; i++ {
+			visSet[shown[i]] = true
 		}
 	}
+	for c, col := range t.cols {
+		if t.zen && !col.zen {
+			continue
+		}
+		vc := make([]string, visCount)
+		cw := lipgloss.Width(col.header)
+		for k := range visCount {
+			cell := col.cell(t.rows[shown[start+k]])
+			vc[k] = cell
+			if col.width.kind != fixedWidth {
+				cw = max(cw, lipgloss.Width(cell))
+			}
+		}
+		visCells[c] = vc
+		if col.width.kind == fixedWidth {
+			widest[c] = cw
+			continue
+		}
+		capLimit := 0
+		switch col.width.kind {
+		case fixedWidth: // measured above
+		case fitWidth:
+			capLimit = col.width.n // 0 means uncapped
+		case flexWidth:
+			capLimit = max(body, col.width.n)
+		}
+		if capLimit == 0 || cw < capLimit {
+			for r := range t.rows {
+				if visSet != nil && visSet[r] {
+					continue
+				}
+				if visSet == nil && visCount == len(t.rows) {
+					break
+				}
+				cw = max(cw, lipgloss.Width(col.cell(t.rows[r])))
+				if capLimit > 0 && cw >= capLimit {
+					break
+				}
+			}
+		}
+		if capLimit == 0 || cw < capLimit {
+			for _, row := range t.measured {
+				cw = max(cw, lipgloss.Width(col.cell(row)))
+				if capLimit > 0 && cw >= capLimit {
+					break
+				}
+			}
+		}
+		widest[c] = cw
+	}
+
 	sortCol, sorted := t.sortColumn(s)
-	cols := t.layout(body, cells, sortCol.by)
-	strong := lipgloss.NewStyle().Foreground(t.pal.strong).Bold(true)
-	faint := lipgloss.NewStyle().Foreground(t.pal.faint)
-	accent := lipgloss.NewStyle().Foreground(t.pal.accent)
+	cols := t.layoutWidths(body, widest, sortCol.by)
+	st := t.pal.styles()
+	strong := st.strongBold
+	faint := st.faint
+	accent := st.accent
 	plain := func(s string) string { return "  " + s + " " }
 
 	headers := make([]string, len(cols))
@@ -454,23 +520,22 @@ func (t table[R]) draw(s tableState, w, h int) string {
 		}
 	}
 	lines := []string{plain(line(cols, headers, body))}
-	shown := t.shown(s)
-	sel := t.at(s, shown)
 	center := func(text string) string { return lipgloss.PlaceHorizontal(inner, lipgloss.Center, faint.Render(text)) }
 	if len(shown) == 0 {
 		lines = append(lines, plain(fit(faint.Render(t.empty), body)))
 	}
-	start, end := rowStack.window(len(shown), t.room(h), max(sel, 0), s.start)
 	if start > 0 {
 		lines = append(lines, center(fmt.Sprintf("▲ %d more", start)))
 	}
+	barSel := accent.Render("▌")
+	selBg := t.pal.bgSeq(t.pal.selected)
+	row := make([]string, len(cols))
 	for i := start; i < end; i++ {
 		r := shown[i]
 		dim := t.dim != nil && t.dim(t.rows[r])
 		again := i > start && t.group != nil && t.group(t.rows[r]) == t.group(t.rows[shown[i-1]])
-		row := make([]string, len(cols))
 		for j, c := range cols {
-			cell := cells[c.at][r]
+			cell := visCells[c.at][i-start]
 			switch {
 			case again && c.once:
 				cell = ""
@@ -488,8 +553,7 @@ func (t table[R]) draw(s tableState, w, h int) string {
 			lines = append(lines, plain(text))
 			continue
 		}
-		bar := lipgloss.NewStyle().Foreground(t.pal.accent).Render("▌")
-		lines = append(lines, bar+withBg(" "+text+" ", inner-1, t.pal.selected))
+		lines = append(lines, barSel+withBgSeq(" "+text+" ", inner-1, selBg))
 	}
 	if end < len(shown) {
 		lines = append(lines, center(fmt.Sprintf("▼ %d more", len(shown)-end)))
@@ -506,7 +570,7 @@ func (t table[R]) draw(s tableState, w, h int) string {
 		}
 		return strings.Join(lines[:min(len(lines), max(h, 0))], "\n")
 	}
-	subtle := lipgloss.NewStyle().Foreground(t.pal.subtle)
+	subtle := st.subtle
 	count := subtle.Render(t.count(s, len(shown)))
 	if sorted && !marked {
 		// The column sorted by doesn't show at this width, or in zen.
@@ -520,9 +584,10 @@ func (t table[R]) draw(s tableState, w, h int) string {
 // subtle) in its top edge, each line fit between its sides, blank lines to
 // its bottom.
 func (p palette) box(title, count string, lines []string, w, h int) string {
-	edge := lipgloss.NewStyle().Foreground(p.outline)
+	st := p.styles()
+	edge := st.outline
 	inner := max(w-2, 0)
-	label := lipgloss.NewStyle().Foreground(p.accent).Bold(true).Render(title)
+	label := st.accentBold.Render(title)
 	if count != "" {
 		label += " " + count
 	}
@@ -530,14 +595,16 @@ func (p palette) box(title, count string, lines []string, w, h int) string {
 	if title == "" {
 		label = ""
 	}
+	side := edge.Render("│")
 	top := edge.Render("╭─") + label + edge.Render(strings.Repeat("─", max(inner-1-lipgloss.Width(label), 0))+"╮")
-	out := []string{top}
+	out := make([]string, 0, max(h, 2))
+	out = append(out, top)
 	for i := range max(h-2, 0) {
 		l := ""
 		if i < len(lines) {
 			l = lines[i]
 		}
-		out = append(out, edge.Render("│")+fit(l, inner)+edge.Render("│"))
+		out = append(out, side+fit(l, inner)+side)
 	}
 	return strings.Join(append(out, edge.Render("╰"+strings.Repeat("─", inner)+"╯")), "\n")
 }

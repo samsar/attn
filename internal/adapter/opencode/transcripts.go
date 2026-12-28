@@ -614,15 +614,45 @@ func (a *Adapter) follow(ctx context.Context, session, item string, c cursor, li
 	}
 }
 
+type followKey struct {
+	session string
+	item    string
+}
+
+type followEnd struct {
+	stamp  dbStamp
+	maxSeq int64
+	maxUpd int64
+}
+
+const maxFollowEnds = 128
+
 // followOnce is one try of follow; news says there was something to read
 // or the cursor no longer fits.
 func (a *Adapter) followOnce(ctx context.Context, session, item string, c cursor, limit int) (reading, bool, error) {
+	db := a.database()
+	var before dbStamp
+	key := followKey{session: session, item: item}
+	if db.log == nil {
+		before = db.stamp()
+		if before.valid {
+			a.followMu.Lock()
+			end, ok := a.followEnds[key]
+			a.followMu.Unlock()
+			if ok && end.stamp == before && c.seq == end.maxSeq && end.maxUpd <= c.updated {
+				return reading{end: c.String()}, false, nil
+			}
+		}
+	}
 	var (
-		r    reading
-		news bool
+		r         reading
+		news      bool
+		sawFound  bool
+		sawMaxSeq int64
+		sawMaxUpd int64
 	)
 	err := a.within(ctx, func(tx *sql.Tx) error {
-		r, news = reading{}, false
+		r, news, sawFound = reading{}, false, false
 		l, found, err := a.lookAt(ctx, tx, session, item)
 		if err != nil || !found {
 			r.missing, news = !found, true
@@ -632,6 +662,7 @@ func (a *Adapter) followOnce(ctx context.Context, session, item string, c cursor
 		if l.maxSeq.Valid {
 			last = l.maxSeq.V
 		}
+		sawFound, sawMaxSeq, sawMaxUpd = true, last, l.maxUpd
 		switch {
 		case c.seq > last:
 		case c.seq == last && l.maxUpd <= c.updated:
@@ -655,6 +686,16 @@ func (a *Adapter) followOnce(ctx context.Context, session, item string, c cursor
 		r.reset = true
 		return err
 	})
+	if err == nil && sawFound && before.valid && db.stamp() == before {
+		a.followMu.Lock()
+		if a.followEnds == nil {
+			a.followEnds = map[followKey]followEnd{}
+		} else if len(a.followEnds) >= maxFollowEnds {
+			clear(a.followEnds)
+		}
+		a.followEnds[key] = followEnd{stamp: before, maxSeq: sawMaxSeq, maxUpd: sawMaxUpd}
+		a.followMu.Unlock()
+	}
 	return r, news, err
 }
 

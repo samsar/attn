@@ -33,7 +33,7 @@ func (s *Service) RollUp(ctx context.Context) ([]string, error) {
 	if len(open) == 0 {
 		return nil, nil
 	}
-	events, err := s.o.Store.EventsSince(ctx, time.Time{})
+	events, _, err := s.o.Store.EventsForWindow(ctx, open[0])
 	if err != nil {
 		return nil, err
 	}

@@ -337,9 +337,26 @@ func (k *Keeper) path(session string) string { return filepath.Join(k.o.Dir, ses
 // failed records and logs why a copy, read or restore of session's
 // transcript, agent's, failed; the same again is logged once.
 func (k *Keeper) failed(session, agent, what string, err error, copying bool) {
+	const maxFailures = 256
 	why := pathless(err).Error()
 	k.statusMu.Lock()
-	was := k.failures[session]
+	was, exists := k.failures[session]
+	if !exists && len(k.failures) >= maxFailures {
+		var oldestKey string
+		var oldestAt time.Time
+		first := true
+		for s, f := range k.failures {
+			if s == "" {
+				continue
+			}
+			if first || f.at.Before(oldestAt) {
+				oldestKey, oldestAt, first = s, f.at, false
+			}
+		}
+		if !first {
+			delete(k.failures, oldestKey)
+		}
+	}
 	k.failures[session] = failure{agent: agent, what: what, why: why, at: k.o.Now(), copying: copying}
 	k.statusMu.Unlock()
 	if was.what == what && was.why == why {

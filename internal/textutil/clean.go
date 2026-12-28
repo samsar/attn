@@ -19,17 +19,35 @@ import (
 //   - The result is trimmed and, past maxRunes, cut to maxRunes-1 runes
 //     plus "…". maxRunes <= 0 means no cap.
 //
-// Clean is idempotent.
+// Clean is idempotent. The result is a copy, so keeping it doesn't keep the
+// text s was cut from.
 func Clean(s string, maxRunes int) string {
-	return truncate(strings.TrimSpace(OneLine(s)), maxRunes)
+	return strings.Clone(truncate(strings.TrimSpace(OneLine(s)), maxRunes))
 }
 
 // OneLine sanitizes s like Clean, but neither trims nor truncates it, for
-// text fields where typed spaces must be kept.
+// text fields where typed spaces must be kept. It returns s itself when there
+// is nothing to change, so to keep the result of a part of a long text, use
+// Clean or clone it.
 func OneLine(s string) string {
+	// Replace CR/LF explicitly first (zero-alloc when absent) so both runtime
+	// callers and static log-injection analyzers see line breaks removed.
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	// Zero-allocation fast path for printable ASCII (the common case).
+	i := 0
+	for ; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c >= 0x7f {
+			break
+		}
+	}
+	if i == len(s) {
+		return s
+	}
 	var b strings.Builder
 	b.Grow(len(s))
-	for _, r := range s { // ranging over a string yields U+FFFD for each invalid byte
+	b.WriteString(s[:i])
+	for _, r := range s[i:] { // ranging over a string yields U+FFFD for each invalid byte
 		switch {
 		case lineBreak(r):
 			b.WriteByte(' ')
@@ -39,6 +57,36 @@ func OneLine(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// LogValue sanitizes s for structured logging by stripping CR/LF and control
+// characters. Clean printable ASCII strings return without allocation.
+func LogValue(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return OneLine(s)
+}
+
+// LogError returns err's message sanitized for structured logging, or "" for
+// a nil error.
+func LogError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return LogValue(err.Error())
+}
+
+// LogSlice returns a copy of ss with each element sanitized for structured
+// logging.
+func LogSlice(ss []string) []string {
+	if len(ss) == 0 {
+		return nil
+	}
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = LogValue(s)
+	}
+	return out
 }
 
 // lineBreak reports whether r ends a line.

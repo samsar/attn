@@ -8,6 +8,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // A process attn ended that outlives exitWait is yours to end: attn tells you
@@ -70,7 +71,7 @@ func (s *State) endedProcess(r store.Hosted) string {
 	}
 	key, err := s.readEndedProcess(r)
 	if err != nil {
-		s.log.Warn("can't read which process attn ended", "agent", r.AgentID, "run", r.RunID, "err", err)
+		s.log.Warn("can't read which process attn ended", "agent", textutil.LogValue(r.AgentID), "run", textutil.LogValue(r.RunID), "err", textutil.LogError(err))
 		return ""
 	}
 	s.endedAs[r.RunID] = key

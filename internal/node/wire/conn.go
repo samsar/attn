@@ -3,6 +3,7 @@ package wire
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -287,7 +289,16 @@ func (c *Conn) call(ctx context.Context, method, path string, query url.Values, 
 	if out == nil {
 		return t, nil
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var reader io.Reader = resp.Body
+	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		gz, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return t, fmt.Errorf("%w: reading its answer to %s: %w", ErrDropped, path, err)
+		}
+		defer func() { _ = gz.Close() }() // reading says what it would
+		reader = gz
+	}
+	b, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	switch {
 	case err != nil:
 		return t, fmt.Errorf("%w: reading its answer to %s: %w", ErrDropped, path, err)
@@ -320,6 +331,9 @@ func (c *Conn) send(ctx context.Context, method, path string, query url.Values, 
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if path != "watch" {
+		req.Header.Set("Accept-Encoding", "gzip")
 	}
 	resp, err := c.cc.RoundTrip(req)
 	if err != nil {

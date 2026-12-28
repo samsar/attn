@@ -4,7 +4,9 @@ package platform
 
 import (
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,8 +61,59 @@ type Proc struct {
 }
 
 // Processes lists every process, without TTY, which would take a stat each. The
-// attn that the end-to-end tests build lists theirs alone (proc_e2e.go).
-func Processes() ([]Proc, error) { return list() }
+// attn that the end-to-end tests build lists theirs alone (proc_e2e.go). When
+// called inside a ShareProcesses scope, concurrent and repeated calls reuse a
+// single OS scan and each caller receives an independent slice copy.
+func Processes() ([]Proc, error) {
+	procShare.mu.Lock()
+	b := procShare.batch
+	procShare.mu.Unlock()
+	if b == nil {
+		return list()
+	}
+	b.once.Do(func() {
+		b.procs, b.err = list()
+	})
+	if b.err != nil {
+		return nil, b.err
+	}
+	return slices.Clone(b.procs), nil
+}
+
+type procBatch struct {
+	once  sync.Once
+	procs []Proc
+	err   error
+}
+
+var procShare struct {
+	mu    sync.Mutex
+	refs  int
+	batch *procBatch
+}
+
+// ShareProcesses opens a reference-counted window in which calls to Processes
+// share a single OS process-table scan. Call the returned function when the
+// poll cycle finishes.
+func ShareProcesses() func() {
+	procShare.mu.Lock()
+	if procShare.refs == 0 {
+		procShare.batch = &procBatch{}
+	}
+	procShare.refs++
+	procShare.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			procShare.mu.Lock()
+			procShare.refs--
+			if procShare.refs == 0 {
+				procShare.batch = nil
+			}
+			procShare.mu.Unlock()
+		})
+	}
+}
 
 var list = processes
 

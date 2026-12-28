@@ -21,7 +21,7 @@ const countAgents = `SELECT COUNT(*) FROM (SELECT 1 FROM agents a
 // Asked returns when ask name was first made, zero if never.
 func (d *DB) Asked(ctx context.Context, name string) (time.Time, error) {
 	var at int64
-	err := d.db.QueryRowContext(ctx, `SELECT asked_at FROM asks WHERE name = ?`, name).Scan(&at)
+	err := d.reader.QueryRowContext(ctx, `SELECT asked_at FROM asks WHERE name = ?`, name).Scan(&at)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return time.Time{}, nil
@@ -51,7 +51,7 @@ func (d *DB) MarkAsked(ctx context.Context, name string, at time.Time) (time.Tim
 // run in its home whatever its age (Prune), so they stay left out.
 func (d *DB) CountAgents(ctx context.Context, dir string, most int) (int, error) {
 	var n int
-	if err := d.db.QueryRowContext(ctx, countAgents, dir, most).Scan(&n); err != nil {
+	if err := d.reader.QueryRowContext(ctx, countAgents, dir, most).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count the agents: %w", err)
 	}
 	return n, nil

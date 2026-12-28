@@ -131,6 +131,21 @@ func New(socketPath string) *Client {
 	return &Client{http: &http.Client{Transport: transport}, held: &http.Client{Transport: held}, userAgent: userAgent("attn"), build: thisBuild()}
 }
 
+// CloseIdleConnections closes any idle keep-alive connections held by c's
+// transports. Short-lived clients (such as daemon startup probes) should call
+// this when done.
+func (c *Client) CloseIdleConnections() {
+	if c == nil {
+		return
+	}
+	if c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+	if c.held != nil {
+		c.held.CloseIdleConnections()
+	}
+}
+
 // thisBuild is this attn's build as X-Attn-Build sends it, its file read
 // once; "" when attn can't find its own file.
 var thisBuild = sync.OnceValue(func() string {
@@ -497,6 +512,39 @@ func (c *Client) ChangeKeys(ctx context.Context, change model.KeyChange) (model.
 
 // Hook hands the daemon one hook event. Only ctx bounds it: the hook gives
 // it a few milliseconds, then spools the event instead.
+// SendHook delivers one hook event over socketPath using a lightweight
+// one-shot unix socket HTTP request, avoiding Client's executable stat and
+// keep-alive connection pools on the short-lived `attn hook` hot path.
+func SendHook(ctx context.Context, socketPath string, e model.HookEvent) error {
+	body, err := json.Marshal(e)
+	if err != nil {
+		return fmt.Errorf("encode /v1/hooks: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/hooks", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", userAgent("attn"))
+	tr := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+		DisableKeepAlives: true,
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		return transportError(ctx, err)
+	}
+	defer closeBody(resp)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	return apiError(resp)
+}
+
 func (c *Client) Hook(ctx context.Context, e model.HookEvent) error {
 	return c.post(ctx, "/v1/hooks", e)
 }

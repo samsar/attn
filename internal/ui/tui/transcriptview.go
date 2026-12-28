@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"image/color"
 	"slices"
 	"strings"
 
@@ -166,15 +165,16 @@ func (m Model) recordRows(tv transcriptView, i, w int) []recordRow {
 		out = append(out, recordRow{})
 	}
 	bar := "  "
+	st := m.pal.styles()
 	if i == tv.sel {
-		bar = lipgloss.NewStyle().Foreground(m.pal.accent).Render("▌ ")
+		bar = st.accent.Render("▌ ")
 	}
 	for j, l := range lines {
 		lead := bar
 		if stamp > 0 {
-			t := strings.Repeat(" ", stampWidth)
+			t := spaces(stampWidth)
 			if j == 0 && !r.At.IsZero() {
-				t = lipgloss.NewStyle().Foreground(m.pal.faint).Render(r.At.Local().Format("15:04:05")) + " "
+				t = st.faint.Render(r.At.Local().Format("15:04:05")) + " "
 			}
 			lead += t
 		}
@@ -195,8 +195,7 @@ func (m Model) recordLines(r model.Record, w int, l recordLook) []recordRow {
 	var rest []recordRow
 	switch {
 	case l.past != nil:
-		body := lipgloss.NewStyle().Foreground(m.pal.text)
-		rest = m.passage(l, strings.Count(r.Text, "\n")+1, "; the rest is in the session", body, max(w-len(resultIndent), 1))
+		rest = m.passage(l, strings.Count(r.Text, "\n")+1, "; the rest is in the session", m.pal.styles().text, max(w-len(resultIndent), 1))
 	case r.Cut:
 		rest = []recordRow{m.aside("… cut short here; the rest is in the session", max(w-len(resultIndent), 1))}
 	}
@@ -204,33 +203,33 @@ func (m Model) recordLines(r model.Record, w int, l recordLook) []recordRow {
 }
 
 func (m Model) recordBody(r model.Record, w int, l recordLook) []recordRow {
-	style := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
-	lead := func(prefix string, glyph, text color.Color) []recordRow {
-		return l.lead(style(glyph).Render(prefix), w, span{text: r.Text, style: style(text)})
+	st := m.pal.styles()
+	lead := func(prefix string, glyph, text lipgloss.Style) []recordRow {
+		return l.lead(glyph.Render(prefix), w, span{text: r.Text, style: text})
 	}
 	switch r.Kind {
 	case model.RecordPrompt:
 		return m.bubble(r.Text, w, l)
 	case model.RecordText:
-		return lead("⏺ ", m.pal.text, m.pal.text)
+		return lead("⏺ ", st.text, st.text)
 	case model.RecordTool:
 		return m.toolLines(*r.Tool, w, l)
 	case model.RecordOutput:
-		return lead("", m.pal.text, m.pal.text)
+		return lead("", st.text, st.text)
 	case model.RecordNotice:
 	}
 	switch r.Notice {
 	case model.NoticeError:
-		return lead("⏺ ", m.pal.errored, m.pal.errored)
+		return lead("⏺ ", st.errored, st.errored)
 	case model.NoticeInterrupted:
-		return lead(resultIndent, m.pal.faint, m.pal.errored)
+		return lead(resultIndent, st.faint, st.errored)
 	case model.NoticeOutput:
-		return lead(resultIndent, m.pal.faint, m.pal.subtle)
+		return lead(resultIndent, st.faint, st.subtle)
 	case model.NoticeCompacted, model.NoticeTask:
-		return lead("✻ ", m.pal.subtle, m.pal.subtle)
+		return lead("✻ ", st.subtle, st.subtle)
 	case model.NoticeInfo:
 	}
-	return lead("※ ", m.pal.faint, m.pal.faint)
+	return lead("※ ", st.faint, st.faint)
 }
 
 // lead is spans wrapped to w cells after prefix, the lines after the first
@@ -238,9 +237,10 @@ func (m Model) recordBody(r model.Record, w int, l recordLook) []recordRow {
 func (l recordLook) lead(prefix string, w int, spans ...span) []recordRow {
 	pw := lipgloss.Width(prefix)
 	out := l.wrap(max(w-pw, 1), spans...)
+	pad := spaces(pw)
 	for i := range out {
 		if i > 0 {
-			prefix = strings.Repeat(" ", pw)
+			prefix = pad
 		}
 		out[i].text = prefix + out[i].text
 	}
@@ -252,7 +252,7 @@ func (l recordLook) lead(prefix string, w int, spans ...span) []recordRow {
 func (m Model) bubble(text string, w int, l recordLook) []recordRow {
 	const pad = 4 // " › " before, " " after
 	inner := max(w-pad, 1)
-	out := l.wrap(inner, span{text: text, style: lipgloss.NewStyle().Foreground(m.pal.strong)})
+	out := l.wrap(inner, span{text: text, style: m.pal.styles().strong})
 	width := 0
 	for _, r := range out {
 		width = max(width, lipgloss.Width(r.text))

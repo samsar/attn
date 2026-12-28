@@ -126,8 +126,19 @@ func textText(t textOut) string {
 		fmt.Fprintf(&s, "%s, conversation %s: %d records from its start, the newest last\n", t.Agent, t.Session, len(t.Records))
 	}
 	for _, r := range t.Records {
-		label := map[string]string{"prompt": "[user]", "reply": "[agent]", "tool": "[tool]"}[r.Kind]
-		s.WriteString(label + " " + strings.ReplaceAll(r.Text, "\n", "\n  ") + "\n")
+		var label string
+		switch r.Kind {
+		case "prompt":
+			label = "[user]"
+		case "reply":
+			label = "[agent]"
+		case "tool":
+			label = "[tool]"
+		}
+		s.WriteString(label)
+		s.WriteByte(' ')
+		s.WriteString(strings.ReplaceAll(r.Text, "\n", "\n  "))
+		s.WriteByte('\n')
 	}
 	return s.String()
 }

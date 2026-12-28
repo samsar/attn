@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samsar/attn/internal/client"
@@ -28,6 +29,8 @@ const (
 	// mcpHold is how long a list request waits for a list other than the
 	// relay's before answering that it is still the one.
 	mcpHold = 50 * time.Second
+	// maxMCPWaiting caps concurrent long-polling GET /v1/mcp/tools?after=... requests.
+	maxMCPWaiting = 64
 	// maxToolArgs bounds a call's arguments.
 	maxToolArgs = 256 << 10
 	// mcpCallRoute is a tool's call, whose request line names the tool.
@@ -47,6 +50,7 @@ type mcpTools struct {
 	err     error
 	chief   string
 	changed chan struct{}
+	waiting atomic.Int32
 }
 
 // tools is the catalog: each actor's tools reading through this API, in
@@ -102,6 +106,14 @@ func (s *Server) listTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if after := r.URL.Query().Get("after"); after != "" && after == list.Fingerprint {
+		if s.mcp.waiting.Add(1) > maxMCPWaiting {
+			s.mcp.waiting.Add(-1)
+			w.Header().Set("Retry-After", "2")
+			writeProblem(w, r, http.StatusServiceUnavailable, problemTooManyWaiting,
+				fmt.Sprintf("at most %d tool list requests may wait at once", maxMCPWaiting))
+			return
+		}
+		defer s.mcp.waiting.Add(-1)
 		s.holdList(r.Context(), changed)
 		if list, ok = s.listFor(actor); !ok || list.Fingerprint == after {
 			w.Header().Set("ETag", strconv.Quote(after))
@@ -201,7 +213,7 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set(model.ToolsHeader, list.Fingerprint)
-	s.writeJSON(w, r, res)
+	s.writeRawJSON(w, http.StatusOK, res)
 }
 
 // toolArgs reads a call's arguments: a JSON object, {} when none, sent as

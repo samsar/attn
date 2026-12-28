@@ -5,7 +5,8 @@ import (
 	"unicode/utf8"
 )
 
-const tabWidth = 4
+// tab is what a tab is expanded to.
+const tab = "    "
 
 // Text sanitizes s like Clean but keeps its lines, for prose such as a
 // prompt or a tool's output. Escape sequences are removed whole (so no
@@ -14,8 +15,15 @@ const tabWidth = 4
 // maxRunes (a line break counts as one) the text is cut, at a line end
 // when one is near, and cut reports it. maxRunes <= 0 means no cap.
 //
-// Text is idempotent.
+// Text is idempotent. The result is a copy, so keeping it doesn't keep the
+// text s was cut from.
 func Text(s string, maxRunes int) (text string, cut bool) {
+	if isCleanASCIIText(s) {
+		if maxRunes <= 0 || len(s) <= maxRunes {
+			return strings.Clone(s), false
+		}
+		return cutText(s, maxRunes), true
+	}
 	s = strings.ReplaceAll(stripEscapes(s), "\r\n", "\n")
 	s = strings.Map(func(r rune) rune {
 		if r == '\r' || r == 0x2028 || r == 0x2029 {
@@ -35,19 +43,57 @@ func Text(s string, maxRunes int) (text string, cut bool) {
 	}
 	text = strings.Join(lines, "\n")
 	if maxRunes <= 0 || utf8.RuneCountInString(text) <= maxRunes {
+		if len(lines) == 1 {
+			text = strings.Clone(text) // Join returns a lone line as it is, a part of s
+		}
 		return text, false
 	}
 	return cutText(text, maxRunes), true
 }
 
+// isCleanASCIIText reports whether s is already sanitized printable ASCII text
+// with no leading/trailing blank lines and no trailing spaces on any line.
+func isCleanASCIIText(s string) bool {
+	if len(s) == 0 {
+		return true
+	}
+	if s[0] == '\n' || s[len(s)-1] == '\n' || s[len(s)-1] == ' ' {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c >= 0x20 && c < 0x7f {
+			continue
+		}
+		if c == '\n' {
+			if s[i-1] == ' ' {
+				return false
+			}
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // lineOf sanitizes one line, expanding tabs.
 func lineOf(l string) string {
+	i := 0
+	for ; i < len(l); i++ {
+		if c := l[i]; c < 0x20 || c >= 0x7f {
+			break
+		}
+	}
+	if i == len(l) {
+		return l
+	}
 	var b strings.Builder
 	b.Grow(len(l))
-	for _, r := range l {
+	b.WriteString(l[:i])
+	for _, r := range l[i:] {
 		switch {
 		case r == '\t':
-			b.WriteString(strings.Repeat(" ", tabWidth))
+			b.WriteString(tab)
 		case forbidden(r):
 		default:
 			b.WriteRune(r)

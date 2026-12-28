@@ -343,6 +343,11 @@ func changedAfterAnObservation(t *testing.T, wrap Wrap) {
 	for len(fx.n.Changed()) > 0 {
 		<-fx.n.Changed()
 	}
+	// Of an observation that changed nothing, a node may tell or not: this Mac's
+	// does, a host's log doesn't. One that changed something is always told of.
+	updated := listed()
+	updated.Detail = "changed"
+	fx.h.list(updated)
 	time.Sleep(3 * time.Second) // past what Refresh takes for recent
 	if err := fx.n.Refresh(t.Context()); err != nil {
 		t.Fatal(err)

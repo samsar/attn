@@ -320,10 +320,12 @@ func (s starter) waitForHolder(ctx context.Context, h home.Home, pid int) (model
 // answers polls until a daemon for h answers, for up to wait, then returns
 // timedOut's error.
 func answers(ctx context.Context, h home.Home, wait time.Duration, timedOut func() error) (model.Health, error) {
+	c := client.New(h.Socket())
+	defer c.CloseIdleConnections()
 	var d model.Health
 	err := poll(ctx, wait, func() (bool, error) {
 		var err error
-		d, err = healthOf(ctx, h)
+		d, err = healthWith(ctx, c, h)
 		return err == nil, nil
 	}, timedOut)
 	return d, err
@@ -331,7 +333,13 @@ func answers(ctx context.Context, h home.Home, wait time.Duration, timedOut func
 
 // healthOf asks the socket's daemon who it is, failing unless it serves h.
 func healthOf(ctx context.Context, h home.Home) (model.Health, error) {
-	d, err := client.New(h.Socket()).Healthz(ctx)
+	c := client.New(h.Socket())
+	defer c.CloseIdleConnections()
+	return healthWith(ctx, c, h)
+}
+
+func healthWith(ctx context.Context, c *client.Client, h home.Home) (model.Health, error) {
+	d, err := c.Healthz(ctx)
 	if err != nil {
 		return model.Health{}, err
 	}
@@ -381,6 +389,8 @@ func (s starter) spawn(h home.Home) (<-chan error, error) {
 // lock to a daemon started elsewhere (so keep waiting) or refused to
 // start; any other exit failed. The log says why.
 func (s starter) wait(ctx context.Context, h home.Home, exited <-chan error) (model.Health, error) {
+	c := client.New(h.Socket())
+	defer c.CloseIdleConnections()
 	deadline := time.NewTimer(s.timeout)
 	defer deadline.Stop()
 	tick := time.NewTicker(startProbeEvery)
@@ -400,7 +410,7 @@ func (s starter) wait(ctx context.Context, h home.Home, exited <-chan error) (mo
 		case <-deadline.C:
 			return model.Health{}, fmt.Errorf("%w: no answer on %s within %s; see %s", ErrStartFailed, h.Socket(), s.timeout, h.DaemonLog())
 		case <-tick.C:
-			if d, err := healthOf(ctx, h); err == nil {
+			if d, err := healthWith(ctx, c, h); err == nil {
 				return d, nil
 			}
 		}

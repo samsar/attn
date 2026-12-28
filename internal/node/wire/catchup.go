@@ -281,6 +281,7 @@ func (r *Remote) updateShown() {
 	}
 	snap := r.snap
 	ls.shown, ls.shownRead = &snap, r.snapRead
+	r.snapGen++
 	if !ls.caughtUp {
 		ls.caughtUp, ls.ackNow = true, true
 		r.log.Info("host caught up", "records", ls.took, "from", ls.tookFrom, "to", ls.tookTo)
@@ -414,12 +415,17 @@ func (r *Remote) endPassed() {
 func (r *Remote) pop() node.HostRecord {
 	ls := &r.logs
 	rec := ls.queue[0]
+	ls.queue[0] = node.HostRecord{}
 	ls.queue, ls.refusals = ls.queue[1:], 0
+	if len(ls.queue) == 0 {
+		ls.queue = nil
+	}
 	ls.handled = max(ls.handled, rec.Position.Seq)
 	if ls.shown != nil && !rec.Base && rec.Position.Seq > ls.shown.Log.Seq {
 		snap := *ls.shown
 		snap.Runs, snap.Exits, snap.Log = rec.Runs, rec.Exits, rec.Position
 		ls.shown = &snap
+		r.snapGen++
 	}
 	r.updateShown()
 	return rec

@@ -45,7 +45,7 @@ func scanProposal(s scanner) (store.Proposal, error) {
 // proposals runs query and scans its proposals; what names the read in
 // errors.
 func (d *DB) proposals(ctx context.Context, what, query string, args ...any) ([]store.Proposal, error) {
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := d.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -70,7 +70,7 @@ func (d *DB) OpenProposals(ctx context.Context) ([]store.Proposal, error) {
 }
 
 func (d *DB) Proposal(ctx context.Context, id string) (store.Proposal, error) {
-	p, err := scanProposal(d.db.QueryRowContext(ctx, `SELECT `+proposalColumns+` FROM proposals WHERE id = ?`, id))
+	p, err := scanProposal(d.reader.QueryRowContext(ctx, `SELECT `+proposalColumns+` FROM proposals WHERE id = ?`, id))
 	if err != nil {
 		return store.Proposal{}, notFound(err, "proposal "+id)
 	}
@@ -93,7 +93,7 @@ func (d *DB) ProposalList(ctx context.Context, state, agent, before string, limi
 	}
 	if before != "" {
 		var at int64
-		if err := d.db.QueryRowContext(ctx, `SELECT made_at FROM proposals WHERE id = ?`, before).Scan(&at); err != nil {
+		if err := d.reader.QueryRowContext(ctx, `SELECT made_at FROM proposals WHERE id = ?`, before).Scan(&at); err != nil {
 			return nil, notFound(err, "proposal "+before)
 		}
 		where, args = append(where, `(made_at, id) < (?, ?)`), append(args, at, before)
@@ -107,7 +107,7 @@ func (d *DB) ProposalList(ctx context.Context, state, agent, before string, limi
 
 func (d *DB) ProposalsMade(ctx context.Context, since time.Time) (int, error) {
 	var n int
-	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM proposals WHERE made_at >= ?`, ms(since)).Scan(&n); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM proposals WHERE made_at >= ?`, ms(since)).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count the proposals made: %w", err)
 	}
 	return n, nil
@@ -115,7 +115,7 @@ func (d *DB) ProposalsMade(ctx context.Context, since time.Time) (int, error) {
 
 func (d *DB) Declined(ctx context.Context, hash string, since time.Time) (time.Time, error) {
 	var at sql.NullInt64
-	err := d.db.QueryRowContext(ctx, `SELECT MAX(ended_at) FROM proposals WHERE hash = ? AND ended_at >= ? AND state = 'declined'`,
+	err := d.reader.QueryRowContext(ctx, `SELECT MAX(ended_at) FROM proposals WHERE hash = ? AND ended_at >= ? AND state = 'declined'`,
 		hash, ms(since)).Scan(&at)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read when a proposal was declined: %w", err)
@@ -128,7 +128,7 @@ func (d *DB) Declined(ctx context.Context, hash string, since time.Time) (time.T
 
 func (d *DB) ProposalTallies(ctx context.Context, from, to time.Time) ([]store.ProposalTally, error) {
 	const what = "count the proposals"
-	rows, err := d.db.QueryContext(ctx, `SELECT kind, state, COUNT(*) FROM proposals WHERE made_at >= ? AND made_at < ?
+	rows, err := d.reader.QueryContext(ctx, `SELECT kind, state, COUNT(*) FROM proposals WHERE made_at >= ? AND made_at < ?
 		GROUP BY kind, state ORDER BY kind`, ms(from), ms(to))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -156,7 +156,7 @@ func (d *DB) ProposalTallies(ctx context.Context, from, to time.Time) ([]store.P
 
 func (d *DB) DeskCardWrites(ctx context.Context, since time.Time) (int, error) {
 	var n int
-	err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE at >= ? AND type = ? AND source = ?
+	err := d.reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE at >= ? AND type = ? AND source = ?
 		AND json_extract(payload, '$.desk') = 1`, ms(since), store.EventCard, string(store.SourceChief)).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count the desk's card writes: %w", err)
@@ -181,7 +181,7 @@ func (d *DB) CardFieldsOf(ctx context.Context, agentIDs []string) (map[string][]
 	const what = "load the cards of the proposals' agents"
 	marks, args := inList(agentIDs)
 	query := `SELECT agent_id, field, value, author, at, version FROM card_fields WHERE agent_id IN (` + marks + `)` //nolint:gosec // G202: placeholders alone, the ids its arguments
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := d.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}

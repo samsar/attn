@@ -1,6 +1,8 @@
 package wire
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Server timeouts. Peers are `attn node dial-stdio` and curl, which send
@@ -508,13 +511,14 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request, v any, err error)
 // would answer 200.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	p := problemOf(err)
+	call := textutil.LogValue(r.URL.Path)
 	switch {
 	case r.Context().Err() != nil:
-		s.log.Debug("a call cut short", "call", r.URL.Path, "err", err)
+		s.log.Debug("a call cut short", "call", call, "err", textutil.LogError(err))
 	case p.Status == http.StatusInternalServerError:
-		s.log.Warn("a call failed", "call", r.URL.Path, "err", err)
+		s.log.Warn("a call failed", "call", call, "err", textutil.LogError(err))
 	default:
-		s.log.Debug("a call refused", "call", r.URL.Path, "problem", p.Type)
+		s.log.Debug("a call refused", "call", call, "problem", textutil.LogValue(p.Type))
 	}
 	writeProblem(w, p)
 }
@@ -524,16 +528,51 @@ func badRequest(w http.ResponseWriter, detail string) {
 	writeProblem(w, problem{Type: problemPrefix + problemBadRequest, Title: "bad request", Status: http.StatusBadRequest, Detail: detail})
 }
 
-// writeJSON answers v; a write to a client that has gone logs at debug.
+// gzipMinBytes is the minimum JSON answer size to gzip-compress over SSH.
+const gzipMinBytes = 2048
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+// writeJSON answers v; a write to a client that has gone logs at debug. When
+// the client accepts gzip and the encoded payload is at least gzipMinBytes,
+// the response is compressed with gzip.BestSpeed to cut SSH wire bandwidth.
 func (s *Server) writeJSON(w http.ResponseWriter, r *http.Request, v any) {
+	call := textutil.LogValue(r.URL.Path)
+	raw, err := json.Marshal(v)
+	if err != nil {
+		s.log.Warn("encode an answer", "call", call, "err", textutil.LogError(err))
+		return
+	}
+	raw = append(raw, '\n')
 	w.Header().Set("Content-Type", "application/json")
-	err := json.NewEncoder(w).Encode(v)
+	body := raw
+	if len(raw) >= gzipMinBytes && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		var buf bytes.Buffer
+		gz := gzipWriterPool.Get().(*gzip.Writer)
+		gz.Reset(&buf)
+		_, werr := gz.Write(raw)
+		cerr := gz.Close()
+		gz.Reset(io.Discard)
+		gzipWriterPool.Put(gz)
+		if werr == nil && cerr == nil && buf.Len() < len(raw) {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Vary", "Accept-Encoding")
+			body = buf.Bytes()
+		}
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, err = w.Write(body)
 	switch {
 	case err == nil:
 	case r.Context().Err() != nil:
-		s.log.Debug("an answer no one reads", "call", r.URL.Path, "err", err)
+		s.log.Debug("an answer no one reads", "call", call, "err", textutil.LogError(err))
 	default:
-		s.log.Warn("write an answer", "call", r.URL.Path, "err", err)
+		s.log.Warn("write an answer", "call", call, "err", textutil.LogError(err))
 	}
 }
 

@@ -38,10 +38,29 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 	observed := s.observingAny()
 	snap.Runs = s.placed(snap.Runs, "")
 
-	next, b, err := s.observe(snap, "", now)
-	if err != nil {
-		s.stored(err, now)
-		return s.settle(usageChanged, now)
+	var (
+		next map[string]agent
+		b    *batch
+	)
+	for {
+		var err error
+		next, b, err = s.observe(snap, "", now)
+		if err != nil {
+			s.stored(err, now)
+			return s.settle(usageChanged, now)
+		}
+		if len(b.merges) == 0 || s.mergeBackedUp {
+			break
+		}
+		s.mu.Unlock()
+		err = s.ensureMergeBackup(now)
+		s.mu.Lock()
+		if err != nil {
+			s.stored(err, now)
+			shown := s.withActivity(next)
+			s.updateSeen(&s.observed, shown)
+			return s.replace(shown, usageChanged, now)
+		}
 	}
 	// Only a view the agents took in counts as answered, and they take it
 	// whether or not attn.db does.
@@ -51,7 +70,7 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 	s.lookAtPrompts(snap, b)
 	if err := s.commitMerging(b, now); err != nil {
 		shown := s.withActivity(next)
-		s.observed = s.seenAs(s.observed, shown)
+		s.updateSeen(&s.observed, shown)
 		return s.replace(shown, usageChanged, now)
 	}
 	s.samples = nil
@@ -61,7 +80,8 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 			next[id] = a
 		}
 	}
-	s.fresh, s.observed = s.seenAs(s.fresh, next), s.seenAs(s.observed, next)
+	s.updateSeen(&s.fresh, next)
+	s.updateSeen(&s.observed, next)
 	if observed {
 		s.forgetHeard(next)
 	}
@@ -88,40 +108,54 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 // guess at: each is logged once, counted as skipped and its agent left alone. A
 // new agent for one would fail attn.db's CHECK. Callers hold mu.
 func (s *State) placed(runs []node.Run, only string) []node.Run {
-	kept := make([]node.Run, 0, len(runs))
-	strays := map[string]bool{}
-	for key := range s.strays {
-		if only != "" && !strings.HasPrefix(key, node.OnHost(only, "")) {
-			strays[key] = true
+	var strays map[string]bool
+	if len(s.strays) > 0 && only != "" {
+		strays = make(map[string]bool, len(s.strays))
+		for key := range s.strays {
+			if !strings.HasPrefix(key, node.OnHost(only, "")) {
+				strays[key] = true
+			}
 		}
 	}
-	for _, r := range runs {
+	var kept []node.Run
+	for i, r := range runs {
 		if s.runsHarness(s.hostOf(r), r.Harness) {
 			if of := s.hosted[cmp.Or(r.RunID, r.Pane.RunID)].Harness; of != "" && of != r.Harness { // launched in the pane of a run its node doesn't look at
+				if kept == nil {
+					kept = slices.Clone(runs[:i])
+				}
 				r.RunID, r.Attached, r.AttachedIn, r.Pane.RunID = "", false, "", ""
+				kept = append(kept, r)
+				continue
 			}
-			kept = append(kept, r)
+			if kept != nil {
+				kept = append(kept, r)
+			}
 			continue
+		}
+		if kept == nil {
+			kept = make([]node.Run, i, len(runs))
+			copy(kept, runs[:i])
 		}
 		if !s.strays[r.Key] {
 			s.log.Warn("skipped a run of no harness the node runs", "run", r.Key, "harness", r.Harness)
 		}
+		if strays == nil {
+			strays = map[string]bool{}
+		}
 		strays[r.Key] = true
 	}
 	s.strays = strays
+	if kept == nil {
+		return runs
+	}
 	return kept
 }
 
-// commitMerging commits b, an observation's writes, as commit does. A merge
-// drops an agent for good, so the daemon's first merge waits for a copy of
-// attn.db, as a migration does, and each merge is logged. Callers hold mu.
+// commitMerging commits b, an observation's writes, as commit does. Callers
+// must ensure ensureMergeBackup has run before calling commitMerging with a
+// non-empty b.merges. Callers hold mu.
 func (s *State) commitMerging(b *batch, now time.Time) error {
-	if len(b.merges) > 0 && !s.mergeBackedUp {
-		if err := s.backUpBeforeMerge(now); err != nil {
-			s.stored(err, now)
-			return err
-		}
-	}
 	if err := s.commit(b, now); err != nil {
 		return err
 	}
@@ -136,36 +170,52 @@ func (s *State) commitMerging(b *batch, now time.Time) error {
 	return nil
 }
 
-// backUpBeforeMerge copies attn.db before the daemon's first merge. Callers
-// hold mu.
-func (s *State) backUpBeforeMerge(now time.Time) error {
+// ensureMergeBackup copies attn.db before the daemon's first merge without
+// holding mu. Callers must NOT hold mu.
+func (s *State) ensureMergeBackup(now time.Time) error {
+	s.mergeBackupMu.Lock()
+	defer s.mergeBackupMu.Unlock()
+	s.mu.RLock()
+	done := s.mergeBackedUp
+	s.mu.RUnlock()
+	if done {
+		return nil
+	}
 	ctx, cancel := storeCtx()
 	defer cancel()
 	name, err := s.store.Backup(ctx, store.BackupBeforeMerge, now)
 	if err != nil {
 		return fmt.Errorf("back up attn.db before merging agents: %w", err)
 	}
+	s.mu.Lock()
 	s.mergeBackedUp = true
+	s.mu.Unlock()
 	s.log.Info("backed up attn.db", "backup", filepath.Base(name))
 	return nil
 }
 
-// seenAs advances base to next for agents the snapshot observes, keeping base
-// for the rest, so a quiet harness or host changes nothing, nor does a run its
-// host's node has yet to see. Callers hold mu.
-func (s *State) seenAs(base, next map[string]agent) map[string]agent {
-	out := make(map[string]agent, len(next))
-	for id, a := range base {
-		if !s.observes(a.rec) || s.neverSeen(a) {
-			out[id] = a
+// updateSeen advances *base in place to next for agents the snapshot observes,
+// keeping *base for the rest, so a quiet harness or host changes nothing and
+// steady-state polls avoid allocating map copies. Callers hold mu.
+func (s *State) updateSeen(base *map[string]agent, next map[string]agent) {
+	if *base == nil {
+		*base = make(map[string]agent, len(next))
+	}
+	m := *base
+	for id, a := range m {
+		if s.observes(a.rec) && !s.neverSeen(a) {
+			if _, ok := next[id]; !ok {
+				delete(m, id)
+			}
 		}
 	}
 	for id, a := range next {
 		if s.observes(a.rec) && !s.neverSeen(a) {
-			out[id] = a
+			if cur, ok := m[id]; !ok || cur != a {
+				m[id] = a
+			}
 		}
 	}
-	return out
 }
 
 // neverSeen reports whether a's run is one from before its node began that
@@ -184,6 +234,9 @@ func (s *State) neverSeen(a agent) bool {
 // forgetHeard drops the last hook report times of runs no longer live. Callers
 // hold mu.
 func (s *State) forgetHeard(next map[string]agent) {
+	if len(s.heard) == 0 {
+		return
+	}
 	live := make(map[string]bool, len(next))
 	for _, a := range next {
 		live[a.run] = true
@@ -225,9 +278,12 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 	if err != nil {
 		return nil, nil, err
 	}
-	merged := map[string]bool{}
+	var merged map[string]bool
 	for _, f := range found {
 		if f.merge != "" {
+			if merged == nil {
+				merged = map[string]bool{}
+			}
 			merged[f.merge] = true
 		}
 	}
@@ -827,6 +883,12 @@ func (s *State) leftInPane(b *batch, next map[string]agent, now time.Time) error
 		}
 		left.rec = rec
 		next[id] = left
+	}
+	for run, id := range s.quit {
+		left, ok := next[id]
+		if !ok || left.run != "" || left.rec.Intent.Kind != model.IntentActive {
+			delete(s.quit, run)
+		}
 	}
 	return nil
 }

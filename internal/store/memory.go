@@ -145,6 +145,12 @@ type Memory interface {
 	Recall(ctx context.Context, match string, scope memory.Scope, before int64, limit int) ([]MemoryNote, error)
 	// Log returns scope's notes and summaries.
 	Log(ctx context.Context, scope memory.Scope) (memory.Log, error)
+	// WakeLines builds scope's wake view (through notes, all when < 0) in at
+	// most budget lines by reading only the needed summary and boundary rows.
+	WakeLines(ctx context.Context, scope memory.Scope, through, budget int) ([]memory.Line, error)
+	// ZoomLines returns node's two children in scope as view lines without
+	// loading the full log, or ErrNotFound if scope does not cover node.
+	ZoomLines(ctx context.Context, scope memory.Scope, node memory.Node) ([]memory.Line, error)
 	// MemoryStats is memory at a glance.
 	MemoryStats(ctx context.Context) (MemoryStats, error)
 	// DueNodes returns up to limit summaries due, bottom-up and oldest first

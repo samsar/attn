@@ -78,7 +78,7 @@ type State struct {
 	store store.Store
 	log   *slog.Logger
 
-	mu     sync.Mutex
+	mu     sync.RWMutex
 	seq    uint64
 	agents map[string]agent // by id: the agents attn follows
 	// fresh is the agents as of the last snapshot that observed anything and
@@ -127,10 +127,14 @@ type State struct {
 	// (lost.go).
 	sights map[string]sight
 	// archived is the store's off-board agents as last read; archivedRead says
-	// no write has come since, and only a write changes them.
+	// no write has come since, and archivedGen versions invalidations so a
+	// lock-free load never caches a stale snapshot.
 	archived     []store.Archived
 	archivedRead bool
-	// mergeBackedUp says attn.db was copied before the daemon's first merge.
+	archivedGen  uint64
+	// mergeBackedUp says attn.db was copied before the daemon's first merge;
+	// mergeBackupMu serializes that backup outside mu.
+	mergeBackupMu sync.Mutex
 	mergeBackedUp bool
 	// replies are the replies being typed or waiting for Claude to take them,
 	// by operation id; opsChanged is closed and replaced whenever an operation
@@ -482,8 +486,8 @@ func AgentID(nodeID, key string) string {
 
 // Seq returns the current change sequence.
 func (s *State) Seq() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.seq
 }
 
@@ -506,8 +510,8 @@ func (s *State) Timers() <-chan struct{} { return s.timers }
 func (s *State) Board(search string) model.Board {
 	search = CleanSearch(search)
 	words := searchWords(search)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	shown := slices.DeleteFunc(s.sorted(), s.underParent)
 	counts, attention, columns := board(shown)
 	for i, c := range columns {
@@ -578,8 +582,8 @@ func (s *State) observingAny() bool {
 // Agents returns every agent attn follows, in attention order, except the chief
 // of staff's desk.
 func (s *State) Agents() model.AgentList {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return model.AgentList{Seq: s.seq, Agents: s.sorted()}
 }
 

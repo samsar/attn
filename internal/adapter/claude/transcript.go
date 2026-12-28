@@ -67,6 +67,7 @@ type transcript struct {
 
 type transcripts struct {
 	projectsDir string
+	reader      *TranscriptReader
 	now         func() time.Time
 	log         *slog.Logger
 	byRun       map[string]*transcript
@@ -124,11 +125,29 @@ func (t *transcripts) Forget(live map[string]bool) {
 }
 
 func (t *transcripts) locate(key, rawCwd, sessionID string) string {
-	path, err := findTranscript(t.projectsDir, rawCwd, sessionID)
+	var (
+		path string
+		err  error
+	)
+	if t.reader != nil {
+		path, err = t.reader.find(rawCwd, sessionID)
+	} else {
+		path, err = findTranscript(t.projectsDir, rawCwd, sessionID)
+	}
 	if err != nil {
 		t.log.Debug("list transcript directories", "run", key, ErrAttr(err))
 	}
 	return path
+}
+
+// directTranscriptPath returns the direct expected transcript path for rawCwd
+// when its encoded project directory fits within maxEncodedDir, else "".
+func directTranscriptPath(projectsDir, rawCwd, sessionID string) string {
+	enc := encodeProjectDir(rawCwd)
+	if len(enc) > maxEncodedDir {
+		return ""
+	}
+	return filepath.Join(projectsDir, enc, sessionID+".jsonl")
 }
 
 // findTranscript returns sessionID's transcript under projectsDir, or ""
@@ -136,13 +155,17 @@ func (t *transcripts) locate(key, rawCwd, sessionID string) string {
 // then every project directory (for a name too long to reproduce, or a
 // session that changed directory). The error is a failed listing.
 func findTranscript(projectsDir, rawCwd, sessionID string) (string, error) {
+	if p := directTranscriptPath(projectsDir, rawCwd, sessionID); p != "" && isRegular(p) {
+		return p, nil
+	}
+	return scanTranscript(projectsDir, rawCwd, sessionID)
+}
+
+// scanTranscript scans every project directory under projectsDir for
+// sessionID's transcript.
+func scanTranscript(projectsDir, rawCwd, sessionID string) (string, error) {
 	file := sessionID + ".jsonl"
 	enc := encodeProjectDir(rawCwd)
-	if len(enc) <= maxEncodedDir {
-		if p := filepath.Join(projectsDir, enc, file); isRegular(p) {
-			return p, nil
-		}
-	}
 	dirs, err := os.ReadDir(projectsDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -194,15 +217,17 @@ func isRegular(path string) bool {
 // follow reads what was appended since the last read, or the tail when the
 // file is new to attn, truncated or replaced.
 func (tr *transcript) follow() error {
-	f, err := openRegular(tr.path)
+	if tr.info != nil {
+		if info, err := os.Stat(tr.path); err == nil && info.Mode() == tr.info.Mode() &&
+			os.SameFile(tr.info, info) && info.Size() == tr.offset && info.ModTime().Equal(tr.info.ModTime()) {
+			return nil
+		}
+	}
+	f, info, err := openRegularInfo(tr.path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
 	size := info.Size()
 	if tr.info == nil || !os.SameFile(tr.info, info) || size < tr.offset {
 		// A file new to attn: its tail says what its last response used.

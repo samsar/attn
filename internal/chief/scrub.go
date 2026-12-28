@@ -156,139 +156,109 @@ var (
 // the bare issuer tokens, so a token in one is counted once; the key and
 // .env rules then see removed and leave it.
 func Scrub(s string) (string, int) {
+	if s == "" {
+		return s, 0
+	}
 	n := 0
-	s = privateKey.ReplaceAllStringFunc(s, func(string) string {
-		n++
-		return removed
-	})
-	s = digestHeader.ReplaceAllStringFunc(s, func(header string) string {
-		m := digestHeader.FindStringSubmatch(header)
-		n++
-		return m[1] + removed
-	})
-	s = authHeader.ReplaceAllStringFunc(s, func(header string) string {
-		m := authHeader.FindStringSubmatch(header)
-		n++
-		return m[1] + removed
-	})
-	s = authColon.ReplaceAllStringFunc(s, func(header string) string {
-		m := authColon.FindStringSubmatch(header)
-		if strings.Contains(m[2], removed) {
-			return header // authHeader or digestHeader already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = authAssign.ReplaceAllStringFunc(s, func(header string) string {
-		m := authAssign.FindStringSubmatch(header)
-		if strings.Contains(m[2], removed) {
-			return header // an earlier rule already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = authSetting.ReplaceAllStringFunc(s, func(setting string) string {
-		m := authSetting.FindStringSubmatch(setting)
-		n++
-		return m[1] + removed
-	})
-	s = keyAuthHeader.ReplaceAllStringFunc(s, func(header string) string {
-		m := keyAuthHeader.FindStringSubmatch(header)
-		n++
-		return m[1] + removed
-	})
-	s = keyHeader.ReplaceAllStringFunc(s, func(header string) string {
-		m := keyHeader.FindStringSubmatch(header)
-		if strings.Contains(m[2], removed) {
-			return header // a keyAuthHeader already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = cookieValue.ReplaceAllStringFunc(s, func(header string) string {
-		m := cookieValue.FindStringSubmatch(header)
-		if strings.Contains(m[2], removed) {
-			return header // an authorization header already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = keyAssign.ReplaceAllStringFunc(s, func(setting string) string {
-		m := keyAssign.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // an earlier rule already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = keyColon.ReplaceAllStringFunc(s, func(setting string) string {
-		m := keyColon.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // an earlier rule already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = keyCamelAssign.ReplaceAllStringFunc(s, func(setting string) string {
-		m := keyCamelAssign.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // an earlier rule already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = keyCamelColon.ReplaceAllStringFunc(s, func(setting string) string {
-		m := keyCamelColon.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // an earlier rule already took it
-		}
-		n++
-		return m[1] + removed
-	})
-	s = envLine.ReplaceAllStringFunc(s, func(setting string) string {
-		m := envLine.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // a token already removed
-		}
-		n++
-		return m[1] + removed
-	})
-	s = envLower.ReplaceAllStringFunc(s, func(setting string) string {
-		m := envLower.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // a token already removed
-		}
-		n++
-		return m[1] + removed
-	})
-	s = envLowerAmbiguous.ReplaceAllStringFunc(s, func(setting string) string {
-		m := envLowerAmbiguous.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // a token already removed
-		}
-		n++
-		return m[1] + removed
-	})
-	s = authLine.ReplaceAllStringFunc(s, func(setting string) string {
-		m := authLine.FindStringSubmatch(setting)
-		if strings.Contains(m[2], removed) {
-			return setting // a token already removed
-		}
-		n++
-		return m[1] + removed
-	})
-	s = urlCred.ReplaceAllStringFunc(s, func(cred string) string {
-		m := urlCred.FindStringSubmatch(cred)
-		n++
-		return m[1] + removed + "@"
-	})
-	s = tokens.ReplaceAllStringFunc(s, func(string) string {
-		n++
-		return removed
-	})
-	s = bearer.ReplaceAllStringFunc(s, func(string) string {
-		n++
-		return removed
-	})
+	if strings.Contains(s, "PRIVATE KEY") {
+		s = scrubWhole(s, privateKey, &n)
+	}
+	hasColon := strings.IndexByte(s, ':') >= 0
+	hasEq := strings.IndexByte(s, '=') >= 0
+	if hasColon {
+		s = scrubSubmatch(s, digestHeader, removed, false, &n)
+		s = scrubSubmatch(s, authHeader, removed, false, &n)
+		s = scrubSubmatch(s, authColon, removed, true, &n)
+	}
+	if hasEq {
+		s = scrubSubmatch(s, authAssign, removed, true, &n)
+	}
+	if hasColon || hasEq {
+		s = scrubSubmatch(s, authSetting, removed, false, &n)
+	}
+	if hasColon {
+		s = scrubSubmatch(s, keyAuthHeader, removed, false, &n)
+		s = scrubSubmatch(s, keyHeader, removed, true, &n)
+		s = scrubSubmatch(s, cookieValue, removed, true, &n)
+	}
+	if hasEq {
+		s = scrubSubmatch(s, keyAssign, removed, true, &n)
+	}
+	if hasColon {
+		s = scrubSubmatch(s, keyColon, removed, true, &n)
+	}
+	if hasEq {
+		s = scrubSubmatch(s, keyCamelAssign, removed, true, &n)
+	}
+	if hasColon {
+		s = scrubSubmatch(s, keyCamelColon, removed, true, &n)
+	}
+	if hasColon || hasEq {
+		s = scrubSubmatch(s, envLine, removed, true, &n)
+	}
+	if hasEq {
+		s = scrubSubmatch(s, envLower, removed, true, &n)
+		s = scrubSubmatch(s, envLowerAmbiguous, removed, true, &n)
+	}
+	if hasColon || hasEq {
+		s = scrubSubmatch(s, authLine, removed, true, &n)
+	}
+	if hasColon && strings.Contains(s, "://") && strings.IndexByte(s, '@') >= 0 {
+		s = scrubSubmatch(s, urlCred, removed+"@", false, &n)
+	}
+	s = scrubWhole(s, tokens, &n)
+	s = scrubWhole(s, bearer, &n)
 	return s, n
+}
+
+// scrubWhole replaces every match of re in s with removed in a single pass.
+func scrubWhole(s string, re *regexp.Regexp, n *int) string {
+	locs := re.FindAllStringIndex(s, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, loc := range locs {
+		b.WriteString(s[last:loc[0]])
+		b.WriteString(removed)
+		last = loc[1]
+		*n++
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// scrubSubmatch replaces every match of re in s with capture group 1 + repl
+// using FindAllStringSubmatchIndex (running the regex once instead of twice).
+// When skipRemoved is true, matches whose capture group 2 already contains
+// removed are kept verbatim.
+func scrubSubmatch(s string, re *regexp.Regexp, repl string, skipRemoved bool, n *int) string {
+	locs := re.FindAllStringSubmatchIndex(s, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	changed := false
+	for _, loc := range locs {
+		if skipRemoved && len(loc) >= 6 && loc[4] >= 0 && strings.Contains(s[loc[4]:loc[5]], removed) {
+			continue
+		}
+		if !changed {
+			b.Grow(len(s))
+			changed = true
+		}
+		b.WriteString(s[last:loc[0]])
+		b.WriteString(s[loc[2]:loc[3]])
+		b.WriteString(repl)
+		last = loc[1]
+		*n++
+	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }

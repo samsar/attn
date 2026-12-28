@@ -72,7 +72,7 @@ func (a *Adapter) errandClaude() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", node.ErrCantStart, err)
 	}
-	return path, deskVersionOK(InstalledVersion(path))
+	return path, deskVersionOK(a.cachedInstalledVersion(path))
 }
 
 // ErrandModel is the alias of the model errands of size run on, which follows

@@ -11,22 +11,45 @@ func Tilde(s, home string) string {
 	if home == "" {
 		return s
 	}
+	first := strings.Index(s, home)
+	if first < 0 {
+		return s
+	}
 	var b strings.Builder
+	rest := s
+	offset := 0
 	for {
-		i := strings.Index(s, home)
+		var i int
+		if offset == 0 {
+			i = first
+		} else {
+			i = strings.Index(rest, home)
+		}
 		if i < 0 {
-			b.WriteString(s)
+			if b.Len() == 0 {
+				return s
+			}
+			b.WriteString(rest)
 			return b.String()
 		}
 		end := i + len(home)
-		if (i > 0 && pathByte(s[i-1])) || continues(s, end) {
-			b.WriteString(s[:end])
-			s = s[end:]
+		if (i > 0 && pathByte(rest[i-1])) || (i == 0 && offset > 0 && pathByte(s[offset-1])) || continues(rest, end) {
+			if b.Len() > 0 {
+				b.WriteString(rest[:end])
+			}
+			offset += end
+			rest = rest[end:]
 			continue
 		}
-		b.WriteString(s[:i])
+		if b.Len() == 0 {
+			b.Grow(len(s))
+			b.WriteString(s[:offset+i])
+		} else {
+			b.WriteString(rest[:i])
+		}
 		b.WriteByte('~')
-		s = s[end:]
+		offset += end
+		rest = rest[end:]
 	}
 }
 

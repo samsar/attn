@@ -742,12 +742,41 @@ func (m Model) helpRoom() int { return max(m.h-helpChrome-m.noteRoom(), 1) }
 
 // helpHeight is the list's height in the box: its room, or the whole list's
 // lines where fewer, as if unsearched, so a search that narrows the list
-// leaves blank lines under it rather than shrink the box.
+// leaves blank lines under it rather than shrink the box. Computed purely from
+// section/row counts without rendering the full help panel a second time.
 func (m Model) helpHeight(inner int) int {
-	whole := m
-	whole.help.search = search{}
-	lines, _ := whole.keyLines(inner)
-	return min(len(lines), m.helpRoom())
+	sections := m.keySections()
+	colLines := func(secs []keySection) int {
+		n := 0
+		for _, s := range secs {
+			if len(s.rows) == 0 {
+				continue
+			}
+			if n > 0 {
+				n++
+			}
+			n += 1 + len(s.rows)
+		}
+		return n
+	}
+	for _, n := range []int{3, 2} {
+		if (inner-sectionGap*(n-1))/n < minHelpColumn {
+			continue
+		}
+		tallest := 0
+		for _, col := range helpColumns(sections, n) {
+			tallest = max(tallest, colLines(col))
+		}
+		return min(tallest, m.helpRoom())
+	}
+	total := 0
+	for i, col := range helpColumns(sections, 1) {
+		if i > 0 {
+			total++
+		}
+		total += colLines(col)
+	}
+	return min(total, m.helpRoom())
 }
 
 // helpNote is the text under the keys, wrapped to w and cut to its room
@@ -830,6 +859,13 @@ type keyAt struct{ line, head int }
 // empty.
 func (m Model) keyLines(inner int) (lines []string, at []keyAt) {
 	sections := m.keySections()
+	searchWords := strings.Fields(strings.ToLower(m.help.search.words()))
+	keeps := func(s keySection, r keyRow) bool {
+		if len(searchWords) == 0 {
+			return true
+		}
+		return holdsEach(m.keyText(s, r), searchWords)
+	}
 	row := 0
 	// Each column's keys are as wide as its own widest, searched or not, so
 	// they keep their place as you type.
@@ -838,7 +874,16 @@ func (m Model) keyLines(inner int) (lines []string, at []keyAt) {
 		var out []string
 		var rows []keyAt
 		for _, s := range sections {
-			kept := slices.DeleteFunc(slices.Clone(s.rows), func(r keyRow) bool { return !m.keeps(s, r) })
+			var kept []keyRow
+			if len(searchWords) == 0 {
+				kept = s.rows
+			} else {
+				for _, r := range s.rows {
+					if keeps(s, r) {
+						kept = append(kept, r)
+					}
+				}
+			}
 			if len(kept) == 0 {
 				continue
 			}
@@ -921,24 +966,25 @@ func (m Model) rowCaps(r keyRow) string {
 // your own keys in the accent color and marked; the selected row marked on
 // the selection surface.
 func (m Model) keyRowLine(r keyRow, kw, w int, selected bool) string {
+	st := m.pal.styles()
 	b, _ := m.keys.binding(r.name)
-	capColor := m.pal.strong
+	capStyle := st.keyCap
 	if b.Yours {
-		capColor = m.pal.accent
+		capStyle = st.keyCapAccent
 	}
-	capped := lipgloss.NewStyle().Foreground(capColor).Background(m.pal.keyBg).Bold(true).Padding(0, 1).Render(m.rowCaps(r))
-	does := lipgloss.NewStyle().Foreground(m.pal.text).Render(r.does)
+	capped := capStyle.Render(m.rowCaps(r))
+	does := st.text.Render(r.does)
 	if r.reserved != "" {
-		does = lipgloss.NewStyle().Foreground(m.pal.subtle).Render(r.does)
+		does = st.subtle.Render(r.does)
 	}
 	if b.Yours {
-		does += lipgloss.NewStyle().Foreground(m.pal.accent).Render("  yours")
+		does += st.accent.Render("  yours")
 	}
 	if !selected {
 		return " " + fit(capped, kw) + does
 	}
-	mark := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("›")
-	return withBg(mark+fit(capped, kw)+does, w, m.pal.selected)
+	mark := st.accentBold.Render("›")
+	return m.pal.withBg(mark+fit(capped, kw)+does, w, m.pal.selected)
 }
 
 // navArrow is the arrow a key hint gets for where its action takes you.

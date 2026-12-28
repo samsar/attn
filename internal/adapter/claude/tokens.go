@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
@@ -150,21 +151,23 @@ type modelUsage struct {
 	CacheCreationInputTokens int64 `json:"cacheCreationInputTokens"`
 }
 
+// tokenLineScanPool reuses lineScan buffers across ReadTokens calls. Lines
+// larger than maxPooledTokenLine are not retained in the pool.
+const maxPooledTokenLine = 4 << 20
+
+var tokenLineScanPool = sync.Pool{New: func() any { return newLineScan() }}
+
 // ReadTokens reads f, a file of conversation sessionID's, on from place:
 // its complete lines, as far as maxBytes and the end of the line there, so
 // a line longer than maxBytes is still read past. An unterminated last line
 // is left for a later read and reported (Unfinished). A place from another
 // file, or past f's end, is refused (harness.ErrPlaceNotOfFile).
 func (*Adapter) ReadTokens(sessionID string, f harness.TokenFile, from harness.TokenPlace, loc *time.Location, maxBytes int64) (harness.TokenRead, error) {
-	file, err := openRegular(f.Path)
+	file, info, err := openRegularInfo(f.Path)
 	if err != nil {
 		return harness.TokenRead{}, pathless(err)
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return harness.TokenRead{}, pathless(err)
-	}
 	dev, ino, _ := platform.FileID(info)
 	fresh := from == harness.TokenPlace{}
 	if !fresh && (from.Device != dev || from.Inode != ino || info.Size() < from.Offset) {
@@ -176,7 +179,14 @@ func (*Adapter) ReadTokens(sessionID string, f harness.TokenFile, from harness.T
 	}
 	r := tokenReading{session: sessionID, subagents: f.Subagents, loc: loc, place: from, days: map[dayModel]*harness.TokenDay{}, totals: map[int64]harness.TokenTotal{}}
 	r.place.Device, r.place.Inode = dev, ino
-	stopped, err := newLineScan().each(file, from.Offset, end, tokenLineBytes, r.take)
+	scan := tokenLineScanPool.Get().(*lineScan)
+	stopped, err := scan.each(file, from.Offset, end, tokenLineBytes, r.take)
+	if cap(scan.line) > maxPooledTokenLine {
+		scan.line = make([]byte, 0, workLineBytes)
+	} else {
+		scan.line = scan.line[:0]
+	}
+	tokenLineScanPool.Put(scan)
 	if err != nil {
 		return harness.TokenRead{}, pathless(err)
 	}
@@ -240,7 +250,15 @@ func (r *tokenReading) take(line []byte, _, size int64) {
 		r.place.Skipped++
 		return
 	}
+	if rest, ok := bytes.CutPrefix(line, []byte(`{"type":"`)); ok {
+		if !bytes.HasPrefix(rest, []byte(`assistant"`)) && !bytes.HasPrefix(rest, []byte(`cost-state"`)) {
+			return
+		}
+	}
 	if !slices.ContainsFunc(tokenMarkers, func(m []byte) bool { return bytes.Contains(line, m) }) {
+		return
+	}
+	if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"cost-state"`)) {
 		return
 	}
 	// A field of an unexpected type is left zero rather than losing the rest

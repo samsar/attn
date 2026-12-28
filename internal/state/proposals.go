@@ -97,8 +97,8 @@ func (s *State) loadProposals(ctx context.Context) error {
 // ProposalsNow is the proposals open, and the last refusal past a cap if
 // it came today.
 func (s *State) ProposalsNow(now time.Time) model.ChiefProposals {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := model.ChiefProposals{Open: len(s.proposals)}
 	if !s.capped.At.IsZero() && !s.capped.At.Before(midnight(now)) {
 		c := s.capped

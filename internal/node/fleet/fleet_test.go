@@ -870,3 +870,27 @@ func TestReplaceOneHost(t *testing.T) {
 		}
 	})
 }
+
+type countingLogger struct {
+	*logging
+	snapCalls int
+}
+
+func (c *countingLogger) Snapshot() node.Snapshot {
+	c.snapCalls++
+	return c.logging.Snapshot()
+}
+
+// Pending must not clone a member's Snapshot when that member has no pending
+// log records.
+func TestPendingSkipsSnapshotWhenEmpty(t *testing.T) {
+	f := fleet.New(newFake(model.HostLocal, node.Snapshot{}), self, slog.Default())
+	cl := &countingLogger{logging: &logging{fakeNode: newFake("box", node.Snapshot{})}}
+	f.Hold(cl)
+	if got := f.Pending(); len(got) != 0 {
+		t.Fatalf("Pending = %v, want empty", got)
+	}
+	if cl.snapCalls != 0 {
+		t.Errorf("Snapshot called %d times on empty Pending, want 0", cl.snapCalls)
+	}
+}

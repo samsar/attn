@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"time"
 
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/model"
@@ -52,8 +53,15 @@ func (s *Server) changeKeys(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, r, m)
 }
 
+// readBodyTimeout bounds reading a non-streaming request body.
+const readBodyTimeout = 15 * time.Second
+
 // readBody reads at most limit bytes of r's body.
 func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	rc := http.NewResponseController(w)
+	if rc.SetReadDeadline(time.Now().Add(readBodyTimeout)) == nil {
+		defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		return nil, fmt.Errorf("read the body: %w", err)

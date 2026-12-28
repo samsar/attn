@@ -223,6 +223,39 @@ func (b *batch) write(tx store.Tx) error {
 	return tx.PutRequest(*b.request)
 }
 
+// affectsArchived reports whether b can change the set of off-board agents
+// returned by s.store.Archived(). Routine updates to live on-board agents
+// (e.g. running <-> needs_you, card edits on live agents) do not alter
+// off-board store rows and keep s.archivedRead valid. Callers hold mu.
+func (s *State) affectsArchived(b *batch) bool {
+	if len(b.merges) > 0 || len(b.ended) > 0 {
+		return true
+	}
+	isLiveOnBoard := func(id string) bool {
+		a, ok := s.agents[id]
+		if !ok || a.run == "" {
+			return false
+		}
+		return a.rec.Intent.Kind != model.IntentDone && a.rec.Intent.Kind != model.IntentDropped && a.rec.Exit == ""
+	}
+	for id, rec := range b.agents {
+		if !isLiveOnBoard(id) || rec.Intent.Kind == model.IntentDone || rec.Intent.Kind == model.IntentDropped || rec.Exit != "" {
+			return true
+		}
+	}
+	for _, r := range b.runs {
+		if !isLiveOnBoard(r.AgentID) {
+			return true
+		}
+	}
+	for _, cf := range b.cardFields {
+		if !isLiveOnBoard(cf.agentID) {
+			return true
+		}
+	}
+	return false
+}
+
 // news reports whether an event of source is news to you: what an agent did,
 // never what you, the chief of staff or attn on its own did. The chief's card
 // writes show as changed but leave the agent read and in place.
@@ -244,7 +277,10 @@ func (s *State) commit(b *batch, now time.Time) error {
 	ctx, cancel := storeCtx()
 	defer cancel()
 	err := s.store.Write(ctx, b.write)
-	s.archivedRead = false
+	if s.affectsArchived(b) {
+		s.archivedRead = false
+		s.archivedGen++
+	}
 	s.stored(err, now)
 	if err != nil {
 		return err

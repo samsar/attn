@@ -820,3 +820,24 @@ func TestRunStopsOnCancel(t *testing.T) {
 		}
 	})
 }
+
+// The control plane looks at what time alone changes, such as the chief's desk, as
+// it hears of a poll, so one that changed nothing is told of too.
+func TestAnIdlePollSignalsChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := start(t, &fakeObserver{runs: []node.Run{idleRun}})
+		n.SetWatched(true)
+		time.Sleep(2 * time.Second) // for the first polls, and what they refresh
+		synctest.Wait()
+		for i := range 3 {
+			for len(n.Changed()) > 0 {
+				<-n.Changed()
+			}
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			if len(n.Changed()) == 0 {
+				t.Fatalf("unchanged poll %d didn't signal", i+1)
+			}
+		}
+	})
+}

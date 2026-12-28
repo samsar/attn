@@ -315,3 +315,74 @@ func TestAPathWithOptions(t *testing.T) {
 		t.Errorf("%v, want it refused, unnamed", err)
 	}
 }
+
+func TestDBCacheReuseOnSettledDB(t *testing.T) {
+	w := newWorld(t)
+	w.steps(convA, at(w.now, 0, stepPrompt, statusDone), at(w.now, 1, stepReply, statusDone))
+	w.closeDB(convA)
+	path := w.path(stepsName(convA))
+	past := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	r := reader{now: func() time.Time { return now }, cache: newDBCache()}
+	first, err := r.steps(t.Context(), path, wanted{now: now})
+	if err != nil || first.reply == nil || first.reply.idx != 1 {
+		t.Fatalf("first read: %+v, %v", first, err)
+	}
+	// Cached hit returns the same data even before reopening SQLite.
+	second, err := r.steps(t.Context(), path, wanted{now: now})
+	if err != nil || second.reply == nil || second.reply.idx != 1 {
+		t.Fatalf("second read: %+v, %v", second, err)
+	}
+	if len(r.cache.steps) != 1 || len(r.cache.schemas) != 1 {
+		t.Errorf("cache sizes steps=%d schemas=%d, want 1, 1", len(r.cache.steps), len(r.cache.schemas))
+	}
+}
+
+func BenchmarkReadStepsSettled(b *testing.B) {
+	dir := b.TempDir()
+	path := filepath.Join(dir, "conv.pb.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		PRAGMA user_version = 1;
+		CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB);
+		CREATE INDEX steps_status ON steps (status);
+		INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, 14, 3, X''), (1, 15, 3, X'');
+	`); err != nil {
+		b.Fatal(err)
+	}
+	_ = db.Close()
+	past := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(path, past, past); err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now()
+	b.Run("Uncached", func(b *testing.B) {
+		r := reader{}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if _, err := r.steps(b.Context(), path, wanted{now: now}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("Cached", func(b *testing.B) {
+		r := reader{now: func() time.Time { return now }, cache: newDBCache()}
+		if _, err := r.steps(b.Context(), path, wanted{now: now}); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if _, err := r.steps(b.Context(), path, wanted{now: now}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

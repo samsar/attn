@@ -32,6 +32,7 @@ import (
 // zero values.
 type fakeNode struct {
 	snapshot   func() node.Snapshot
+	refresh    func(ctx context.Context) error
 	start      func(ctx context.Context, id string) (node.Started, error) // for Start and Restart
 	end        func(ctx context.Context, run string) error
 	send       func(ctx context.Context, run string, r node.Reply) error
@@ -82,7 +83,12 @@ func (f *fakeNode) Ingest(e model.HookEvent) {
 	defer f.mu.Unlock()
 	f.ingested = append(f.ingested, e)
 }
-func (*fakeNode) Refresh(context.Context) error { return nil }
+func (f *fakeNode) Refresh(ctx context.Context) error {
+	if f.refresh != nil {
+		return f.refresh(ctx)
+	}
+	return nil
+}
 func (*fakeNode) Process(context.Context, string) (model.Process, error) {
 	return model.Process{}, node.ErrNoProcess
 }
@@ -1281,12 +1287,93 @@ func TestAHostsWorkIsAskedFor(t *testing.T) {
 		awaitState(t, l.remote, model.HostConnected)
 		for _, want := range []node.Run{busy, quiet} {
 			now.Store(&want)
+			time.Sleep(3 * time.Second)
 			if err := l.remote.Refresh(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if got := l.remote.Snapshot().Runs; len(got) != 1 || got[0].Work != want.Work || got[0].ShellLeft != want.ShellLeft || got[0].Unsure != want.Unsure {
 				t.Errorf("%+v\nwant %+v", got, want)
 			}
+		}
+	})
+}
+
+// Remote.Refresh reuses a recently read snapshot within freshFor instead of
+// issuing wire RPCs on every API read request.
+func TestRemoteRefreshUsesFreshnessCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var refreshes atomic.Int32
+		n := newFakeNode()
+		n.refresh = func(context.Context) error {
+			refreshes.Add(1)
+			return nil
+		}
+		l := serve(t, n, hello(n))
+		awaitState(t, l.remote, model.HostConnected)
+
+		// Immediately after connect (snapshot just read), Refresh is a local no-op.
+		for range 5 {
+			if err := l.remote.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := refreshes.Load(); got != 0 {
+			t.Fatalf("wire refreshes within freshFor = %d, want 0", got)
+		}
+
+		// Once past freshFor, Refresh issues one wire round-trip, then caches again.
+		time.Sleep(3 * time.Second)
+		for range 5 {
+			if err := l.remote.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := refreshes.Load(); got != 1 {
+			t.Fatalf("wire refreshes after freshFor = %d, want 1", got)
+		}
+	})
+}
+
+func TestWireGzipLargeSnapshot(t *testing.T) {
+	n := newFakeNode()
+	runs := make([]node.Run, 40)
+	for i := range runs {
+		runs[i] = node.Run{
+			Key:          fmt.Sprintf("pid:%d:%d", 1000+i, 1700000000+i),
+			Harness:      model.HarnessClaude,
+			Cwd:          fmt.Sprintf("/home/exedev/projects/service-%02d/backend", i),
+			Activity:     model.ActivityRunning,
+			Detail:       "running tests and verifying migrations across packages",
+			Conversation: node.Conversation{SessionID: fmt.Sprintf("00000000-0000-4000-8000-%012d", i)},
+		}
+	}
+	n.snapshot = func() node.Snapshot { return node.Snapshot{Runs: runs} }
+	srv := wire.NewServer(n, hello(n), discard)
+	// Verify raw socket response uses Content-Encoding: gzip when requested.
+	rawClient := onSocket(t, srv)
+	rawClient.Transport.(*http.Transport).DisableCompression = true
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://node/node/v0/snapshot", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := rawClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip snapshot: status=%d encoding=%q len=%d", resp.StatusCode, resp.Header.Get("Content-Encoding"), len(compressed))
+	}
+	// Verify full Remote/Conn round-trip transparently decompresses and decodes all 40 runs.
+	synctest.Test(t, func(t *testing.T) {
+		n2 := newFakeNode()
+		n2.snapshot = func() node.Snapshot { return node.Snapshot{Runs: runs} }
+		l := serve(t, n2, hello(n2))
+		awaitState(t, l.remote, model.HostConnected)
+		if got := l.remote.Snapshot(); len(got.Runs) != 40 {
+			t.Fatalf("Remote.Snapshot: %d runs, want 40", len(got.Runs))
 		}
 	})
 }

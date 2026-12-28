@@ -901,3 +901,39 @@ func TestUsageOfAnOlderDaemon(t *testing.T) {
 		}
 	}
 }
+
+func TestSendHook(t *testing.T) {
+	dir, err := os.MkdirTemp("", "attn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "attn.sock")
+
+	if err := client.SendHook(t.Context(), sock, model.HookEvent{V: 1, Event: "Stop"}); !errors.Is(err, client.ErrDaemonUnreachable) {
+		t.Fatalf("missing socket: got %v, want ErrDaemonUnreachable", err)
+	}
+
+	var gotPath, gotMethod string
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotMethod = r.URL.Path, r.Method
+		if r.Header.Get("X-Fail") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+
+	if err := client.SendHook(t.Context(), sock, model.HookEvent{V: 1, Event: "PostToolUse", SessionID: "s1"}); err != nil {
+		t.Fatalf("SendHook: %v", err)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/v1/hooks" {
+		t.Errorf("request = %s %s, want POST /v1/hooks", gotMethod, gotPath)
+	}
+}

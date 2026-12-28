@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -129,22 +130,35 @@ func (s *Server) newMux() *http.ServeMux {
 // (X-Attn-Build) is recorded (builds.go), but for an attn mcp relaying the
 // daemon's tools, which is never behind.
 func (s *Server) logged(rt route) http.HandlerFunc {
+	isMCPCall := rt.pattern == mcpCallRoute
+	isProposal := strings.HasPrefix(rt.pattern, "/v1/proposals/")
 	return func(w http.ResponseWriter, r *http.Request) {
-		client := product(r.UserAgent())
-		attrs := []any{"method", r.Method, "route", rt.pattern, "client", client}
-		actor := textutil.Clean(r.Header.Get(actorHeader), maxProductRunes)
-		if actor != "" {
-			attrs = append(attrs, "actor", actor)
-		}
-		if name := r.PathValue("name"); rt.pattern == mcpCallRoute && s.knownTool(name) {
-			attrs = append(attrs, "tool", name)
-		}
-		if strings.HasPrefix(rt.pattern, "/v1/proposals/") {
-			attrs = append(attrs, "proposal", textutil.Clean(r.PathValue("id"), maxProductRunes))
-		}
-		s.log.Debug("request", append(attrs, "request_id", requestID(r.Context()))...)
-		if !servesRelay(relayOf(r)) {
-			s.builds.heard(r.Header.Get(model.BuildHeader), client, actor, s.opts.Now())
+		debug := s.log.Enabled(r.Context(), slog.LevelDebug)
+		buildHeader := r.Header.Get(model.BuildHeader)
+		checkBuild := s.builds.needsCheck(buildHeader) && !servesRelay(relayOf(r))
+		if debug || checkBuild {
+			client := product(r.UserAgent())
+			actor := textutil.Clean(r.Header.Get(actorHeader), maxProductRunes)
+			if debug {
+				attrs := make([]any, 0, 14)
+				attrs = append(attrs, "method", textutil.LogValue(r.Method), "route", rt.pattern, "client", textutil.LogValue(client))
+				if actor != "" {
+					attrs = append(attrs, "actor", textutil.LogValue(actor))
+				}
+				if isMCPCall {
+					if name := r.PathValue("name"); s.knownTool(name) {
+						attrs = append(attrs, "tool", textutil.LogValue(name))
+					}
+				}
+				if isProposal {
+					attrs = append(attrs, "proposal", textutil.Clean(r.PathValue("id"), maxProductRunes))
+				}
+				attrs = append(attrs, "request_id", textutil.LogValue(requestID(r.Context())))
+				s.log.Debug("request", attrs...)
+			}
+			if checkBuild {
+				s.builds.heard(buildHeader, client, actor, s.opts.Now())
+			}
 		}
 		rt.handle(w, r)
 	}

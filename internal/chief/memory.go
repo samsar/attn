@@ -300,32 +300,40 @@ type Wake struct {
 // ("" for none), from your first through notes (all of them when < 0).
 func (m *Memory) Wake(ctx context.Context, project memory.Scope, lines, through int) (Wake, error) {
 	lines = cmp.Or(lines, memory.Lines)
-	you, err := m.opts.Store.Log(ctx, memory.You)
-	if err != nil {
-		return Wake{}, err
-	}
-	if through >= 0 {
-		you = you.Upto(through)
-	}
-	w := Wake{You: you}
 	st, err := m.opts.Store.MemoryStats(ctx)
 	if err != nil {
 		return Wake{}, err
 	}
+	var w Wake
+	youCount, projCount := 0, 0
 	for _, c := range st.Scopes {
+		if c.Scope == memory.You {
+			youCount = c.Notes
+		}
+		if project != "" && c.Scope == project {
+			projCount = c.Notes
+		}
 		if c.Scope.Folder() != "" {
 			w.Projects = append(w.Projects, c)
 		}
 	}
+	if through >= 0 && through < youCount {
+		youCount = through
+	}
 	if project == "" {
-		w.Lines = memory.View(you, lines-min(len(w.Projects), 1))
+		w.Lines, err = m.opts.Store.WakeLines(ctx, memory.You, through, lines-min(len(w.Projects), 1))
+		if err != nil {
+			return Wake{}, err
+		}
 		return w, nil
 	}
-	if w.Project, err = m.opts.Store.Log(ctx, project); err != nil {
+	a, b := memory.Split(lines, youCount, projCount)
+	if w.Lines, err = m.opts.Store.WakeLines(ctx, memory.You, through, a); err != nil {
 		return Wake{}, err
 	}
-	a, b := memory.Split(lines, len(you.Notes), len(w.Project.Notes))
-	w.Lines, w.PLines = memory.View(you, a), memory.View(w.Project, b)
+	if w.PLines, err = m.opts.Store.WakeLines(ctx, project, -1, b); err != nil {
+		return Wake{}, err
+	}
 	return w, nil
 }
 
@@ -400,15 +408,7 @@ func (m *Memory) Recall(ctx context.Context, q string, scope memory.Scope, befor
 
 // Zoom is node's two halves in scope, each a line of the view.
 func (m *Memory) Zoom(ctx context.Context, scope memory.Scope, node memory.Node) ([]memory.Line, error) {
-	l, err := m.opts.Store.Log(ctx, scope)
-	if err != nil {
-		return nil, err
-	}
-	if _, hi := node.Span(); node.Level < 1 || node.Idx < 0 || hi > len(l.Notes) {
-		return nil, fmt.Errorf("%w: %s holds no summary %s", store.ErrNotFound, scope, node)
-	}
-	a, b := node.Children()
-	return []memory.Line{l.LineOf(a), l.LineOf(b)}, nil
+	return m.opts.Store.ZoomLines(ctx, scope, node)
 }
 
 // Stats is memory at a glance.

@@ -166,7 +166,7 @@ func readSegment(dir string, first uint64, last bool) (segment, []entry, error) 
 		if !whole || json.Unmarshal(line, &rec) != nil || rec.Seq != want {
 			return seg, nil, fmt.Errorf("%w: %s holds a line it can't read at record %d", errBroken, seg.name(), want)
 		}
-		entries = append(entries, entry{rec: rec, raw: line})
+		entries = append(entries, entry{rec: rec, raw: bytes.Clone(line)})
 		seg.size += int64(len(line)) + 1
 		b = rest
 	}

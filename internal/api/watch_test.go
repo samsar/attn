@@ -285,6 +285,40 @@ func TestWatchRefusedWhileShuttingDown(t *testing.T) {
 	}
 }
 
+// hub must not hold its mutex while invoking onWatched (SetWatched), so
+// publish and count never block behind slow remote SetWatched calls.
+func TestHubReleasesLockBeforeOnWatched(t *testing.T) {
+	inCallback := make(chan struct{})
+	release := make(chan struct{})
+	h := newHub(1, 8, func(watched bool) {
+		if watched {
+			close(inCallback)
+			<-release
+		}
+	})
+	subDone := make(chan struct{})
+	go func() {
+		_, _, _, _ = h.subscribe()
+		close(subDone)
+	}()
+	<-inCallback
+	// publish and count must not block while onWatched is running.
+	opsDone := make(chan struct{})
+	go func() {
+		h.publish(2)
+		_ = h.count()
+		close(opsDone)
+	}()
+	select {
+	case <-opsDone:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("hub blocked publish/count while onWatched was running")
+	}
+	close(release)
+	<-subDone
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

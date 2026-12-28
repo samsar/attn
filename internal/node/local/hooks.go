@@ -7,6 +7,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Hooks and the poll combine into one view of a run. A hook says when
@@ -308,11 +309,11 @@ func (n *Node) Ingest(e model.HookEvent) {
 func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 	w := n.watchOf(e.HarnessOf())
 	if w == nil || n.off(w) {
-		n.log.Debug("hook event of a harness the node doesn't run passed over", "harness", e.HarnessOf(), "event", e.Event)
+		n.log.Debug("hook event of a harness the node doesn't run passed over", "harness", textutil.LogValue(e.HarnessOf()), "event", textutil.LogValue(e.Event))
 		return false
 	}
 	if !w.rules.ByProcess {
-		n.log.Debug("hook event", "harness", w.h.ID(), "event", e.Event, "carries", carried(e))
+		n.log.Debug("hook event", "harness", w.h.ID(), "event", textutil.LogValue(e.Event), "carries", carried(e))
 	}
 	e, forRun := w.takeIn(e)
 	if !forRun {
@@ -414,7 +415,7 @@ func (w *watch) ingestLocked(e model.HookEvent, s harness.Signal, fromSpool bool
 // job's agent (the pane's SessionEnd is not the agent's exit), and isn't
 // counted as lost. Callers hold mu.
 func (w *watch) dropPane(e model.HookEvent) {
-	w.log.Debug("hook event of a parked session passed over", "event", e.Event, "ancestry", e.Ancestry)
+	w.log.Debug("hook event of a parked session passed over", "event", textutil.LogValue(e.Event), "ancestry", textutil.LogSlice(e.Ancestry))
 }
 
 // firstSeen reports whether the event id is new and remembers it; an

@@ -102,10 +102,41 @@ func (e *Errands) atOnce() int {
 // limits, and returns how long until the next may come due.
 func (e *Errands) startMemory(ctx context.Context, run harness.Errands, now time.Time) time.Duration {
 	wait := idleWait
+	e.mu.Lock()
+	paused := e.paused
+	room := e.memRoom()
+	busy := e.mem != nil || e.atOnce() >= e.allowed()
+	wasPending := e.memPending
+	switch {
+	case !room:
+		e.memWaits = fmt.Sprintf("%d of memory's errands today, its share: it goes on tomorrow", memoryShare)
+		e.memPending = false
+		e.mu.Unlock()
+		return wait
+	case busy:
+		if paused != "" {
+			e.memWaits = "the chief's errands are paused: " + paused
+		}
+		e.mu.Unlock()
+		return wait
+	case paused != "" && wasPending:
+		e.memWaits = "the chief's errands are paused: " + paused
+		e.mu.Unlock()
+		return wait
+	}
+	e.mu.Unlock()
+
 	soon := func(at time.Time) { wait = min(wait, max(at.Sub(now), time.Second)) }
-	desk, hasDesk := e.opts.Agents.Desk()
-	quiet := hasDesk && e.quietDue(ctx, desk, now, soon)
 	compact, waits := e.compactDue(ctx, now, soon)
+	var (
+		desk    DeskNow
+		hasDesk bool
+		quiet   bool
+	)
+	if paused == "" || !compact {
+		desk, hasDesk = e.opts.Agents.Desk()
+		quiet = hasDesk && e.quietDue(ctx, desk, now, soon)
+	}
 
 	e.mu.Lock()
 	switch {

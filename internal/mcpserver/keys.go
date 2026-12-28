@@ -119,7 +119,11 @@ func (t tools) keys(ctx context.Context, in keysIn) (string, keysOut, error) {
 	if in.View != "" {
 		out.Free = keys.Free(km.Bindings, model.KeyView(in.View))
 	}
-	if err := fit(&out, maxKeysAnswer, out.drop); err != nil {
+	origBindings, origMore := out.Bindings, out.More
+	if err := fitIndex(&out, maxKeysAnswer, len(origBindings), func(keep int) {
+		out.Bindings = origBindings[:keep]
+		out.More = origMore + (len(origBindings) - keep)
+	}); err != nil {
 		return "", keysOut{}, err
 	}
 	return keysText(out, narrowed), out, nil
@@ -153,16 +157,6 @@ func bound(b model.Binding, words []string, key string, view model.KeyView) bool
 		}
 	}
 	return (key == "" || slices.Contains(b.Keys, key)) && (view == "" || slices.Contains(b.Views, view))
-}
-
-// drop leaves out the last binding, counting it in more; false once none
-// is left.
-func (k *keysOut) drop() bool {
-	if len(k.Bindings) == 0 {
-		return false
-	}
-	k.Bindings, k.More = k.Bindings[:len(k.Bindings)-1], k.More+1
-	return true
 }
 
 // plural is n things, a thing one: 1 binding, 3 bindings.

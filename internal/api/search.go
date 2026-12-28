@@ -82,7 +82,7 @@ func (s *Server) said(r *http.Request, query string) (map[string]state.Said, str
 	best, err := s.opts.Search.Best(r.Context(), query)
 	if err != nil {
 		if r.Context().Err() == nil {
-			s.log.Debug("conversations not searched", "request_id", requestID(r.Context()), "err", err)
+			s.log.Debug("conversations not searched", "request_id", textutil.LogValue(requestID(r.Context())), "err", textutil.LogError(err))
 		}
 		if none, ok := errors.AsType[*search.UnavailableError](err); ok {
 			return nil, none.Error()
@@ -104,7 +104,7 @@ func (s *Server) searchFailed(w http.ResponseWriter, r *http.Request, err error)
 	none, unavailable := errors.AsType[*search.UnavailableError](err)
 	switch {
 	case r.Context().Err() != nil:
-		s.log.Debug("search abandoned", "request_id", requestID(r.Context()), "err", err)
+		s.log.Debug("search abandoned", "request_id", textutil.LogValue(requestID(r.Context())), "err", textutil.LogError(err))
 	case unavailable && none.State == model.SearchTurnedOff:
 		writeProblem(w, r, http.StatusConflict, problemSearchOff, err.Error())
 	case unavailable, errors.Is(err, search.ErrTookTooLong):

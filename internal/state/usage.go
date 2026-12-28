@@ -13,8 +13,8 @@ import (
 // Usage returns the usage limits of each account the agents draw on, as the
 // node last read them.
 func (s *State) Usage() model.Usage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return model.Usage{Accounts: append([]model.AccountUsage{}, s.usage...)}
 }
 

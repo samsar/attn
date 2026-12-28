@@ -27,13 +27,31 @@ type Place struct {
 	App model.Terminal
 }
 
+// Local returns where pid runs on this machine, reading TTY only for pid
+// itself and using platform.ProcBasic for the ancestor walk to skip up to 32
+// unnecessary /dev stat calls.
+func Local(pid int) (Place, error) {
+	return processWalk(pid, platform.ProcInfo, platform.ProcBasic)
+}
+
+// TTY returns the terminal device pid runs on, on this machine, without the
+// walk up its ancestors that finds the app.
+func TTY(pid int) (string, error) {
+	p, err := platform.ProcInfo(pid)
+	return p.TTY, err
+}
+
 // Process returns where pid runs, from the kernel's process table; proc
 // reads one process (platform.ProcInfo, or a test's fake). The terminal
 // is the nearest known ancestor, so an agent in tmux is in tmux whatever
 // app tmux's client runs in: tmux's server, the agent's ancestor, is a
 // child of launchd, not of that app.
 func Process(pid int, proc func(int) (platform.Proc, error)) (Place, error) {
-	p, err := proc(pid)
+	return processWalk(pid, proc, proc)
+}
+
+func processWalk(pid int, first, parent func(int) (platform.Proc, error)) (Place, error) {
+	p, err := first(pid)
 	if err != nil {
 		return Place{}, err
 	}
@@ -42,7 +60,7 @@ func Process(pid int, proc func(int) (platform.Proc, error)) (Place, error) {
 		if p.PPID <= 1 {
 			break
 		}
-		p, err = proc(p.PPID)
+		p, err = parent(p.PPID)
 		switch {
 		case errors.Is(err, platform.ErrNoProcess), errors.Is(err, platform.ErrNotPermitted):
 			// The parent exited while we looked, so the process now belongs to

@@ -3,6 +3,8 @@ package tui
 import (
 	"image/color"
 	"math"
+	"strings"
+	"sync/atomic"
 
 	"charm.land/lipgloss/v2"
 
@@ -27,6 +29,87 @@ type palette struct {
 	// tags are the text and background hues of categorical chips (an event's
 	// source), distinct from every state's; the last is neutral.
 	tags [6][2]color.Color
+}
+
+type paletteStyles struct {
+	bgRaised, bgSelected, bgKeyBg string
+
+	text, strong, strongBold, subtle, faint, outline lipgloss.Style
+	accent, accentBold, stuck, errored, turn, run    lipgloss.Style
+	keyCap, keyCapAccent, crumbPast                  lipgloss.Style
+	faintSep                                         string
+	cardBorder                                       lipgloss.Style
+	status                                           map[model.Token]lipgloss.Style
+}
+
+type paletteCache struct {
+	pal palette
+	st  *paletteStyles
+}
+
+// lastPalette caches the compiled styles and SGR prefixes for the active
+// palette without adding non-comparable pointer fields to palette itself.
+var lastPalette atomic.Pointer[paletteCache]
+
+func buildPaletteStyles(p palette) *paletteStyles {
+	bgOf := func(c color.Color) string {
+		seq, _, _ := strings.Cut(lipgloss.NewStyle().Background(c).Render("x"), "x")
+		return seq
+	}
+	st := &paletteStyles{
+		bgRaised:     bgOf(p.raised),
+		bgSelected:   bgOf(p.selected),
+		bgKeyBg:      bgOf(p.keyBg),
+		text:         lipgloss.NewStyle().Foreground(p.text),
+		strong:       lipgloss.NewStyle().Foreground(p.strong),
+		strongBold:   lipgloss.NewStyle().Foreground(p.strong).Bold(true),
+		subtle:       lipgloss.NewStyle().Foreground(p.subtle),
+		faint:        lipgloss.NewStyle().Foreground(p.faint),
+		outline:      lipgloss.NewStyle().Foreground(p.outline),
+		accent:       lipgloss.NewStyle().Foreground(p.accent),
+		accentBold:   lipgloss.NewStyle().Foreground(p.accent).Bold(true),
+		stuck:        lipgloss.NewStyle().Foreground(p.stuck),
+		errored:      lipgloss.NewStyle().Foreground(p.errored),
+		turn:         lipgloss.NewStyle().Foreground(p.turn),
+		run:          lipgloss.NewStyle().Foreground(p.running),
+		keyCap:       lipgloss.NewStyle().Foreground(p.strong).Background(p.keyBg).Bold(true).Padding(0, 1),
+		keyCapAccent: lipgloss.NewStyle().Foreground(p.accent).Background(p.keyBg).Bold(true).Padding(0, 1),
+		crumbPast:    lipgloss.NewStyle().Foreground(p.subtle).Background(p.keyBg).Padding(0, 1),
+		faintSep:     lipgloss.NewStyle().Foreground(p.faint).Render(" › "),
+		cardBorder:   lipgloss.NewStyle().Border(outline).BorderForeground(p.outline),
+		status:       make(map[model.Token]lipgloss.Style, 10),
+	}
+	for _, tok := range []model.Token{
+		model.TokenNeedsBlocking, model.TokenNeedsTurn, model.TokenNeedsError,
+		model.TokenRunning, model.TokenWaiting, model.TokenPaused,
+		model.TokenDone, model.TokenDropped, model.TokenEnded, model.TokenUnknown,
+	} {
+		st.status[tok] = lipgloss.NewStyle().Foreground(p.token(tok)).Bold(boldToken(tok))
+	}
+	return st
+}
+
+func (p palette) styles() *paletteStyles {
+	if c := lastPalette.Load(); c != nil && c.pal == p {
+		return c.st
+	}
+	st := buildPaletteStyles(p)
+	lastPalette.Store(&paletteCache{pal: p, st: st})
+	return st
+}
+
+func (p palette) bgSeq(bg color.Color) string {
+	st := p.styles()
+	switch bg {
+	case p.raised:
+		return st.bgRaised
+	case p.selected:
+		return st.bgSelected
+	case p.keyBg:
+		return st.bgKeyBg
+	}
+	seq, _, _ := strings.Cut(lipgloss.NewStyle().Background(bg).Render("x"), "x")
+	return seq
 }
 
 // The tag hues, checked to stay distinct from the state colors.

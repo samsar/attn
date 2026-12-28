@@ -20,6 +20,7 @@ import (
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
+	"github.com/samsar/attn/internal/platform"
 	"github.com/samsar/attn/internal/textutil"
 )
 
@@ -57,6 +58,11 @@ const (
 		FROM threads t LEFT JOIN thread_spawn_edges e ON e.child_thread_id = t.id`
 )
 
+// indexSettled is how long state_5.sqlite and its WAL must be unmodified
+// before a cached read is reused, guarding against WAL overwrite-from-zero
+// within the same mtime tick.
+const indexSettled = 5 * time.Second
+
 // indexed lists the threads in Codex's index, as Threads does. An immutable
 // read takes no lock, so if Codex opened the index meanwhile the read may
 // have seen a write midway, and is done again. One read runs at a time:
@@ -66,17 +72,58 @@ func (r *Reader) indexed(ctx context.Context) ([]Thread, error) {
 	r.indexing.Lock()
 	defer r.indexing.Unlock()
 	path := filepath.Join(r.home, indexFile)
+	stamp, dbID := indexFileStamp(path, r.now())
+	if r.statement == nil && stamp != "" && stamp == r.indexStamp {
+		return slices.Clone(r.indexRows), nil
+	}
 	immutable, err := unopened(path)
 	if err != nil {
 		return nil, err
 	}
-	threads, err := r.readIndex(ctx, path, immutable)
+	threads, err := r.readIndex(ctx, path, immutable, dbID)
 	if immutable {
 		if still, statErr := unopened(path); statErr == nil && !still {
-			threads, err = r.readIndex(ctx, path, false)
+			threads, err = r.readIndex(ctx, path, false, dbID)
+		}
+	}
+	if err == nil && r.statement == nil && stamp != "" {
+		if after, _ := indexFileStamp(path, r.now()); after == stamp {
+			r.indexStamp = stamp
+			r.indexRows = slices.Clone(threads)
 		}
 	}
 	return threads, indexError(err)
+}
+
+// indexFileStamp returns a settled fingerprint of path and its WAL (empty when
+// recently written or unreadable) and a (dev, ino) identity for schema caching.
+func indexFileStamp(path string, now time.Time) (settledStamp, dbID string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", ""
+	}
+	dev, ino, ok := platform.FileID(info)
+	if !ok {
+		return "", ""
+	}
+	dbID = fmt.Sprintf("%d:%d", dev, ino)
+	if now.Sub(info.ModTime()) < indexSettled {
+		return "", dbID
+	}
+	var walPart string
+	switch winfo, werr := os.Stat(path + "-wal"); {
+	case errors.Is(werr, fs.ErrNotExist):
+		walPart = "none"
+	case werr != nil, now.Sub(winfo.ModTime()) < indexSettled:
+		return "", dbID
+	default:
+		wdev, wino, wok := platform.FileID(winfo)
+		if !wok {
+			return "", dbID
+		}
+		walPart = fmt.Sprintf("%d:%d:%d:%d", wdev, wino, winfo.Size(), winfo.ModTime().UnixNano())
+	}
+	return fmt.Sprintf("%s:%d:%d|%s", dbID, info.Size(), info.ModTime().UnixNano(), walPart), dbID
 }
 
 // indexError is err as Threads returns it: whether the index is locked, or
@@ -131,7 +178,7 @@ func unopened(path string) (_ bool, err error) {
 	return false, pathless(err)
 }
 
-func (r *Reader) readIndex(ctx context.Context, path string, immutable bool) (_ []Thread, err error) {
+func (r *Reader) readIndex(ctx context.Context, path string, immutable bool, dbID string) (_ []Thread, err error) {
 	if strings.ContainsAny(path, "?#") {
 		return nil, errors.New("open Codex's index: its path holds a ? or a #, which the SQLite driver reads as its options")
 	}
@@ -150,8 +197,13 @@ func (r *Reader) readIndex(ctx context.Context, path string, immutable bool) (_ 
 		return nil, fmt.Errorf("read Codex's index: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a read transaction's end carries nothing to act on
-	if err := r.checkIndex(ctx, tx); err != nil {
-		return nil, err
+	if r.statement != nil || dbID == "" || dbID != r.indexSchemaOK {
+		if err := r.checkIndex(ctx, tx); err != nil {
+			return nil, err
+		}
+		if r.statement == nil && dbID != "" {
+			r.indexSchemaOK = dbID
+		}
 	}
 	var threads []Thread
 	err = r.each(ctx, tx, queryThreads, nil, func(rows *sql.Rows) error {

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image/color"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,20 +36,24 @@ const (
 
 // level is the color of a meter at pct.
 func (m Model) level(pct int) lipgloss.Style {
+	st := m.pal.styles()
 	switch {
 	case pct >= alarmPercent:
-		return lipgloss.NewStyle().Foreground(m.pal.errored).Bold(true)
+		return st.errored.Bold(true)
 	case pct >= warnPercent:
-		return lipgloss.NewStyle().Foreground(m.pal.turn)
+		return st.turn
 	}
-	return lipgloss.NewStyle().Foreground(m.pal.text)
+	return st.text
 }
 
 // fill is a meter's fill color at pct: subtle below warnPercent, its
 // level's from there.
 func (m Model) fill(pct int) color.Color {
-	if pct >= warnPercent {
-		return m.level(pct).GetForeground()
+	switch {
+	case pct >= alarmPercent:
+		return m.pal.errored
+	case pct >= warnPercent:
+		return m.pal.turn
 	}
 	return m.pal.subtle
 }
@@ -122,32 +125,37 @@ const (
 // fullest window fits. An account without a limit isn't there: it has none, or
 // attn knows of none yet, which attn usage tells apart.
 func (m Model) usageLine(room int) string {
-	accounts := slices.DeleteFunc(slices.Clone(m.usage.Accounts), func(a model.AccountUsage) bool { return len(a.Limits) == 0 })
+	accounts := make([]model.AccountUsage, 0, len(m.usage.Accounts))
+	for _, a := range m.usage.Accounts {
+		if len(a.Limits) > 0 {
+			accounts = append(accounts, a)
+		}
+	}
 	if len(accounts) == 0 {
 		return ""
 	}
-	top, more := m.tightest(accounts), ""
-	if n := len(accounts) - 1; n > 0 {
-		more = moreGap + lipgloss.NewStyle().Foreground(m.pal.subtle).Render(fmt.Sprintf("+%d %s", n, plural(n, "account", "accounts")))
-	}
-	var lines []string
 	aged := usageForms[:len(usageForms)-1]
+	each := make([]string, len(accounts))
 	for _, form := range aged {
-		each := make([]string, len(accounts))
 		for i, a := range accounts {
 			each[i] = m.accountUsage(a, form)
 		}
-		lines = append(lines, strings.Join(each, accountGap))
+		if line := strings.Join(each, accountGap); lipgloss.Width(line) <= room {
+			return line
+		}
 	}
-	for _, form := range aged {
-		lines = append(lines, m.accountUsage(top, form)+more)
+	top := m.tightest(accounts)
+	if n := len(accounts) - 1; n > 0 {
+		more := moreGap + m.pal.styles().subtle.Render(fmt.Sprintf("+%d %s", n, plural(n, "account", "accounts")))
+		for _, form := range aged {
+			if line := m.accountUsage(top, form) + more; lipgloss.Width(line) <= room {
+				return line
+			}
+		}
 	}
 	// The count is dropped before the age.
 	for _, form := range usageForms[len(aged)-1:] {
-		lines = append(lines, m.accountUsage(top, form))
-	}
-	for _, line := range lines {
-		if lipgloss.Width(line) <= room {
+		if line := m.accountUsage(top, form); lipgloss.Width(line) <= room {
 			return line
 		}
 	}
@@ -170,17 +178,17 @@ func (m Model) tightest(accounts []model.AccountUsage) model.AccountUsage {
 // windows labeled (or just the fullest), then the age of its numbers once
 // stale. A dash alone stands for a limit of no windows.
 func (m Model) accountUsage(a model.AccountUsage, form usageForm) string {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	out := lipgloss.NewStyle().Foreground(m.pal.subtle).Render(a.Harness) + " "
+	st := m.pal.styles()
+	out := st.subtle.Render(a.Harness) + " "
 	limit := m.shownLimit(a)
 	ws := limit.Windows
 	if len(ws) == 0 {
-		return out + faint.Render("–")
+		return out + st.faint.Render("–")
 	}
 	if form.fullest {
 		w, _, ok := fullest(limit)
 		if !ok {
-			return out + faint.Render("–")
+			return out + st.faint.Render("–")
 		}
 		ws = []model.LimitWindow{w}
 	}
@@ -190,7 +198,7 @@ func (m Model) accountUsage(a model.AccountUsage, form usageForm) string {
 	}
 	out += strings.Join(parts, windowGap)
 	if at := limit.AsOf(); form.age && !at.IsZero() && m.now.Sub(at) > staleUsage {
-		out += windowGap + faint.Render("as of "+model.FormatSince(m.now.Sub(at))+" ago")
+		out += windowGap + st.faint.Render("as of "+model.FormatSince(m.now.Sub(at))+" ago")
 	}
 	return out
 }
@@ -199,18 +207,18 @@ func (m Model) accountUsage(a model.AccountUsage, form usageForm) string {
 // number, and past warnPercent the time to reset, when it says; a dash when
 // attn has no number.
 func (m Model) windowText(w model.LimitWindow, form usageForm) string {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	out := lipgloss.NewStyle().Foreground(m.pal.strong).Render(w.Label()) + " "
+	st := m.pal.styles()
+	out := st.strong.Render(w.Label()) + " "
 	pct, ok := w.Percent()
 	if !ok {
-		return out + faint.Render("–")
+		return out + st.faint.Render("–")
 	}
 	if form.meters {
 		out += m.segments(pct) + " "
 	}
-	out += m.level(pct).Render(fmt.Sprintf("%d%%", pct))
+	out += m.level(pct).Render(strconv.Itoa(pct) + "%")
 	if form.resets && pct >= warnPercent && !w.ResetsAt.IsZero() {
-		out += faint.Render(" resets in " + timeLeft(w.ResetsAt.Sub(m.now)))
+		out += st.faint.Render(" resets in " + timeLeft(w.ResetsAt.Sub(m.now)))
 	}
 	return out
 }
@@ -224,7 +232,7 @@ func (m Model) segments(pct int) string {
 		on = max(on, 1)
 	}
 	return lipgloss.NewStyle().Foreground(m.fill(pct)).Render(strings.Repeat("▰", on)) +
-		lipgloss.NewStyle().Foreground(m.pal.faint).Render(strings.Repeat("▱", usageSegments-on))
+		m.pal.styles().faint.Render(strings.Repeat("▱", usageSegments-on))
 }
 
 // timeLeft is the time until a window resets, rounded to the minute, hour

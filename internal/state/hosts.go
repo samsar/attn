@@ -188,7 +188,14 @@ func asleep(a agent, h node.Host, answered time.Time) agent {
 // before the Mac slept reads as answering after it wakes, until its stream
 // drops. Callers hold mu.
 func (s *State) noteAnswers(snap node.Snapshot, now time.Time) {
+	var seen map[string]struct{}
+	if len(s.answeredAt) > len(snap.Hosts) {
+		seen = make(map[string]struct{}, len(snap.Hosts))
+	}
 	for _, h := range snap.Hosts {
+		if seen != nil {
+			seen[h.Name] = struct{}{}
+		}
 		switch {
 		case !h.Answering:
 			s.loseExits(h.Name)
@@ -204,6 +211,22 @@ func (s *State) noteAnswers(snap node.Snapshot, now time.Time) {
 		}
 		s.answeredAt[h.Name] = at
 	}
+	if seen != nil {
+		for host := range s.answeredAt {
+			if _, ok := seen[host]; !ok && !s.hasAgentOnHost(host) {
+				delete(s.answeredAt, host)
+			}
+		}
+	}
+}
+
+func (s *State) hasAgentOnHost(host string) bool {
+	for _, a := range s.agents {
+		if a.rec.Host == host {
+			return true
+		}
+	}
+	return false
 }
 
 // back returns a, whose host answers, without what was kept while it

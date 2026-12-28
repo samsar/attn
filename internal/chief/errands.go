@@ -59,6 +59,10 @@ const (
 	// idleWait is the longest the runner waits with nothing due, for the day
 	// to turn or a pause to lift.
 	idleWait = time.Minute
+	// maxLastErrands bounds Errands.last for departed agents.
+	maxLastErrands = 512
+	// maxTurnRecords bounds the records cached per running turn for tripwires.
+	maxTurnRecords = tripPages * agenttext.PageRecords
 )
 
 // errandTimeoutAt, when set at link time to a Go duration ("10s"),
@@ -206,13 +210,17 @@ type seenNews struct {
 
 // turnWatch is a running agent's turn: when it began, how full its context
 // was then, when the tripwires last read it, the rules it tripped (one
-// errand per rule per turn), and the trip awaiting an errand.
+// errand per rule per turn), the trip awaiting an errand, and the incremental
+// transcript cursor/window cached between checks.
 type turnWatch struct {
 	start   time.Time
 	tokens  int64
 	checked time.Time
 	tripped map[string]bool
 	trip    *Trip
+	session string
+	end     string
+	records []model.Record
 }
 
 // NewErrands returns a runner for opts.
@@ -464,14 +472,46 @@ func (e *Errands) track(agents []state.ErrandAgent, now time.Time) {
 			delete(e.opened, id)
 		}
 	}
+	for id := range e.opened {
+		if !live[id] {
+			delete(e.opened, id)
+		}
+	}
+	if len(e.last) > maxLastErrands {
+		e.pruneLast(live)
+	}
+}
+
+// pruneLast removes departed agents from e.last, oldest first, until at most
+// maxLastErrands remain. Callers hold mu.
+func (e *Errands) pruneLast(live map[string]bool) {
+	var stale []string
+	for id := range e.last {
+		if !live[id] {
+			stale = append(stale, id)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	slices.SortFunc(stale, func(a, b string) int {
+		return cmp.Or(e.last[a].started.Compare(e.last[b].started), cmp.Compare(a, b))
+	})
+	drop := min(len(stale), len(e.last)-maxLastErrands)
+	for _, id := range stale[:drop] {
+		delete(e.last, id)
+	}
 }
 
 // turnRead is a running turn for the tripwires to read: its agent, when
-// the turn began, and how full its context was then.
+// the turn began, how full its context was then, and its cached cursor/window.
 type turnRead struct {
-	agent  model.Agent
-	start  time.Time
-	tokens int64
+	agent   model.Agent
+	start   time.Time
+	tokens  int64
+	session string
+	end     string
+	records []model.Record
 }
 
 // readTurns has the tripwires read the running turns due a check, every
@@ -510,7 +550,10 @@ func (e *Errands) turnsToRead(agents []state.ErrandAgent, now time.Time) []turnR
 			continue
 		}
 		t.checked = now
-		out = append(out, turnRead{agent: a.Agent, start: t.start, tokens: t.tokens})
+		out = append(out, turnRead{
+			agent: a.Agent, start: t.start, tokens: t.tokens,
+			session: t.session, end: t.end, records: t.records,
+		})
 	}
 	return out
 }
@@ -526,7 +569,7 @@ func (e *Errands) checkTripwires(ctx context.Context, turns []turnRead, now time
 		if r.start.Before(from) {
 			from = r.start
 		}
-		recent, err := e.recordsSince(ctx, id, from)
+		recent, session, end, err := e.turnRecords(ctx, r, from)
 		if err != nil {
 			e.opts.Log.Debug("a tripwire couldn't read its agent's turn", "agent", id, "err", err)
 			continue
@@ -539,6 +582,7 @@ func (e *Errands) checkTripwires(ctx context.Context, turns []turnRead, now time
 		trips := tripwires(cur)
 		e.mu.Lock()
 		if t, ok := e.turns[id]; ok && t.start.Equal(r.start) {
+			t.session, t.end, t.records = session, end, recent
 			for _, trip := range trips {
 				if !t.tripped[trip.Rule] {
 					t.trip, fired = &trip, true
@@ -552,22 +596,119 @@ func (e *Errands) checkTripwires(ctx context.Context, turns []turnRead, now time
 	return fired
 }
 
+// turnRecords returns the agent's records written at or after from, oldest
+// first, reading incrementally from r.end when the conversation is unchanged
+// and falling back to recordsSince on the first check, a reset, or a session
+// change.
+func (e *Errands) turnRecords(ctx context.Context, r turnRead, from time.Time) (records []model.Record, session, end string, err error) {
+	id := r.agent.ID
+	if r.end != "" && (r.agent.SessionID == "" || r.session == r.agent.SessionID) {
+		recent, sess, nextEnd, ok, err := e.recordsAfter(ctx, id, r.session, r.end, r.records, from)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if ok {
+			return recent, sess, nextEnd, nil
+		}
+	}
+	return e.recordsSince(ctx, id, from)
+}
+
+// recordsAfter advances cached records past after using incremental After
+// queries. ok is false when the caller should fall back to a full recordsSince
+// scan (reset, missing transcript, or session changed).
+func (e *Errands) recordsAfter(ctx context.Context, id, session, after string, cached []model.Record, from time.Time) ([]model.Record, string, string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	out := slices.Clone(cached)
+	byID := make(map[string]int, len(out))
+	for i, rec := range out {
+		if rec.ID != "" {
+			byID[rec.ID] = i
+		}
+	}
+	cur := after
+	for range tripPages {
+		tr, err := e.opts.Agents.Transcript(ctx, id, model.TranscriptQuery{After: cur, Limit: agenttext.PageRecords})
+		if err != nil {
+			return nil, "", "", false, err
+		}
+		if tr.Reset || tr.Missing || (session != "" && tr.SessionID != "" && tr.SessionID != session) {
+			return nil, "", "", false, nil
+		}
+		if tr.SessionID != "" {
+			session = tr.SessionID
+		}
+		// Handle fakes/adapters that ignore After and return the full window with an unchanged cursor.
+		if tr.End == cur && len(tr.Records) > 0 && len(tr.Updates) == 0 && !tr.More {
+			out = filterRecordsSince(tr.Records, from)
+			return out, session, tr.End, true, nil
+		}
+		for _, upd := range tr.Updates {
+			if upd.ID != "" {
+				if idx, ok := byID[upd.ID]; ok {
+					out[idx] = upd
+				}
+			}
+		}
+		for _, rec := range tr.Records {
+			if rec.ID != "" {
+				if idx, ok := byID[rec.ID]; ok {
+					out[idx] = rec
+					continue
+				}
+				byID[rec.ID] = len(out)
+			}
+			out = append(out, rec)
+		}
+		if tr.End != "" {
+			cur = tr.End
+		}
+		if !tr.More || len(tr.Records) == 0 {
+			break
+		}
+	}
+	out = filterRecordsSince(out, from)
+	return out, session, cur, true, nil
+}
+
+// filterRecordsSince trims leading records older than from and bounds the
+// window to maxTurnRecords.
+func filterRecordsSince(records []model.Record, from time.Time) []model.Record {
+	drop := 0
+	for drop < len(records) && !records[drop].At.IsZero() && records[drop].At.Before(from) {
+		drop++
+	}
+	if drop > 0 {
+		records = slices.Clone(records[drop:])
+	}
+	if len(records) > maxTurnRecords {
+		records = slices.Clone(records[len(records)-maxTurnRecords:])
+	}
+	return records
+}
+
 // recordsSince returns agent id's records written at or after at, oldest
-// first, reading back up to tripPages pages.
-func (e *Errands) recordsSince(ctx context.Context, id string, at time.Time) ([]model.Record, error) {
+// first, reading back up to tripPages pages, along with the newest session and
+// End cursor.
+func (e *Errands) recordsSince(ctx context.Context, id string, at time.Time) ([]model.Record, string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	var out []model.Record // newest first
+	var session, end string
 	before := ""
-	for range tripPages {
+	for page := range tripPages {
 		tr, err := e.opts.Agents.Transcript(ctx, id, model.TranscriptQuery{Before: before, Limit: agenttext.PageRecords})
 		if err != nil {
-			return nil, err
+			return nil, "", "", err
+		}
+		if page == 0 {
+			session, end = tr.SessionID, tr.End
 		}
 		for _, r := range slices.Backward(tr.Records) {
 			if !r.At.IsZero() && r.At.Before(at) {
 				slices.Reverse(out)
-				return out, nil
+				return out, session, end, nil
 			}
 			out = append(out, r)
 		}
@@ -577,7 +718,7 @@ func (e *Errands) recordsSince(ctx context.Context, id string, at time.Time) ([]
 		before = tr.Start
 	}
 	slices.Reverse(out)
-	return out, nil
+	return out, session, end, nil
 }
 
 // since returns the records written at or after at, or with no time, in

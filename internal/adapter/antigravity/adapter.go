@@ -199,7 +199,7 @@ func New(cfg Config) *Adapter {
 		cfg.Processes = platform.Processes
 	}
 	if cfg.ProcInfo == nil {
-		cfg.ProcInfo = platform.ProcInfo
+		cfg.ProcInfo = platform.ProcBasic
 	}
 	if cfg.ProcArgs == nil {
 		cfg.ProcArgs = platform.ProcArgs
@@ -217,7 +217,7 @@ func New(cfg Config) *Adapter {
 		cfg.Stat = os.Stat
 	}
 	if cfg.Locate == nil {
-		cfg.Locate = func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) }
+		cfg.Locate = locate.Local
 	}
 	if cfg.Run == nil {
 		cfg.Run = procutil.Run
@@ -240,7 +240,7 @@ func New(cfg Config) *Adapter {
 	}
 	return &Adapter{
 		cfg:      cfg,
-		db:       reader{log: cfg.Statements},
+		db:       reader{log: cfg.Statements, now: cfg.Now, cache: newDBCache()},
 		versions: newVersions(cfg),
 		plugin:   plugin{dir: filepath.Join(cfg.Home, "config", "plugins", pluginName)},
 		programs: looks.New(cfg.Log, cfg.lookLimit, maxStuck),

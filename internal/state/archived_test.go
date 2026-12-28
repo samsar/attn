@@ -413,3 +413,26 @@ func TestArchivedFindsWhatWasSaid(t *testing.T) {
 		}
 	}
 }
+
+func TestArchivedCacheSurvivesLiveActivityWrite(t *testing.T) {
+	f := newFixture(t)
+	f.Apply(snapshot(run("a", model.ActivityNeedsYou, model.BecauseTurnDone), run("b", model.ActivityRunning, "")), t0)
+	f.act("a", model.ActionDone, model.ActionRequest{}, t0.Add(time.Minute))
+	f.Apply(snapshot(run("b", model.ActivityRunning, "")), t0.Add(2*time.Minute))
+	reads := f.rec.archivedReadCount()
+	if v := f.archived(""); v.Total != 1 {
+		t.Fatalf("archived total = %d, want 1", v.Total)
+	}
+	if n := f.rec.archivedReadCount() - reads; n != 1 {
+		t.Fatalf("initial archived read count = %d, want 1", n)
+	}
+	// Live on-board agent b changing activity must not invalidate s.archivedRead.
+	f.Apply(snapshot(run("b", model.ActivityNeedsYou, model.BecauseTurnDone)), t0.Add(3*time.Minute))
+	f.Apply(snapshot(run("b", model.ActivityRunning, "")), t0.Add(4*time.Minute))
+	if v := f.archived(""); v.Total != 1 {
+		t.Fatalf("archived total after live writes = %d, want 1", v.Total)
+	}
+	if n := f.rec.archivedReadCount() - reads; n != 1 {
+		t.Fatalf("live agent writes invalidated archived cache: %d reads, want 1", n)
+	}
+}

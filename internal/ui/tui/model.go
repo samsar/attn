@@ -353,7 +353,77 @@ func (m Model) Init() tea.Cmd {
 
 // tick is the clock: once a second, so relative times age.
 func tick() tea.Cmd {
-	return tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })
+	return tickAfter(time.Second)
+}
+
+func tickAfter(d time.Duration) tea.Cmd {
+	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// nextTick schedules the next clock tick adaptively: 1s when a displayed
+// relative timestamp is under 1m, a toast is expiring soon, or the star ask
+// is pending; otherwise right when the soonest displayed minute timestamp or
+// toast changes (capped at 60s), avoiding idle 1Hz full-screen redraws.
+func (m Model) nextTick() tea.Cmd {
+	return tickAfter(m.nextTickDelay())
+}
+
+func (m Model) nextTickDelay() time.Duration {
+	// Cap idle tick at toastFor (4s) so any newly added toast is checked
+	// promptly without adding extra commands to Update.
+	const maxIdleTick = toastFor
+	if m.star == starUnasked && m.board.AskStar {
+		return time.Second
+	}
+	wait := maxIdleTick
+	shorten := func(d time.Duration) {
+		if d < wait {
+			wait = d
+		}
+	}
+	considerAge := func(t time.Time) {
+		if t.IsZero() {
+			return
+		}
+		age := m.now.Sub(t)
+		if age < time.Minute {
+			wait = time.Second
+			return
+		}
+		// FormatSince flips on minute boundaries between 1m and 1h.
+		if age < time.Hour {
+			shorten(max(time.Minute-age%time.Minute, time.Second))
+		}
+	}
+	for _, ts := range m.toasts {
+		if ts.held {
+			continue
+		}
+		rem := ts.at.Add(ts.life()).Sub(m.now)
+		if rem <= time.Second {
+			return time.Second
+		}
+		shorten(rem)
+	}
+	for _, c := range m.board.Columns {
+		for _, a := range c.Rows {
+			considerAge(a.Since)
+			if wait <= time.Second {
+				return time.Second
+			}
+		}
+	}
+	if m.archived.open {
+		for _, a := range m.archived.list.Agents {
+			if a.Left != nil {
+				considerAge(a.Left.At)
+				if wait <= time.Second {
+					return time.Second
+				}
+			}
+		}
+	}
+	return max(wait, time.Second)
 }
 
 // later delivers msg after d.

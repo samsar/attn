@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -48,7 +49,16 @@ func (d *DB) Backup(ctx context.Context, kind string, now time.Time) (string, er
 	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
 		return "", fmt.Errorf("start a backup: %w", err)
 	}
-	if _, err := d.db.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+	// Run VACUUM INTO on its own short-lived connection so it takes a WAL read
+	// snapshot without occupying the single writer connection.
+	bconn, err := sql.Open("sqlite", d.path+"?"+backupOptions)
+	if err != nil {
+		return "", errors.Join(fmt.Errorf("back up attn.db: %w", err), removeIfThere(tmp))
+	}
+	bconn.SetMaxOpenConns(1)
+	_, execErr := bconn.ExecContext(ctx, "VACUUM INTO ?", tmp)
+	closeErr := bconn.Close()
+	if err := errors.Join(execErr, closeErr); err != nil {
 		return "", errors.Join(fmt.Errorf("back up attn.db: %w", err), removeIfThere(tmp))
 	}
 	if err := os.Rename(tmp, name); err != nil {

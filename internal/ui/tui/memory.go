@@ -37,6 +37,9 @@ const memoryRow = "memory"
 const (
 	maxScopeWidth = 14
 	minNoteWidth  = 24
+	// maxMemoryNotes caps how many notes the Memory view keeps in memory (and
+	// re-fetches on refresh); older notes remain reachable via / search.
+	maxMemoryNotes = 1000
 )
 
 // memoryView is the chief's memory, kept for the board's run: whether it
@@ -134,8 +137,9 @@ func (m *Model) fetchMemory(want int) tea.Cmd {
 }
 
 // readNotes reads the notes matching q a page at a time until it has want
-// or none are left, and the before that reads on.
+// (capped at maxMemoryNotes) or none are left, and the before that reads on.
 func readNotes(ctx context.Context, api API, q string, want int) ([]model.MemoryNote, string, error) {
+	want = min(want, maxMemoryNotes)
 	var (
 		notes  []model.MemoryNote
 		before string
@@ -146,6 +150,10 @@ func readNotes(ctx context.Context, api API, q string, want int) ([]model.Memory
 			return nil, "", err
 		}
 		notes, before = append(notes, page.Notes...), page.Before
+		if len(notes) > maxMemoryNotes {
+			notes = notes[:maxMemoryNotes]
+			return notes, "", nil
+		}
 		if before == "" || len(notes) >= want {
 			return notes, before, nil
 		}
@@ -155,7 +163,7 @@ func readNotes(ctx context.Context, api API, q string, want int) ([]model.Memory
 // moreNotes reads the next page of notes once the selection is within a
 // screen of the end of those read and more are left.
 func (m *Model) moreNotes() tea.Cmd {
-	if m.mem.before == "" || m.mem.paging || m.mem.list.row < len(m.mem.notes)-m.memoryRoom() {
+	if m.mem.before == "" || m.mem.paging || len(m.mem.notes) >= maxMemoryNotes || m.mem.list.row < len(m.mem.notes)-m.memoryRoom() {
 		return nil
 	}
 	m.mem.paging = true
@@ -181,6 +189,10 @@ func (m Model) onNotesPage(msg notesPageMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.mem.notes, m.mem.before = append(m.mem.notes, cleanNotes(msg.page.Notes)...), msg.page.Before
+	if len(m.mem.notes) >= maxMemoryNotes {
+		m.mem.notes = m.mem.notes[:maxMemoryNotes]
+		m.mem.before = ""
+	}
 	return m, nil
 }
 

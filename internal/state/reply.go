@@ -682,24 +682,28 @@ func (s *State) recoverReplies(open []store.Operation, now time.Time) error {
 
 // Operation returns operation id as it is now.
 func (s *State) Operation(id string) (model.Operation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
 	if op, ok := s.replies[id]; ok {
+		s.mu.RUnlock()
 		return opView(op), nil
 	}
 	if op, ok := s.resumeOp(id); ok {
+		s.mu.RUnlock()
 		return opView(op), nil
 	}
 	if r, ok := s.restartOp(id); ok {
+		s.mu.RUnlock()
 		return opView(r.op), nil
 	}
 	if m, ok := s.moveOp(id); ok {
+		s.mu.RUnlock()
 		return opView(m.op), nil
 	}
+	s.mu.RUnlock()
 	return s.storedOperation(id)
 }
 
-// storedOperation returns operation id as attn.db keeps it. Callers hold mu.
+// storedOperation returns operation id as attn.db keeps it.
 func (s *State) storedOperation(id string) (model.Operation, error) {
 	ctx, cancel := storeCtx()
 	defer cancel()
@@ -717,9 +721,9 @@ func (s *State) storedOperation(id string) (model.Operation, error) {
 // ends first.
 func (s *State) WaitOperation(ctx context.Context, id string) (model.Operation, error) {
 	for {
-		s.mu.Lock()
+		s.mu.RLock()
 		changed := s.opsChanged
-		s.mu.Unlock()
+		s.mu.RUnlock()
 		op, err := s.Operation(id)
 		if err != nil || op.State.Final() {
 			return op, err

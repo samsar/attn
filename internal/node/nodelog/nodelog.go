@@ -88,7 +88,12 @@ type Log struct {
 	log     *slog.Logger
 	changed chan struct{} // cap 1, signalled once an observation is logged
 
-	mu      sync.Mutex
+	// writeMu serializes writers, disk I/O (file, segs, writeJSON, os.Remove),
+	// and follow/Snapshot/Ack/Close. mu guards the in-memory log state read by
+	// LogInfo and ReadLog so readers never block on fsync or compaction.
+	// Lock order is strictly writeMu -> mu.
+	writeMu sync.Mutex
+	mu      sync.RWMutex
 	meta    Meta
 	base    base
 	segs    []segment
@@ -103,6 +108,12 @@ type Log struct {
 	unshown map[string]bool
 	// failing is set while writes fail: when the first failed, and why.
 	failing *failure
+	// lastSnap and signalledSeq track what follow last signalled on changed,
+	// so follow stays silent only when neither the log sequence nor the
+	// semantic snapshot changed.
+	lastSnap     node.Snapshot
+	hasSnap      bool
+	signalledSeq uint64
 }
 
 type failure struct {
@@ -202,8 +213,8 @@ func begin(dir, nodeID string) (stored, error) {
 
 // Close closes the log's files. The log is unusable after.
 func (l *Log) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
 	return l.closeSegment()
 }
 
@@ -223,18 +234,28 @@ func (l *Log) Run(ctx context.Context) error {
 	return err
 }
 
-// follow logs the node's view on each Changed signal, then signals the
-// log's own, until ctx ends.
+// follow logs the node's view on each Changed signal and signals the log's own
+// only when a record was written or the semantic snapshot changed, until ctx ends.
 func (l *Log) follow(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-l.Node.Changed():
-			l.mu.Lock()
-			l.take(l.Node.Snapshot())
-			l.mu.Unlock()
-			signal(l.changed)
+			l.writeMu.Lock()
+			snap := l.Node.Snapshot()
+			wrote := l.take(snap)
+			l.mu.RLock()
+			seq := l.view.Seq
+			l.mu.RUnlock()
+			notify := wrote || seq != l.signalledSeq || !l.hasSnap || !node.SameSnapshot(l.lastSnap, snap)
+			if notify {
+				l.lastSnap, l.hasSnap, l.signalledSeq = snap, true, seq
+			}
+			l.writeMu.Unlock()
+			if notify {
+				signal(l.changed)
+			}
 		}
 	}
 }
@@ -242,12 +263,14 @@ func (l *Log) follow(ctx context.Context) {
 // Snapshot logs the node's view first, so the position it reports (Log)
 // matches the view it returns and is never behind it.
 func (l *Log) Snapshot() node.Snapshot {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
 	snap := l.Node.Snapshot()
 	l.take(snap)
+	l.mu.RLock()
 	snap.Unseen = l.unseen(snap)
 	snap.Log = node.Position{Node: l.opts.Node, Epoch: l.meta.Epoch, Seq: l.view.Seq, At: l.view.At}
+	l.mu.RUnlock()
 	return snap
 }
 
@@ -255,20 +278,23 @@ func (l *Log) Snapshot() node.Snapshot {
 // field records are made for. The runs of a harness whose own view is stale
 // stay as last logged. A failed write is warned about once and
 // retried at the next change while the node keeps serving; the record that
-// finally lands carries the gap. Callers hold mu.
-func (l *Log) take(snap node.Snapshot) {
+// finally lands carries the gap. Callers hold writeMu.
+func (l *Log) take(snap node.Snapshot) bool {
 	for _, r := range snap.Runs {
 		delete(l.unshown, r.Key)
 	}
 	if node.Stale(snap.Health) {
-		return
+		return false
 	}
+	l.mu.RLock()
 	rec, changed := diff(l.view, snap, node.StaleIn(snap.Health), l.unseen(snap))
+	nextSeq := l.view.Seq + 1
+	l.mu.RUnlock()
 	if !changed {
-		return
+		return false
 	}
 	now := time.Now().Round(0)
-	rec.Seq, rec.At = l.view.Seq+1, now
+	rec.Seq, rec.At = nextSeq, now
 	if l.failing != nil {
 		rec.Gap = &node.Gap{From: l.failing.since, To: now, Why: "the node couldn't write its log: " + l.failing.why}
 	}
@@ -278,15 +304,18 @@ func (l *Log) take(snap node.Snapshot) {
 			l.failing = &failure{since: now, why: textutil.Clean(err.Error(), maxWhyRunes)}
 			l.log.Warn("the node couldn't write its log: it serves on, and tries again at its next change", "err", err)
 		}
-		return
+		return false
 	}
 	if l.failing != nil {
 		l.log.Info("the node's log is written again", "since", l.failing.since)
 		l.failing = nil
 	}
+	l.mu.Lock()
 	l.entries = append(l.entries, entry{rec: rec, raw: raw})
 	l.view = l.view.Fold(rec)
+	l.mu.Unlock()
 	l.retain()
+	return true
 }
 
 // unseen is the runs, by key, that snap lacks and that haven't ended by that
@@ -386,15 +415,18 @@ func Changed(was, now node.Run) bool {
 // retain folds fully acknowledged segments (never the last) into the base,
 // and, while unacknowledged size exceeds the cap, the oldest anyway,
 // recording the gap. A failed fold is warned about and retried at the next
-// record. Callers hold mu.
+// record. Callers hold writeMu.
 func (l *Log) retain() {
 	for len(l.segs) > 1 {
 		seg := l.segs[0]
-		lost := seg.last > l.acked
-		if lost && l.unacked() <= l.opts.Cap {
+		l.mu.RLock()
+		acked := l.acked
+		l.mu.RUnlock()
+		lost := seg.last > acked
+		if lost && l.unacked(acked) <= l.opts.Cap {
 			return
 		}
-		if err := l.fold(seg, lost); err != nil {
+		if err := l.fold(seg, lost, acked); err != nil {
 			l.log.Warn("the node couldn't fold its log's oldest records into its base; it tries again at its next record", "err", err)
 			return
 		}
@@ -402,11 +434,11 @@ func (l *Log) retain() {
 }
 
 // unacked is the size of segments holding unacknowledged records. Callers
-// hold mu.
-func (l *Log) unacked() int64 {
+// hold writeMu.
+func (l *Log) unacked(acked uint64) int64 {
 	var n int64
 	for _, s := range l.segs {
-		if s.last > l.acked {
+		if s.last > acked {
 			n += s.size
 		}
 	}
@@ -414,19 +446,23 @@ func (l *Log) unacked() int64 {
 }
 
 // fold folds seg, the oldest segment, into the base and removes it; lost
-// says it holds unacknowledged records. Callers hold mu.
-func (l *Log) fold(seg segment, lost bool) error {
+// says it holds unacknowledged records. Disk writes and removals happen
+// outside mu so readers never block on fsync. Callers hold writeMu.
+func (l *Log) fold(seg segment, lost bool, acked uint64) error {
+	l.mu.RLock()
 	count := slices.IndexFunc(l.entries, func(e entry) bool { return e.rec.Seq > seg.last })
 	if count < 0 {
 		count = len(l.entries)
 	}
-	folded := l.entries[:count]
+	folded := slices.Clone(l.entries[:count])
 	next := base{View: l.base.View, Lost: l.base.Lost}
+	l.mu.RUnlock()
+
 	for _, e := range folded {
 		next.View = next.View.Fold(e.rec)
 	}
 	if lost {
-		gone := slices.DeleteFunc(slices.Clone(folded), func(e entry) bool { return e.rec.Seq <= l.acked })
+		gone := slices.DeleteFunc(folded, func(e entry) bool { return e.rec.Seq <= acked })
 		gap := node.Gap{From: gone[0].rec.At, Why: fmt.Sprintf("the node's log passed its %d MiB cap with no attn acknowledging it", l.opts.Cap>>20)}
 		if next.Lost != nil {
 			gap = *next.Lost
@@ -439,7 +475,19 @@ func (l *Log) fold(seg segment, lost bool) error {
 	if err := writeJSON(filepath.Join(l.opts.Dir, baseFile), next); err != nil {
 		return err
 	}
-	l.base, l.entries, l.segs = next, l.entries[count:], l.segs[1:]
+	l.mu.Lock()
+	clear(l.entries[:count])
+	remaining := l.entries[count:]
+	if cap(l.entries) > 2*len(remaining)+64 {
+		remaining = slices.Clone(remaining)
+	}
+	l.base, l.entries = next, remaining
+	l.mu.Unlock()
+
+	l.segs = l.segs[1:]
+	if cap(l.segs) > 2*len(l.segs)+16 {
+		l.segs = slices.Clone(l.segs)
+	}
 	// The base holds its records now; if removal fails, the next Open
 	// removes the segment.
 	if err := os.Remove(filepath.Join(l.opts.Dir, seg.name())); err != nil {
@@ -450,8 +498,8 @@ func (l *Log) fold(seg segment, lost bool) error {
 
 // LogInfo is where the log stands.
 func (l *Log) LogInfo() node.LogInfo {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	info := node.LogInfo{Epoch: l.meta.Epoch, Last: l.view.Seq, Acked: l.acked, Follows: l.meta.Follows}
 	if len(l.entries) > 0 {
 		info.First = l.entries[0].rec.Seq
@@ -465,8 +513,8 @@ func (l *Log) LogInfo() node.LogInfo {
 // own. For another epoch it answers from its own epoch's start, and for a
 // seq the base has passed, from the base's view, each with a gap.
 func (l *Log) ReadLog(_ context.Context, q node.LogQuery) (node.Page, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	page := node.Page{Epoch: l.meta.Epoch}
 	after := q.After
 	switch {
@@ -534,29 +582,36 @@ func cloneView(v node.View) *node.View {
 // other's ack is refused with node.ErrFollowed. Acknowledged records fold
 // into the base as segments fill.
 func (l *Log) Ack(_ context.Context, a node.Ack) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
+	l.mu.RLock()
+	meta, lastSeq, prevAcked := l.meta, l.view.Seq, l.acked
+	l.mu.RUnlock()
 	switch {
 	case !attnShape.MatchString(a.By):
 		return fmt.Errorf("%w: an acknowledgement names no attn (%q)", node.ErrBadPosition, textutil.Clean(a.By, maxWhyRunes))
-	case l.meta.Follows != "" && a.By != l.meta.Follows:
-		return fmt.Errorf("%w (%s)", node.ErrFollowed, l.meta.Follows)
-	case a.Epoch != l.meta.Epoch:
+	case meta.Follows != "" && a.By != meta.Follows:
+		return fmt.Errorf("%w (%s)", node.ErrFollowed, meta.Follows)
+	case a.Epoch != meta.Epoch:
 		return fmt.Errorf("%w: epoch %q isn't the log's", node.ErrBadPosition, textutil.Clean(a.Epoch, maxWhyRunes))
-	case a.Seq > l.view.Seq:
-		return fmt.Errorf("%w: record %d is past the log's last, %d", node.ErrBadPosition, a.Seq, l.view.Seq)
+	case a.Seq > lastSeq:
+		return fmt.Errorf("%w: record %d is past the log's last, %d", node.ErrBadPosition, a.Seq, lastSeq)
 	}
-	if l.meta.Follows == "" {
-		m := l.meta
+	if meta.Follows == "" {
+		m := meta
 		m.Follows = a.By
 		if err := writeJSON(filepath.Join(l.opts.Dir, metaFile), m); err != nil {
 			return fmt.Errorf("follow %s: %w", a.By, err)
 		}
+		l.mu.Lock()
 		l.meta = m
+		l.mu.Unlock()
 		l.log.Info("the node follows an attn", "attn", a.By)
 	}
-	if a.Seq > l.acked {
+	if a.Seq > prevAcked {
+		l.mu.Lock()
 		l.acked = a.Seq
+		l.mu.Unlock()
 		l.retain()
 	}
 	return nil

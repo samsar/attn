@@ -36,7 +36,7 @@ func scanKept(s scanner) (store.KeptTranscript, error) {
 
 func (d *DB) Kept(ctx context.Context) ([]store.KeptTranscript, error) {
 	const what = "load the transcripts attn keeps"
-	rows, err := d.db.QueryContext(ctx, selectKept+` ORDER BY session_id`)
+	rows, err := d.reader.QueryContext(ctx, selectKept+` ORDER BY session_id`)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -56,7 +56,7 @@ func (d *DB) Kept(ctx context.Context) ([]store.KeptTranscript, error) {
 }
 
 func (d *DB) KeptOf(ctx context.Context, sessionID string) (store.KeptTranscript, error) {
-	k, err := scanKept(d.db.QueryRowContext(ctx, selectKept+` WHERE session_id = ?`, sessionID))
+	k, err := scanKept(d.reader.QueryRowContext(ctx, selectKept+` WHERE session_id = ?`, sessionID))
 	if err != nil {
 		return store.KeptTranscript{}, notFound(err, "a kept transcript")
 	}

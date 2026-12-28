@@ -327,3 +327,39 @@ func structuredSize(t *testing.T, res *mcp.CallToolResult) int {
 	}
 	return len(b)
 }
+
+func TestFitSectionExact(t *testing.T) {
+	lines := make([]string, 400)
+	for i := range lines {
+		lines[i] = strings.Repeat("a", 80)
+	}
+	text := strings.Join(lines, "\n")
+	outFast := docsOut{Note: "note", Section: &docsSection{ID: "s", Path: "p", Text: text}}
+	outSlow := docsOut{Note: "note", Section: &docsSection{ID: "s", Path: "p", Text: text}}
+	if err := fitSection(&outFast, maxSectionAnswer); err != nil {
+		t.Fatal(err)
+	}
+	if err := fit(&outSlow, maxSectionAnswer, outSlow.Section.cut); err != nil {
+		t.Fatal(err)
+	}
+	if outFast.Section.Text != outSlow.Section.Text || outFast.Section.Cut != outSlow.Section.Cut {
+		t.Fatalf("fitSection differed from linear fit: len %d vs %d, cut %v vs %v",
+			len(outFast.Section.Text), len(outSlow.Section.Text), outFast.Section.Cut, outSlow.Section.Cut)
+	}
+}
+
+func BenchmarkFitSection500Lines(b *testing.B) {
+	lines := make([]string, 500)
+	for i := range lines {
+		lines[i] = strings.Repeat("x", 80)
+	}
+	text := strings.Join(lines, "\n")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		out := docsOut{Note: "note", Section: &docsSection{ID: "s", Path: "p", Text: text}}
+		if err := fitSection(&out, maxSectionAnswer); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

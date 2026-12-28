@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	// The same SQLite driver attn.db uses, opened read-only here.
@@ -164,19 +166,170 @@ func (s summary) folder() string {
 }
 
 // reader reads agy's databases. busy is the wait on a lock, busyTimeout if
-// zero; log, for tests, sees each statement run.
+// zero; log, for tests, sees each statement run; cache, when set, skips
+// reopening settled unchanged databases and re-checking unchanged schemas.
 type reader struct {
-	busy time.Duration
-	log  func(query string)
+	busy  time.Duration
+	log   func(query string)
+	now   func() time.Time
+	cache *dbCache
+}
+
+const (
+	maxCachedSteps   = 128
+	maxCachedSchemas = 256
+)
+
+type dbCache struct {
+	mu        sync.Mutex
+	steps     map[string]cachedSteps
+	summaries *cachedSummaries
+	schemas   map[schemaKey]bool
+}
+
+type cachedSteps struct {
+	files string
+	of    wanted
+	got   steps
+}
+
+type cachedSummaries struct {
+	path  string
+	files string
+	ids   []string
+	open  []string
+	got   family
+}
+
+type schemaKey struct {
+	file    string
+	version int
+	table   string
+}
+
+func newDBCache() *dbCache {
+	return &dbCache{
+		steps:   map[string]cachedSteps{},
+		schemas: map[schemaKey]bool{},
+	}
+}
+
+func sameWanted(a, b wanted) bool {
+	if a.came != b.came || a.replies != b.replies || !a.over.Equal(b.over) {
+		return false
+	}
+	if (a.waits == nil) != (b.waits == nil) {
+		return false
+	}
+	if a.waits != nil && (a.waits.idx != b.waits.idx || !a.waits.at.Equal(b.waits.at)) {
+		return false
+	}
+	return true
+}
+
+func cloneSteps(s steps) steps {
+	s.open = slices.Clone(s.open)
+	s.canceled = slices.Clone(s.canceled)
+	return s
+}
+
+func (c *dbCache) getSteps(path, files string, of wanted) (steps, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.steps[path]
+	if !ok || e.files != files || !sameWanted(e.of, of) {
+		return steps{}, false
+	}
+	return cloneSteps(e.got), true
+}
+
+func (c *dbCache) putSteps(path, files string, of wanted, got steps) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.steps[path]; !ok && len(c.steps) >= maxCachedSteps {
+		for k := range c.steps {
+			delete(c.steps, k)
+			break
+		}
+	}
+	// Strip transient pointer history from cached wanted key.
+	key := wanted{came: of.came, replies: of.replies, over: of.over}
+	if of.waits != nil {
+		w := *of.waits
+		key.waits = &w
+	}
+	c.steps[path] = cachedSteps{files: files, of: key, got: cloneSteps(got)}
+}
+
+func (c *dbCache) getSummaries(path, files string, ids, open []string) (family, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.summaries
+	if s == nil || s.path != path || s.files != files || !slices.Equal(s.ids, ids) || !slices.Equal(s.open, open) {
+		return family{}, false
+	}
+	return family{rows: maps.Clone(s.got.rows), more: s.got.more}, true
+}
+
+func (c *dbCache) putSummaries(path, files string, ids, open []string, got family) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.summaries = &cachedSummaries{
+		path: path, files: files, ids: slices.Clone(ids), open: slices.Clone(open),
+		got: family{rows: maps.Clone(got.rows), more: got.more},
+	}
+}
+
+func (c *dbCache) hasSchema(file string, version int, table string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.schemas[schemaKey{file: file, version: version, table: table}]
+}
+
+func (c *dbCache) markSchema(file string, version int, table string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k := schemaKey{file: file, version: version, table: table}
+	if !c.schemas[k] && len(c.schemas) >= maxCachedSchemas {
+		for old := range c.schemas {
+			delete(c.schemas, old)
+			break
+		}
+	}
+	c.schemas[k] = true
+}
+
+func dbIdentity(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	dev, ino, ok := platform.FileID(info)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%s:%d:%d", path, dev, ino)
 }
 
 // steps reads of the conversation whose database is at path what of asks.
 func (r reader) steps(ctx context.Context, path string, of wanted) (steps, error) {
 	var got steps
-	files := onDisk(path, of.now)
+	files := ""
+	if !of.now.IsZero() {
+		files = onDisk(path, of.now)
+	}
+	if r.cache != nil && r.log == nil && files != "" {
+		if cached, ok := r.cache.getSteps(path, files, of); ok {
+			return cached, nil
+		}
+	}
+	id := ""
+	if r.cache != nil && r.log == nil {
+		id = dbIdentity(path)
+	}
 	err := r.within(ctx, path, func(tx *sql.Tx) error {
 		got = steps{}
-		if err := r.check(ctx, tx, stepsVersion, "steps", "idx", "step_type", "status", "step_payload"); err != nil {
+		if err := r.checkCached(ctx, tx, id, stepsVersion, "steps", "idx", "step_type", "status", "step_payload"); err != nil {
 			return err
 		}
 		var err error
@@ -225,6 +378,9 @@ func (r reader) steps(ctx context.Context, path string, of wanted) (steps, error
 			!is[0].at.IsZero() && !slices.ContainsFunc(is[0].waited, of.waits.at.Equal)
 		return err
 	})
+	if err == nil && r.cache != nil && r.log == nil && files != "" && onDisk(path, of.now) == files {
+		r.cache.putSteps(path, files, of, got)
+	}
 	return got, err
 }
 
@@ -284,10 +440,23 @@ type family struct {
 // summaries reads the rows of ids, and of the subagents under them that are at
 // work or among open, the conversations whose databases an agy holds open.
 func (r reader) summaries(ctx context.Context, path string, ids, open []string) (family, error) {
+	files := ""
+	if r.cache != nil && r.log == nil && r.now != nil {
+		files = onDisk(path, r.now())
+		if files != "" {
+			if cached, ok := r.cache.getSummaries(path, files, ids, open); ok {
+				return cached, nil
+			}
+		}
+	}
+	id := ""
+	if r.cache != nil && r.log == nil {
+		id = dbIdentity(path)
+	}
 	var got family
 	err := r.within(ctx, path, func(tx *sql.Tx) error {
 		got = family{rows: map[string]summary{}}
-		if err := r.check(ctx, tx, summariesVersion, "conversation_summaries", strings.Split(summaryColumns, ", ")...); err != nil {
+		if err := r.checkCached(ctx, tx, id, summariesVersion, "conversation_summaries", strings.Split(summaryColumns, ", ")...); err != nil {
 			return err
 		}
 		if err := r.readSummaries(ctx, tx, got.rows, nil, querySummaries, jsonList(ids)); err != nil {
@@ -304,6 +473,9 @@ func (r reader) summaries(ctx context.Context, path string, ids, open []string) 
 		}
 		return nil
 	})
+	if err == nil && r.cache != nil && r.log == nil && files != "" && onDisk(path, r.now()) == files {
+		r.cache.putSummaries(path, files, ids, open, got)
+	}
 	return got, err
 }
 
@@ -327,6 +499,21 @@ func (r reader) readSummaries(ctx context.Context, tx *sql.Tx, rows map[string]s
 		rows[s.id] = s
 		return nil
 	})
+}
+
+// checkCached skips repeated user_version and pragma_table_info queries once
+// the same (path, device, inode) database file has been verified.
+func (r reader) checkCached(ctx context.Context, tx *sql.Tx, fileID string, version int, table string, columns ...string) error {
+	if r.cache != nil && fileID != "" && r.cache.hasSchema(fileID, version, table) {
+		return nil
+	}
+	if err := r.check(ctx, tx, version, table, columns...); err != nil {
+		return err
+	}
+	if r.cache != nil && fileID != "" {
+		r.cache.markSchema(fileID, version, table)
+	}
+	return nil
 }
 
 // check returns errFormat unless the database is of version, and table has

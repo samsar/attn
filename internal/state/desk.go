@@ -450,8 +450,8 @@ func (s *State) ShiftHanding(key string, at time.Time) {
 // Shift returns the new desk attn asked for, why, what it waits for, and
 // since when its handoff runs; ok false where none is asked for.
 func (s *State) Shift(now time.Time) (why model.BeganWhy, waits string, handing time.Time, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	nd := s.desk.newDesk
 	if nd == nil || !nd.auto || nd.failed != "" {
 		return "", "", time.Time{}, false
@@ -513,8 +513,8 @@ func (s *State) NewDeskEnded(key, why string, now time.Time) {
 // ShiftFailed is why the last shift change attn asked for didn't begin, ""
 // once one has since, or none failed.
 func (s *State) ShiftFailed() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.desk.shiftWhy
 }
 
@@ -522,8 +522,8 @@ func (s *State) ShiftFailed() string {
 // Claude and the installed one, its context, its waiting and last reloads, and
 // a new desk you asked for. Nil while none runs.
 func (s *State) DeskLifecycle(now time.Time) *model.ChiefLifecycle {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	now = stamp(now)
 	a, ok := s.runningDesk()
 	if !ok {

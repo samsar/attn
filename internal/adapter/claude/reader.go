@@ -70,6 +70,14 @@ const (
 	busyWarnEvery = time.Minute
 )
 
+// transcriptMiss records a failed fallback scan of projectsDir so repeated
+// lookups for a missing session don't rescan every project directory.
+type transcriptMiss struct {
+	cwd        string
+	at         time.Time
+	dirModTime time.Time
+}
+
 // TranscriptReader reads the transcripts of one Claude config directory,
 // and the background work each conversation started with that work's
 // transcripts and output. It is safe for concurrent use.
@@ -79,8 +87,9 @@ type TranscriptReader struct {
 	log         *slog.Logger
 	work        *workLogs
 
-	mu    sync.Mutex
-	paths map[string]string // where each session's transcript was found
+	mu     sync.Mutex
+	paths  map[string]string         // where each session's transcript was found
+	misses map[string]transcriptMiss // recent negative fallback scans by session
 	// facts caches each conversation's last facts read, by session (facts.go),
 	// reused while its transcript hasn't grown.
 	facts map[string]factsRead
@@ -106,6 +115,7 @@ func NewTranscriptReader(configDir string, log *slog.Logger) *TranscriptReader {
 		log:         log,
 		work:        newWorkLogs(),
 		paths:       map[string]string{},
+		misses:      map[string]transcriptMiss{},
 		facts:       map[string]factsRead{},
 	}
 }
@@ -294,7 +304,9 @@ func pathless(err error) error {
 
 // find returns where sessionID's transcript is: where it was last found,
 // or once that is gone, Claude's directory for cwd, or any project
-// directory; "" for nowhere.
+// directory; "" for nowhere. Negative fallback scans are cached briefly
+// (invalidated if projectsDir's mtime changes) so missing sessions don't
+// trigger repeated os.ReadDir storms.
 func (t *TranscriptReader) find(cwd, sessionID string) (string, error) {
 	t.mu.Lock()
 	known := t.paths[sessionID]
@@ -302,17 +314,57 @@ func (t *TranscriptReader) find(cwd, sessionID string) (string, error) {
 	if known != "" && isRegular(known) {
 		return known, nil
 	}
-	path, err := findTranscript(t.projectsDir, cwd, sessionID)
-	if err != nil || path == "" {
+	if p := directTranscriptPath(t.projectsDir, cwd, sessionID); p != "" && isRegular(p) {
+		t.remember(sessionID, p)
+		return p, nil
+	}
+	now := time.Now()
+	dirMT := dirModTime(t.projectsDir)
+	t.mu.Lock()
+	miss, hadMiss := t.misses[sessionID]
+	t.mu.Unlock()
+	if hadMiss && miss.cwd == cwd && now.Sub(miss.at) < locateRetry && miss.dirModTime.Equal(dirMT) {
+		return "", nil
+	}
+	path, err := scanTranscript(t.projectsDir, cwd, sessionID)
+	if err != nil {
 		return "", err
 	}
+	if path == "" {
+		t.mu.Lock()
+		if len(t.misses) >= maxKnownPaths {
+			clear(t.misses)
+		}
+		t.misses[sessionID] = transcriptMiss{cwd: cwd, at: now, dirModTime: dirMT}
+		t.mu.Unlock()
+		return "", nil
+	}
+	t.remember(sessionID, path)
+	return path, nil
+}
+
+func (t *TranscriptReader) remember(sessionID, path string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.paths) >= maxKnownPaths {
 		clear(t.paths)
 	}
 	t.paths[sessionID] = path
-	return path, nil
+	delete(t.misses, sessionID)
+}
+
+func (t *TranscriptReader) forgetMiss(sessionID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.misses, sessionID)
+}
+
+func dirModTime(dir string) time.Time {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 // conversation returns sessionID's transcript (find), or, while it has
@@ -359,6 +411,7 @@ func (t *TranscriptReader) forget(sessionID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.paths, sessionID)
+	delete(t.misses, sessionID)
 }
 
 // cursor is a place in a transcript: the start of a line, in the file it

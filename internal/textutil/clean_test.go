@@ -58,6 +58,22 @@ func TestOneLine(t *testing.T) {
 	}
 }
 
+func TestLogValue(t *testing.T) {
+	if got := LogValue("ok/path"); got != "ok/path" {
+		t.Errorf("LogValue clean = %q", got)
+	}
+	if got := LogValue("a\r\nb\x1b[31mc"); got != "a  b[31mc" {
+		t.Errorf("LogValue dirty = %q", got)
+	}
+	if got := LogError(nil); got != "" {
+		t.Errorf("LogError(nil) = %q", got)
+	}
+	gotSlice := LogSlice([]string{"pid:1\n2", "ok"})
+	if len(gotSlice) != 2 || gotSlice[0] != "pid:1 2" || gotSlice[1] != "ok" {
+		t.Errorf("LogSlice = %q", gotSlice)
+	}
+}
+
 func TestCleanIsIdempotent(t *testing.T) {
 	for _, in := range []string{
 		"\x1b]52;c;x\x07 hello\n\tworld  ",
@@ -96,4 +112,28 @@ func FuzzClean(f *testing.F) {
 			t.Fatalf("Clean is not idempotent on %q: %q then %q", s, got, again)
 		}
 	})
+}
+
+func BenchmarkOneLineASCII(b *testing.B) {
+	s := "Fix sqlite WAL read pool contention during hourly prune"
+	b.ReportAllocs()
+	for range b.N {
+		_ = OneLine(s)
+	}
+}
+
+func BenchmarkTildeNoMatch(b *testing.B) {
+	s := "/var/log/attn/daemon.log: status ok with 12 active agents"
+	b.ReportAllocs()
+	for range b.N {
+		_ = Tilde(s, "/Users/sam")
+	}
+}
+
+func BenchmarkTextASCII(b *testing.B) {
+	s := "Summary of changes:\n- Added read-only pool\n- Added missing SQLite indexes\n- Verified under -race"
+	b.ReportAllocs()
+	for range b.N {
+		_, _ = Text(s, 500)
+	}
 }

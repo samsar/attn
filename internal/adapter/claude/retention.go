@@ -137,7 +137,7 @@ func (a *Adapter) TranscriptFile(cwd, session string) (harness.TranscriptFile, e
 	if !sessionIDShape.MatchString(session) {
 		return harness.TranscriptFile{}, nil
 	}
-	path, err := findTranscript(a.reader.projectsDir, cwd, session)
+	path, err := a.reader.find(cwd, session)
 	if err != nil || path == "" {
 		return harness.TranscriptFile{}, pathless(err)
 	}
@@ -185,6 +185,7 @@ func (a *Adapter) PutBack(dir, session string, write func(io.Writer) error) (put
 	case err != nil:
 		return false, err
 	}
+	a.reader.forgetMiss(session)
 	return true, syncFolder(folder)
 }
 

@@ -31,18 +31,36 @@ func ProcStart(pid int) (time.Time, error) {
 
 // ProcInfo returns the kernel's view of pid, from /proc.
 func ProcInfo(pid int) (Proc, error) {
-	boot, err := bootTime()
+	p, tty, err := procBasic(pid)
 	if err != nil {
 		return Proc{}, err
+	}
+	p.TTY = ttyName(tty)
+	return p, nil
+}
+
+// ProcBasic returns the kernel's view of pid without resolving TTY (avoiding
+// /dev stat calls when callers discard TTY).
+func ProcBasic(pid int) (Proc, error) {
+	p, _, err := procBasic(pid)
+	return p, err
+}
+
+func procBasic(pid int) (Proc, int, error) {
+	boot, err := bootTime()
+	if err != nil {
+		return Proc{}, 0, err
 	}
 	s, uid, err := readProcStat(pid)
 	if err != nil {
-		return Proc{}, err
+		return Proc{}, 0, err
 	}
-	p := s.proc(uid, boot)
-	p.TTY = ttyName(s.TTY)
-	return p, nil
+	return s.proc(uid, boot), s.TTY, nil
 }
+
+// pageSize is the kernel page size in bytes, used to convert /proc/<pid>/stat's
+// resident set (field 24, in pages) to bytes.
+var pageSize = uint64(os.Getpagesize())
 
 // processes lists every process in /proc, read as ProcInfo does but for TTY.
 func processes() ([]Proc, error) {
@@ -58,26 +76,27 @@ func processes() ([]Proc, error) {
 	for i, e := range entries {
 		names[i] = e.Name()
 	}
-	return listed(names, readProcStat, boot)
+	buf := make([]byte, 1024)
+	read := func(pid int) (procStat, int, error) {
+		var s procStat
+		var uid int
+		var rerr error
+		s, uid, _, buf, rerr = readProcStatBuf(pid, buf)
+		return s, uid, rerr
+	}
+	return listed(names, read, boot)
 }
 
-// ProcUsage returns what pid has used: utime, stime, cutime and cstime
-// from /proc/<pid>/stat (counted as macOS's rusage counts) and the
-// resident set from /proc/<pid>/status. A gone process is ErrNoProcess.
+// ProcUsage returns what pid has used: utime, stime, cutime, cstime and the
+// resident set from /proc/<pid>/stat (counted as macOS's rusage counts). A
+// gone process is ErrNoProcess.
 func ProcUsage(pid int) (Usage, error) {
-	s, _, err := readProcStat(pid)
+	var scratch [1024]byte
+	s, _, rss, _, err := readProcStatBuf(pid, scratch[:])
 	if err != nil {
 		return Usage{}, err
 	}
-	status, err := os.ReadFile(procPath(pid, "status"))
-	if err != nil {
-		return Usage{}, procErr(pid, err)
-	}
-	mem, err := parseResident(status)
-	if err != nil {
-		return Usage{}, fmt.Errorf("read the usage of process %d: %w", pid, err)
-	}
-	return Usage{CPU: ticksToDuration(s.CPU, userHZ), Memory: mem}, nil
+	return Usage{CPU: ticksToDuration(s.CPU, userHZ), Memory: rss * pageSize}, nil
 }
 
 // readProcStat reads /proc/<pid>/stat and whose that folder is: the user's the
@@ -85,28 +104,52 @@ func ProcUsage(pid int) (Usage, error) {
 // keeps itself private, as ssh-agent does, and for one whose first thread has
 // ended.
 func readProcStat(pid int) (procStat, int, error) {
+	var scratch [1024]byte
+	s, uid, _, _, err := readProcStatBuf(pid, scratch[:])
+	return s, uid, err
+}
+
+// readProcStatBuf reads /proc/<pid>/stat into buf (reusing it across calls and
+// growing it only if a stat line exceeds cap(buf)).
+func readProcStatBuf(pid int, buf []byte) (procStat, int, uint64, []byte, error) {
 	f, err := os.Open(procPath(pid, "stat"))
 	if err != nil {
-		return procStat{}, 0, procErr(pid, err)
+		return procStat{}, 0, 0, buf, procErr(pid, err)
 	}
 	defer f.Close()
 	info, err := os.Stat(procPath(pid, "")) // of the process f is of, else the read fails
 	if err != nil {
-		return procStat{}, 0, procErr(pid, err)
+		return procStat{}, 0, 0, buf, procErr(pid, err)
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return procStat{}, 0, fmt.Errorf("read process %d: no owner", pid)
+		return procStat{}, 0, 0, buf, fmt.Errorf("read process %d: no owner", pid)
 	}
-	b, err := io.ReadAll(f)
+	if cap(buf) < 512 {
+		buf = make([]byte, 1024)
+	}
+	buf = buf[:cap(buf)]
+	total := 0
+	for {
+		n, rerr := f.Read(buf[total:])
+		total += n
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return procStat{}, 0, 0, buf, procErr(pid, rerr)
+		}
+		if total == len(buf) {
+			grown := make([]byte, len(buf)*2)
+			copy(grown, buf)
+			buf = grown
+		}
+	}
+	s, rss, err := parseProcStatWithRSS(buf[:total])
 	if err != nil {
-		return procStat{}, 0, procErr(pid, err)
+		return procStat{}, 0, 0, buf, fmt.Errorf("read process %d: %w", pid, err)
 	}
-	s, err := parseProcStat(b)
-	if err != nil {
-		return procStat{}, 0, fmt.Errorf("read process %d: %w", pid, err)
-	}
-	return s, int(st.Uid), nil
+	return s, int(st.Uid), rss, buf, nil
 }
 
 // measureBoot reads the clocks up to bootReads times, stopping once two

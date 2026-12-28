@@ -42,6 +42,25 @@ type Member interface {
 	Status() model.Host
 }
 
+// hostState is an optional fast path on Member (implemented by wire.Remote and
+// machineHost) that avoids cloning the full Status view when Fleet only needs
+// connection or machine state.
+type hostState interface {
+	Connected() bool
+	MachineInfo() (provider string, state model.MachineState, since time.Time)
+}
+
+// snapGenner is an optional fast path on Member reporting a monotonic
+// generation counter for its shown snapshot so Fleet can cache sanitized runs.
+type snapGenner interface {
+	SnapGen() uint64
+}
+
+type cachedNamed struct {
+	gen  uint64
+	runs []node.Run
+}
+
 // logReader is a member that reads its node's log (wire.Remote). Shown's
 // snapshot is held back until every record before it has been taken, so
 // the board is never ahead of the log.
@@ -74,10 +93,12 @@ type Fleet struct {
 	watched bool
 	// claims maps node id to the host that reaches it; known, node id to
 	// the host attn.db reads its log through; odd records the dropped run
-	// keys already logged, by host.
-	claims map[string]string
-	known  map[string]string
-	odd    map[string]bool
+	// keys already logged, by host; namedCache caches sanitized remote runs by
+	// host and snapshot generation.
+	claims     map[string]string
+	known      map[string]string
+	odd        map[string]bool
+	namedCache map[string]cachedNamed
 }
 
 // New returns a fleet of just the local node, which GET /v1/hosts shows
@@ -86,6 +107,7 @@ func New(local node.Node, self model.Host, log *slog.Logger) *Fleet {
 	return &Fleet{
 		local: local, self: self, takes: local.Info().HarnessIDs(), byName: map[string]Member{}, log: log,
 		changed: make(chan struct{}, 1), claims: map[string]string{}, known: map[string]string{}, odd: map[string]bool{},
+		namedCache: map[string]cachedNamed{},
 	}
 }
 
@@ -151,6 +173,8 @@ func (f *Fleet) Replace(name string, build func() Member) {
 		members = append(members, m)
 	}
 	f.members, f.byName[name] = members, m
+	delete(f.namedCache, name)
+	f.clearOddLocked(name)
 	if f.running != nil {
 		f.startLocked(m)
 	}
@@ -166,6 +190,8 @@ func (f *Fleet) Unhold(ctx context.Context, name string) error {
 	f.mu.Lock()
 	if _, ok := f.byName[name]; ok {
 		delete(f.byName, name)
+		delete(f.namedCache, name)
+		f.clearOddLocked(name)
 		f.members = slices.DeleteFunc(slices.Clone(f.members), func(m Member) bool { return m.Name() == name })
 	}
 	w, started := f.workers[name]
@@ -264,7 +290,7 @@ func (f *Fleet) Snapshot() node.Snapshot {
 	for _, m := range f.current() {
 		h, theirs := f.shown(m)
 		if h.Answering {
-			snap.Runs = append(snap.Runs, f.named(m.Name(), theirs.Runs)...)
+			snap.Runs = append(snap.Runs, f.namedMember(m, theirs.Runs)...)
 			f.exitsOn(m.Name(), theirs.Exits, snap.Exits)
 			for key, prompts := range theirs.Prompts {
 				if f.made(m.Name(), key) {
@@ -293,8 +319,12 @@ func (f *Fleet) shown(m Member) (node.Host, node.Snapshot) {
 		h.Harnesses, h.Queues, h.Replying, h.StaleIn = f.taken(h.Harnesses), f.taken(h.Queues), f.taken(h.Replying), f.taken(h.StaleIn)
 		h.Hooked, h.Unhooked = f.taken(h.Hooked), f.unhooked(h.Unhooked)
 		h.Unseen = f.unseenOn(m.Name(), theirs.Unseen)
-		st := m.Status()
-		h.Provider, h.Machine, h.MachineSince = st.Provider, st.MachineState, st.MachineSince
+		if hs, ok := m.(hostState); ok {
+			h.Provider, h.Machine, h.MachineSince = hs.MachineInfo()
+		} else {
+			st := m.Status()
+			h.Provider, h.Machine, h.MachineSince = st.Provider, st.MachineState, st.MachineSince
+		}
 		return h, theirs
 	}
 	st := m.Status()
@@ -321,6 +351,31 @@ func (f *Fleet) unseenOn(host string, keys []string) []string {
 		}
 	}
 	return out
+}
+
+// namedMember returns sanitized runs for m, reusing the cached result when m's
+// snapshot generation has not changed.
+func (f *Fleet) namedMember(m Member, runs []node.Run) []node.Run {
+	name := m.Name()
+	g, ok := m.(snapGenner)
+	if !ok {
+		return f.named(name, runs)
+	}
+	gen := g.SnapGen()
+	if gen == 0 {
+		return f.named(name, runs)
+	}
+	f.mu.Lock()
+	if cached, hit := f.namedCache[name]; hit && cached.gen == gen {
+		f.mu.Unlock()
+		return cached.runs
+	}
+	f.mu.Unlock()
+	named := f.named(name, runs)
+	f.mu.Lock()
+	f.namedCache[name] = cachedNamed{gen: gen, runs: named}
+	f.mu.Unlock()
+	return named
 }
 
 // named rewrites host's runs as Snapshot shows them: keys and run ids
@@ -392,8 +447,12 @@ func (f *Fleet) Pending() []node.HostRecord {
 		if !ok {
 			continue
 		}
+		pending := l.Pending()
+		if len(pending) == 0 {
+			continue
+		}
 		harnesses, hooked := f.taken(m.Info().HarnessIDs()), f.taken(m.Snapshot().Health.HookedIn())
-		for _, rec := range l.Pending() {
+		for _, rec := range pending {
 			exits := map[string]model.Exit{}
 			f.exitsOn(m.Name(), rec.Exits, exits)
 			rec.Host, rec.Harnesses, rec.Hooked, rec.StaleIn = m.Name(), harnesses, hooked, f.taken(rec.StaleIn)
@@ -449,15 +508,28 @@ func (f *Fleet) made(host, key string) bool {
 	return false
 }
 
+// clearOddLocked drops odd-key suppression records for host. Callers hold mu.
+func (f *Fleet) clearOddLocked(host string) {
+	prefix := host + "\x00"
+	for k := range f.odd {
+		if strings.HasPrefix(k, prefix) {
+			delete(f.odd, k)
+		}
+	}
+}
+
 // oddOnce logs msg for key, which host's node gave and attn doesn't take,
 // once per host.
 func (f *Fleet) oddOnce(host, key, msg string) {
+	const maxOddKeys = 1024
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.odd[host+"\x00"+key] {
-		f.odd[host+"\x00"+key] = true
-		f.log.Warn(msg, "host", host, "key_bytes", len(key))
+	k := host + "\x00" + key
+	if f.odd[k] || len(f.odd) >= maxOddKeys {
+		return
 	}
+	f.odd[k] = true
+	f.log.Warn(msg, "host", host, "key_bytes", len(key))
 }
 
 // route returns the node a run key or id names and the key as that node
@@ -495,7 +567,11 @@ func (f *Fleet) Ingest(e model.HookEvent) { f.local.Ingest(e) }
 func (f *Fleet) Refresh(ctx context.Context) error {
 	var hosts sync.WaitGroup
 	for _, m := range f.current() {
-		if m.Status().State != model.HostConnected {
+		if hs, ok := m.(hostState); ok {
+			if !hs.Connected() {
+				continue
+			}
+		} else if m.Status().State != model.HostConnected {
 			continue
 		}
 		hosts.Go(func() {

@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/samsar/attn/internal/memory"
@@ -42,7 +45,7 @@ func scanNote(s scanner) (store.MemoryNote, error) {
 
 // notes runs query and scans its notes; what names the read in errors.
 func (d *DB) notes(ctx context.Context, what, query string, args ...any) ([]store.MemoryNote, error) {
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := d.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -140,7 +143,7 @@ func (t txn) addNote(n store.NewNote) (store.MemoryNote, bool, error) {
 func (d *DB) NoteCounts(ctx context.Context, since time.Time) (store.NoteCounts, error) {
 	const what = "count the notes"
 	c := store.NoteCounts{BySource: map[memory.Source]int{}}
-	rows, err := d.db.QueryContext(ctx, `SELECT source, COUNT(*) FROM memory_notes WHERE at >= ? GROUP BY source`, ms(since))
+	rows, err := d.reader.QueryContext(ctx, `SELECT source, COUNT(*) FROM memory_notes WHERE at >= ? GROUP BY source`, ms(since))
 	if err != nil {
 		return store.NoteCounts{}, fmt.Errorf("%s: %w", what, err)
 	}
@@ -158,26 +161,45 @@ func (d *DB) NoteCounts(ctx context.Context, since time.Time) (store.NoteCounts,
 	if err := rows.Err(); err != nil {
 		return store.NoteCounts{}, fmt.Errorf("%s: %w", what, err)
 	}
-	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_notes WHERE forgotten_at IS NULL`).Scan(&c.Kept); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM memory_notes WHERE forgotten_at IS NULL`).Scan(&c.Kept); err != nil {
 		return store.NoteCounts{}, fmt.Errorf("%s: %w", what, err)
 	}
 	return c, nil
 }
 
 func (d *DB) Notes(ctx context.Context, scope memory.Scope, before int64, limit int) ([]store.MemoryNote, error) {
-	return d.notes(ctx, "list the notes", `SELECT `+noteColumns+` FROM memory_notes
-		WHERE (? = '' OR scope = ?) AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT ?`,
-		string(scope), string(scope), before, before, limit)
+	var (
+		where []string
+		args  []any
+	)
+	if scope != "" {
+		where, args = append(where, `scope = ?`), append(args, string(scope))
+	}
+	if before != 0 {
+		where, args = append(where, `id < ?`), append(args, before)
+	}
+	query := `SELECT ` + noteColumns + ` FROM memory_notes`
+	if len(where) > 0 {
+		query += ` WHERE ` + strings.Join(where, ` AND `)
+	}
+	return d.notes(ctx, "list the notes", query+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
 }
 
 func (d *DB) Recall(ctx context.Context, match string, scope memory.Scope, before int64, limit int) ([]store.MemoryNote, error) {
 	if match == "" {
 		return []store.MemoryNote{}, nil
 	}
+	where := []string{`memory_fts MATCH ?`}
+	args := []any{match}
+	if scope != "" {
+		where, args = append(where, `n.scope = ?`), append(args, string(scope))
+	}
+	if before != 0 {
+		where, args = append(where, `n.id < ?`), append(args, before)
+	}
 	return d.notes(ctx, "recall the notes", `SELECT n.id, n.scope, n.pos, n.at, n.source, n.text, n.ref, n.forgotten_at
 		FROM memory_fts f JOIN memory_notes n ON n.id = f.rowid
-		WHERE memory_fts MATCH ? AND (? = '' OR n.scope = ?) AND (? = 0 OR n.id < ?) ORDER BY n.id DESC LIMIT ?`,
-		match, string(scope), string(scope), before, before, limit)
+		WHERE `+strings.Join(where, ` AND `)+` ORDER BY n.id DESC LIMIT ?`, append(args, limit)...)
 }
 
 func (d *DB) Log(ctx context.Context, scope memory.Scope) (memory.Log, error) {
@@ -190,7 +212,7 @@ func (d *DB) Log(ctx context.Context, scope memory.Scope) (memory.Log, error) {
 	for _, n := range notes {
 		l.Notes = append(l.Notes, n.Note)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT level, idx, text, stale FROM memory_nodes WHERE scope = ?`, string(scope))
+	rows, err := d.reader.QueryContext(ctx, `SELECT level, idx, text, stale FROM memory_nodes WHERE scope = ?`, string(scope))
 	if err != nil {
 		return memory.Log{}, fmt.Errorf("%s: %w", what, err)
 	}
@@ -212,10 +234,194 @@ func (d *DB) Log(ctx context.Context, scope memory.Scope) (memory.Log, error) {
 	return l, nil
 }
 
+func (d *DB) WakeLines(ctx context.Context, scope memory.Scope, through, budget int) ([]memory.Line, error) {
+	const what = "read memory's wake view"
+	if budget <= 0 {
+		return nil, nil
+	}
+	tx, err := d.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer tx.Rollback() //nolint:errcheck // it only read: there is nothing to undo
+
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(pos) + 1, 0) FROM memory_notes WHERE scope = ?`, string(scope)).Scan(&n); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if through >= 0 && through < n {
+		n = through
+	}
+	if n <= 0 {
+		return nil, nil
+	}
+	predicted := memory.PredictNodes(n, budget)
+	prefetched := make(map[memory.Node]memory.Summary, len(predicted))
+	prefetchedSet := make(map[memory.Node]bool, len(predicted))
+	if len(predicted) > 0 {
+		var qb strings.Builder
+		qb.WriteString(`WITH want(l, i) AS (VALUES `)
+		for i, nd := range predicted {
+			prefetchedSet[nd] = true
+			if i > 0 {
+				qb.WriteByte(',')
+			}
+			fmt.Fprintf(&qb, "(%d,%d)", nd.Level, nd.Idx)
+		}
+		qb.WriteString(`) SELECT n.level, n.idx, n.text, n.stale FROM want w JOIN memory_nodes n ON n.scope = ? AND n.level = w.l AND n.idx = w.i`)
+		rows, err := tx.QueryContext(ctx, qb.String(), string(scope))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		for rows.Next() {
+			var (
+				nd    memory.Node
+				text  string
+				stale bool
+			)
+			if err := rows.Scan(&nd.Level, &nd.Idx, &text, &stale); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("%s: %w", what, err)
+			}
+			prefetched[nd] = memory.Summary{Text: text, Merged: !stale}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+	}
+
+	var nodeStmt *sql.Stmt
+	defer func() {
+		if nodeStmt != nil {
+			_ = nodeStmt.Close()
+		}
+	}()
+
+	fetchSummary := func(node memory.Node) (memory.Summary, error) {
+		if prefetchedSet[node] {
+			return prefetched[node], nil
+		}
+		if nodeStmt == nil {
+			var err error
+			nodeStmt, err = tx.PrepareContext(ctx, `SELECT text, stale FROM memory_nodes WHERE scope = ? AND level = ? AND idx = ?`)
+			if err != nil {
+				return memory.Summary{}, fmt.Errorf("%s: %w", what, err)
+			}
+		}
+		var (
+			text  string
+			stale bool
+		)
+		err := nodeStmt.QueryRowContext(ctx, string(scope), node.Level, node.Idx).Scan(&text, &stale)
+		if errors.Is(err, sql.ErrNoRows) {
+			return memory.Summary{}, nil
+		}
+		if err != nil {
+			return memory.Summary{}, fmt.Errorf("%s: %w", what, err)
+		}
+		return memory.Summary{Text: text, Merged: !stale}, nil
+	}
+	fetchNotes := func(positions []int) (map[int]memory.Note, error) {
+		return fetchNotesByPos(ctx, tx, what, scope, positions)
+	}
+	return memory.BuildView(n, budget, fetchSummary, fetchNotes)
+}
+
+func (d *DB) ZoomLines(ctx context.Context, scope memory.Scope, node memory.Node) ([]memory.Line, error) {
+	const what = "zoom a memory summary"
+	if node.Level < 1 || node.Idx < 0 {
+		return nil, fmt.Errorf("%w: %s holds no summary %s", store.ErrNotFound, scope, node)
+	}
+	tx, err := d.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer tx.Rollback() //nolint:errcheck // it only read: there is nothing to undo
+
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(pos) + 1, 0) FROM memory_notes WHERE scope = ?`, string(scope)).Scan(&n); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if _, hi := node.Span(); hi > n {
+		return nil, fmt.Errorf("%w: %s holds no summary %s", store.ErrNotFound, scope, node)
+	}
+	a, b := node.Children()
+	children := []memory.Node{a, b}
+	var positions []int
+	for _, c := range children {
+		lo, hi := c.Span()
+		positions = append(positions, lo)
+		if hi-1 != lo {
+			positions = append(positions, hi-1)
+		}
+	}
+	slices.Sort(positions)
+	positions = slices.Compact(positions)
+	notes, err := fetchNotesByPos(ctx, tx, what, scope, positions)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]memory.Line, 2)
+	for i, c := range children {
+		var sum memory.Summary
+		if c.Level > 0 {
+			var (
+				text  string
+				stale bool
+			)
+			err := tx.QueryRowContext(ctx, `SELECT text, stale FROM memory_nodes WHERE scope = ? AND level = ? AND idx = ?`,
+				string(scope), c.Level, c.Idx).Scan(&text, &stale)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("%s: %w", what, err)
+			}
+			if err == nil {
+				sum = memory.Summary{Text: text, Merged: !stale}
+			}
+		}
+		lo, hi := c.Span()
+		out[i] = memory.LineFrom(c, notes[lo], notes[hi-1], sum)
+	}
+	return out, nil
+}
+
+func fetchNotesByPos(ctx context.Context, tx *sql.Tx, what string, scope memory.Scope, positions []int) (map[int]memory.Note, error) {
+	if len(positions) == 0 {
+		return map[int]memory.Note{}, nil
+	}
+	raw, err := json.Marshal(positions)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT pos, at, source, text, forgotten_at FROM memory_notes
+		WHERE scope = ? AND pos IN (SELECT value FROM json_each(?))`, string(scope), string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer rows.Close()
+	out := make(map[int]memory.Note, len(positions))
+	for rows.Next() {
+		var (
+			n         memory.Note
+			at        int64
+			source    string
+			forgotten sql.NullInt64
+		)
+		if err := rows.Scan(&n.Pos, &at, &source, &n.Text, &forgotten); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		n.At, n.Source, n.Forgotten = fromMS(at), memory.Source(source), forgotten.Valid
+		out[n.Pos] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return out, nil
+}
+
 func (d *DB) MemoryStats(ctx context.Context) (store.MemoryStats, error) {
 	const what = "read memory's numbers"
 	var st store.MemoryStats
-	rows, err := d.db.QueryContext(ctx, `SELECT scope, COUNT(*), COUNT(forgotten_at) FROM memory_notes GROUP BY scope ORDER BY scope`)
+	rows, err := d.reader.QueryContext(ctx, `SELECT scope, COUNT(*), COUNT(forgotten_at) FROM memory_notes GROUP BY scope ORDER BY scope`)
 	if err != nil {
 		return store.MemoryStats{}, fmt.Errorf("%s: %w", what, err)
 	}
@@ -235,10 +441,10 @@ func (d *DB) MemoryStats(ctx context.Context) (store.MemoryStats, error) {
 		return store.MemoryStats{}, fmt.Errorf("%s: %w", what, err)
 	}
 	var oldest, merged sql.NullInt64
-	if err := d.db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(due_at) FROM memory_nodes WHERE stale = 1`).Scan(&st.Due, &oldest); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT COUNT(*), MIN(due_at) FROM memory_nodes WHERE stale = 1`).Scan(&st.Due, &oldest); err != nil {
 		return store.MemoryStats{}, fmt.Errorf("%s: %w", what, err)
 	}
-	if err := d.db.QueryRowContext(ctx, `SELECT MAX(made_at) FROM memory_nodes WHERE model <> ''`).Scan(&merged); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT MAX(made_at) FROM memory_nodes WHERE model <> ''`).Scan(&merged); err != nil {
 		return store.MemoryStats{}, fmt.Errorf("%s: %w", what, err)
 	}
 	if oldest.Valid {
@@ -252,7 +458,7 @@ func (d *DB) MemoryStats(ctx context.Context) (store.MemoryStats, error) {
 
 func (d *DB) DueNodes(ctx context.Context, limit int) ([]store.DueNode, error) {
 	const what = "read the summaries due"
-	rows, err := d.db.QueryContext(ctx, `SELECT scope, level, idx, gen, due_at, refused FROM memory_nodes WHERE stale = 1
+	rows, err := d.reader.QueryContext(ctx, `SELECT scope, level, idx, gen, due_at, refused FROM memory_nodes WHERE stale = 1
 		ORDER BY level, due_at, scope, idx LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -291,13 +497,13 @@ func (d *DB) child(ctx context.Context, scope memory.Scope, n memory.Node) (stor
 	c := store.Child{Node: n}
 	if n.Level == 0 {
 		var forgotten sql.NullInt64
-		err := d.db.QueryRowContext(ctx, `SELECT text, forgotten_at FROM memory_notes WHERE scope = ? AND pos = ?`,
+		err := d.reader.QueryRowContext(ctx, `SELECT text, forgotten_at FROM memory_notes WHERE scope = ? AND pos = ?`,
 			string(scope), n.Idx).Scan(&c.Text, &forgotten)
 		c.Merged, c.Forgotten = true, forgotten.Valid
 		return c, err
 	}
 	var stale bool
-	err := d.db.QueryRowContext(ctx, `SELECT text, stale FROM memory_nodes WHERE scope = ? AND level = ? AND idx = ?`,
+	err := d.reader.QueryRowContext(ctx, `SELECT text, stale FROM memory_nodes WHERE scope = ? AND level = ? AND idx = ?`,
 		string(scope), n.Level, n.Idx).Scan(&c.Text, &stale)
 	c.Merged = !stale
 	c.Forgotten = c.Merged && c.Text == memory.Forgotten
@@ -462,7 +668,7 @@ const deskColumns = `run_id, agent_id, began_at, began_why, wake_through, handed
 
 func (d *DB) ChiefDesks(ctx context.Context) ([]store.ChiefDesk, error) {
 	const what = "read the chief's desks"
-	rows, err := d.db.QueryContext(ctx, `SELECT `+deskColumns+` FROM chief_desks ORDER BY began_at DESC, run_id DESC`)
+	rows, err := d.reader.QueryContext(ctx, `SELECT `+deskColumns+` FROM chief_desks ORDER BY began_at DESC, run_id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -519,7 +725,7 @@ func (d *DB) ResumeChiefDesk(ctx context.Context, agent string, at time.Time) er
 
 func (d *DB) HandoffLines(ctx context.Context) (map[string]int, error) {
 	const what = "count the handoffs' notes"
-	rows, err := d.db.QueryContext(ctx, `SELECT substr(ref, 1, instr(ref, '#') - 1), COUNT(*) FROM memory_notes
+	rows, err := d.reader.QueryContext(ctx, `SELECT substr(ref, 1, instr(ref, '#') - 1), COUNT(*) FROM memory_notes
 		WHERE source = 'handoff' AND instr(ref, '#') > 1 GROUP BY 1`)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -547,7 +753,7 @@ func (d *DB) Looks(ctx context.Context) (store.Looks, error) {
 		at   int64
 		away sql.NullInt64
 	)
-	err := d.db.QueryRowContext(ctx, `SELECT at, away_at FROM looks WHERE id = 1`).Scan(&at, &away)
+	err := d.reader.QueryRowContext(ctx, `SELECT at, away_at FROM looks WHERE id = 1`).Scan(&at, &away)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return store.Looks{}, nil

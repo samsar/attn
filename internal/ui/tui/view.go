@@ -167,7 +167,7 @@ func (m Model) screen() string {
 // rule is a faint line across the screen inside its margin, in the card
 // outline color.
 func (m Model) rule() string {
-	return " " + lipgloss.NewStyle().Foreground(m.pal.outline).Render(strings.Repeat("─", m.w-2)) + " "
+	return " " + m.pal.styles().outline.Render(strings.Repeat("─", m.w-2)) + " "
 }
 
 // ruleLead and ruleTail are the rule's dashes before the path, and the
@@ -183,7 +183,8 @@ const ruleLead, ruleTail = 2, 2
 // else the one shown alone; in zen, the one shown alone.
 func (m Model) pathRule() string {
 	levels, title := m.youAre()
-	line := lipgloss.NewStyle().Foreground(m.pal.outline)
+	st := m.pal.styles()
+	line := st.outline
 	room := m.w - 2 - ruleLead - 2 - ruleTail // the margins, the dashes each side, and a cell between them and where you are
 	path := m.pal.path(room, levels...)
 	if len(levels) == 1 && !m.zen() {
@@ -195,12 +196,15 @@ func (m Model) pathRule() string {
 			}
 		}
 	}
-	if r := room - lipgloss.Width(path) - 2; title != "" && r > 0 {
+	pw := lipgloss.Width(path)
+	if r := room - pw - 2; title != "" && r > 0 {
 		if t := ansi.Truncate(title, r, "…"); t != "…" {
-			path += "  " + lipgloss.NewStyle().Foreground(m.pal.strong).Render(t)
+			rendered := st.strong.Render(t)
+			path += "  " + rendered
+			pw += 2 + lipgloss.Width(rendered)
 		}
 	}
-	tail := m.w - 2 - ruleLead - 2 - lipgloss.Width(path)
+	tail := m.w - 2 - ruleLead - 2 - pw
 	return " " + line.Render(strings.Repeat("─", ruleLead)) + " " + path + " " + line.Render(strings.Repeat("─", tail)) + " "
 }
 
@@ -460,7 +464,7 @@ func (m Model) notice() string {
 // statusBar shows on the right the zen key's hint (zenHint) and, if any, what
 // keeps attn from trusting the screen (trust), and over a table in a box, in
 // full, ? keys before them, its location bar naming no keys; in full, on the
-// left, as many of the most relevant keys as fit (fitHints), since ? shows
+// left, as many of the most relevant keys as fit (renderFitHints), since ? shows
 // them all. On the board those are, in order: Enter (saying where it
 // goes), opening beside or in a tab, the agent view, the registry's actions,
 // search, new agent, moving, and quitting. In zen the zen key is the only
@@ -513,21 +517,41 @@ func (m Model) statusBar() string {
 		pairs = append(pairs, m.keys.pair(keys.Quit, "quit")...)
 	}
 	room := m.w - lipgloss.Width(right) - 3 // the margin, and two cells before the right end
-	return fit(spread(" "+m.pal.keyHints(m.fitHints(pairs, room)...), right, m.w), m.w)
+	return fit(spread(" "+m.renderFitHints(pairs, room), right, m.w), m.w)
 }
 
-// fitHints is as many of pairs as fit in room cells, dropping from the last.
-// Esc, the way back, stays whatever else goes, since nothing else on screen
-// names it; otherwise the first pair does.
-func (m Model) fitHints(pairs []string, room int) []string {
-	for len(pairs) > 2 && lipgloss.Width(m.pal.keyHints(pairs...)) > room {
-		last := len(pairs) - 2
-		if pairs[last] == keys.Esc {
-			last -= 2
-		}
-		pairs = slices.Delete(pairs, last, last+2)
+// renderFitHints renders as many of pairs as fit in room cells in O(K) by
+// measuring each rendered pair once, dropping from the last while keeping Esc.
+func (m Model) renderFitHints(pairs []string, room int) string {
+	n := len(pairs) / 2
+	if n == 0 {
+		return ""
 	}
-	return pairs
+	parts := make([]string, n)
+	widths := make([]int, n)
+	keysAt := make([]string, n)
+	total := 0
+	for i := range n {
+		k, l := pairs[2*i], pairs[2*i+1]
+		keysAt[i] = k
+		parts[i] = m.pal.keyHint(k, l)
+		widths[i] = lipgloss.Width(parts[i])
+		if i > 0 {
+			total += 2
+		}
+		total += widths[i]
+	}
+	for len(parts) > 1 && total > room {
+		drop := len(parts) - 1
+		if keysAt[drop] == keys.Esc {
+			drop--
+		}
+		total -= widths[drop] + 2
+		parts = slices.Delete(parts, drop, drop+1)
+		widths = slices.Delete(widths, drop, drop+1)
+		keysAt = slices.Delete(keysAt, drop, drop+1)
+	}
+	return strings.Join(parts, "  ")
 }
 
 // besideHint is the split key's hint for an agent it opens beside the board:
@@ -593,6 +617,7 @@ func (m Model) body(w, h int) string {
 	}
 	cw := (w - columnGap*(n-1)) / n
 	d, columnH := m.density()
+	manyH := m.manyHarnesses()
 	blocks := make([]string, 0, 2*n-1)
 	for i, c := range m.board.Columns {
 		width := cw
@@ -600,9 +625,9 @@ func (m Model) body(w, h int) string {
 			width = w - (cw+columnGap)*(n-1)
 		}
 		if i > 0 {
-			blocks = append(blocks, strings.Repeat(" ", columnGap))
+			blocks = append(blocks, spaces(columnGap))
 		}
-		blocks = append(blocks, block(m.column(i, c, width, d, columnH), width, h))
+		blocks = append(blocks, block(m.columnWith(i, c, width, d, columnH, manyH), width, h))
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
 }
@@ -623,6 +648,10 @@ var emptyColumn = map[model.ColumnID]string{
 // the selection. During a search the count shows matches of total, and a
 // column with no matches says so.
 func (m Model) column(i int, c model.Column, w int, d density, columnH int) string {
+	return m.columnWith(i, c, w, d, columnH, m.manyHarnesses())
+}
+
+func (m Model) columnWith(i int, c model.Column, w int, d density, columnH int, manyH bool) string {
 	active := i == m.col
 	col := m.pal.token(c.Token)
 	label := lipgloss.NewStyle().Foreground(col).Bold(true).Render(c.Glyph + " " + strings.ToUpper(c.Label))
@@ -637,7 +666,7 @@ func (m Model) column(i int, c model.Column, w int, d density, columnH int) stri
 	} else {
 		rule = col
 	}
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	faint := m.pal.styles().faint
 	out := []string{
 		spread(" "+label, count+" ", w),
 		lipgloss.NewStyle().Foreground(rule).Render(strings.Repeat("━", w)),
@@ -665,7 +694,7 @@ func (m Model) column(i int, c model.Column, w int, d density, columnH int) stri
 		if d == lineCards {
 			out = append(out, m.lineCard(c.Rows[r], w, selected))
 		} else {
-			out = append(out, m.card(c.Rows[r], w, d, selected))
+			out = append(out, m.cardWith(c.Rows[r], w, d, selected, manyH))
 		}
 	}
 	if end < rows {
@@ -675,5 +704,8 @@ func (m Model) column(i int, c model.Column, w int, d density, columnH int) stri
 }
 
 func (m Model) statusStyle(t model.Token) lipgloss.Style {
+	if s, ok := m.pal.styles().status[t]; ok {
+		return s
+	}
 	return lipgloss.NewStyle().Foreground(m.pal.token(t)).Bold(boldToken(t))
 }

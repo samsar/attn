@@ -379,8 +379,8 @@ func (tv *transcriptView) extend(t model.Transcript) {
 	}
 	if len(t.Records) > 0 {
 		tv.pages = append(slices.Clip(tv.pages), pageStart{at: len(tv.records), cursor: tv.end})
+		tv.records = slices.Concat(tv.records, t.Records)
 	}
-	tv.records = slices.Concat(tv.records, t.Records)
 	if t.End != "" {
 		tv.end = t.End
 	}
@@ -416,11 +416,18 @@ func (tv *transcriptView) trim() {
 		return
 	}
 	cut := tv.pages[i].at
+	if len(tv.expanded) > 0 {
+		expanded := maps.Clone(tv.expanded)
+		for _, r := range tv.records[:cut] {
+			delete(expanded, r.ID)
+		}
+		tv.expanded = expanded
+	}
 	pages := make([]pageStart, 0, len(tv.pages)-i-1)
 	for _, p := range tv.pages[i+1:] {
 		pages = append(pages, pageStart{at: p.at - cut, cursor: p.cursor})
 	}
-	tv.records, tv.pages, tv.start = tv.records[cut:], pages, tv.pages[i].cursor
+	tv.records, tv.pages, tv.start = slices.Clone(tv.records[cut:]), pages, tv.pages[i].cursor
 	tv.sel -= cut
 }
 

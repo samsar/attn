@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -248,5 +250,44 @@ func TestProcUsageGone(t *testing.T) {
 	}
 	if _, err := ProcUsage(child.Process.Pid); !errors.Is(err, ErrNoProcess) {
 		t.Errorf("err = %v for a reaped child, want ErrNoProcess", err)
+	}
+}
+
+func TestShareProcesses(t *testing.T) {
+	orig := list
+	defer func() { list = orig }()
+	var calls atomic.Int32
+	list = func() ([]Proc, error) {
+		calls.Add(1)
+		return []Proc{{PID: 10, Comm: "a"}, {PID: 20, Comm: "b"}}, nil
+	}
+	release := ShareProcesses()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			got, err := Processes()
+			if err != nil {
+				t.Errorf("Processes: %v", err)
+				return
+			}
+			if len(got) != 2 || got[0].PID != 10 {
+				t.Errorf("got %+v", got)
+				return
+			}
+			// Mutating the returned slice must not affect other callers.
+			got[0].PID = 999
+		})
+	}
+	wg.Wait()
+	release()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("list called %d times inside ShareProcesses, want 1", got)
+	}
+	// After release, a new call invokes list again.
+	if _, err := Processes(); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("list called %d times after release, want 2", got)
 	}
 }

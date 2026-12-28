@@ -752,3 +752,50 @@ func TestRunsNotSeenSinceTheNodeBegan(t *testing.T) {
 		})
 	}
 }
+
+func TestFoldClearsAndCompactsEntries(t *testing.T) {
+	n, dir := newFake(), t.TempDir()
+	l := open(t, n, dir, Options{SegmentSize: 1 << 10})
+	last := fill(t, n, l, 80)
+	l.mu.RLock()
+	capBefore := cap(l.entries)
+	l.mu.RUnlock()
+	if capBefore < 80 {
+		t.Fatalf("cap before fold = %d, want >= 80", capBefore)
+	}
+	if err := l.Ack(t.Context(), node.Ack{By: mine, Epoch: l.LogInfo().Epoch, Seq: last}); err != nil {
+		t.Fatal(err)
+	}
+	l.mu.RLock()
+	capAfter, lenAfter := cap(l.entries), len(l.entries)
+	l.mu.RUnlock()
+	if capAfter >= capBefore {
+		t.Errorf("entries slice not compacted after fold: len=%d cap=%d (was %d)", lenAfter, capAfter, capBefore)
+	}
+}
+
+func TestConcurrentReadLogAndWrites(t *testing.T) {
+	n, dir := newFake(), t.TempDir()
+	l := open(t, n, dir, Options{SegmentSize: 2 << 10})
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					info := l.LogInfo()
+					_, _ = l.ReadLog(t.Context(), node.LogQuery{Epoch: info.Epoch, After: 0, Limit: 10})
+				}
+			}
+		})
+	}
+	last := fill(t, n, l, 40)
+	if err := l.Ack(t.Context(), node.Ack{By: mine, Epoch: l.LogInfo().Epoch, Seq: last}); err != nil {
+		t.Fatal(err)
+	}
+	close(stop)
+	wg.Wait()
+}

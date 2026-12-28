@@ -9,6 +9,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 const (
@@ -300,7 +301,7 @@ func (w *watch) lose(e model.HookEvent, why lostWhy, now time.Time) {
 	case lostNoProcess:
 		u.NoProcess++
 	}
-	w.log.Info("hook event lost", "harness", w.h.ID(), "event", e.Event, "why", string(why), "after", now.Sub(e.At).Round(time.Millisecond).String(), "ancestry", e.Ancestry)
+	w.log.Info("hook event lost", "harness", w.h.ID(), "event", textutil.LogValue(e.Event), "why", string(why), "after", now.Sub(e.At).Round(time.Millisecond).String(), "ancestry", textutil.LogSlice(e.Ancestry))
 }
 
 // follow takes in the runs a successful poll begun at polled shows. A run

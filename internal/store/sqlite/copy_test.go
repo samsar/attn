@@ -545,3 +545,31 @@ func TestProjectIsStats(t *testing.T) {
 		}
 	}
 }
+
+func TestCopySkipsRebuildWhenUnchanged(t *testing.T) {
+	db := statsDB(t, upTo(t, latest(t)))
+	c := &clock{t0}
+	s := newSQL(t, db, c.now)
+	first := query(t, s, "SELECT COUNT(*) FROM agents")
+	info1, err := os.Stat(filepath.Join(s.dir, copyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Advance past copyEvery without writing to attn.db: no rebuild should run.
+	c.at = c.at.Add(5 * time.Minute)
+	second := query(t, s, "SELECT COUNT(*) FROM agents")
+	info2, err := os.Stat(filepath.Join(s.dir, copyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.AsOf.Equal(first.AsOf) || !os.SameFile(info1, info2) {
+		t.Errorf("unchanged DB rebuilt copy: asOf %v -> %v", first.AsOf, second.AsOf)
+	}
+	// Once a write commits, a query past copyEvery rebuilds and sees the new row.
+	putAgent(t, db, agent("a-000000000099"))
+	c.at = c.at.Add(2 * time.Minute)
+	third := query(t, s, "SELECT COUNT(*) FROM agents")
+	if !third.AsOf.After(first.AsOf) || fmt.Sprint(third.Rows) != "[[3]]" {
+		t.Errorf("after write: asOf %v, rows %v; want rebuilt copy with 3 agents", third.AsOf, third.Rows)
+	}
+}

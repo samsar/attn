@@ -276,6 +276,51 @@ func (s *State) followed(id string) (agent, error) {
 	return endedAgent(rec, ended), nil
 }
 
+// readAgent returns agent id from memory under RLock, or from the store
+// without holding mu. Callers must NOT hold mu.
+func (s *State) readAgent(id string) (agent, error) {
+	s.mu.RLock()
+	if a, ok := s.agents[id]; ok {
+		s.mu.RUnlock()
+		return a, nil
+	}
+	s.mu.RUnlock()
+	ctx, cancel := storeCtx()
+	defer cancel()
+	rec, err := s.store.Agent(ctx, id)
+	if isNotFound(err) {
+		return agent{}, refuse(ErrNotFound, "no agent %s", id)
+	}
+	if err != nil {
+		return agent{}, err
+	}
+	ended, err := s.store.RunEnded(ctx, id)
+	if err != nil {
+		return agent{}, err
+	}
+	return endedAgent(rec, ended), nil
+}
+
+// SessionID returns agent id's current conversation session id, or "" when
+// attn doesn't know the agent or it has none. Unlike Agent, it reads no
+// conversation history and never holds mu across store I/O.
+func (s *State) SessionID(id string) string {
+	s.mu.RLock()
+	if a, ok := s.agents[id]; ok {
+		sid := a.rec.SessionID
+		s.mu.RUnlock()
+		return sid
+	}
+	s.mu.RUnlock()
+	ctx, cancel := storeCtx()
+	defer cancel()
+	rec, err := s.store.Agent(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return rec.SessionID
+}
+
 // endedAgent builds an agent the state doesn't follow, whose last run ended
 // at runEnded. An archived one has been in its state since you archived it;
 // an active one since its process ended, or since you last set it if later.

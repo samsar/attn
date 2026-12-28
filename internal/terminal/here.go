@@ -574,12 +574,27 @@ func (h *Here) open(ctx context.Context, cmd Command, how func(Opener, context.C
 }
 
 func (h *Here) keepTab(id string, ref Ref) {
+	const (
+		maxTabsPerAgent     = 16
+		maxTrackedTabAgents = 128
+	)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.tabs == nil {
 		h.tabs = map[string][]Ref{}
 	}
-	h.tabs[id] = append(h.tabs[id], ref)
+	if _, exists := h.tabs[id]; !exists && len(h.tabs) >= maxTrackedTabAgents {
+		for old := range h.tabs {
+			delete(h.tabs, old)
+			break
+		}
+	}
+	refs := slices.DeleteFunc(h.tabs[id], func(r Ref) bool { return r == ref })
+	refs = append(refs, ref)
+	if len(refs) > maxTabsPerAgent {
+		refs = slices.Clone(refs[len(refs)-maxTabsPerAgent:])
+	}
+	h.tabs[id] = refs
 }
 
 // keptTabs returns a copy of the tabs kept for agent a, most recent last:

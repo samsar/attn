@@ -114,7 +114,17 @@ func (m *Model) followArchived() {
 }
 
 func (m Model) archivedSelected() (model.Agent, bool) {
-	return m.archivedTable().selected(m.archived.table)
+	agents := m.archived.list.Agents
+	if len(agents) == 0 {
+		return model.Agent{}, false
+	}
+	s := m.archived.table
+	if s.key != "" {
+		if i := slices.IndexFunc(agents, func(a model.Agent) bool { return a.ID == s.key }); i >= 0 {
+			return agents[i], true
+		}
+	}
+	return agents[max(min(s.row, len(agents)-1), 0)], true
 }
 
 // onArchivedKey handles a key in the Archived view: the search box while

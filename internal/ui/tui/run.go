@@ -110,19 +110,15 @@ func terminals(r rex.Terminal) terminal.Apps {
 // pane. Inside Rex, the pane is the one REX_SESSION and REX_BLOCK name, where
 // tabs and splits open beside, with the CLI in REX_BIN_DIR; elsewhere there
 // is no pane and the CLI is at rex.Path. Panes are found by their process's
-// tty via where.
-func rexAt(place locate.Place, getenv func(string) string, where func(pid int) (locate.Place, error)) (rex.Terminal, string) {
+// tty, without walking its ancestors.
+func rexAt(place locate.Place, getenv func(string) string) (rex.Terminal, string) {
 	inRex := place.App == model.TerminalRex
 	var board string
 	if inRex {
 		board = model.RexPane(getenv("REX_SESSION"), getenv("REX_BLOCK"))
 	}
 	cli := rex.CLI{Path: rex.Path(inRex, getenv, exec.LookPath)}
-	ttyOf := func(pid int) (string, error) {
-		p, err := where(pid)
-		return p.TTY, err
-	}
-	return rex.New(rex.Config{Run: cli.Run, TTYOf: ttyOf, Board: board, Activate: rex.Activate}), board
+	return rex.New(rex.Config{Run: cli.Run, TTYOf: locate.TTY, Board: board, Activate: rex.Activate}), board
 }
 
 // Tabs focuses the terminal tabs of agents attn adopted, using here to focus
@@ -159,7 +155,7 @@ func GhosttyTab(ctx context.Context) (string, error) {
 // board, it opens no tabs or splits.
 func Here(attn, home string, tm terminal.Tmux, where func(pid int) (locate.Place, error), shells locate.Shells, inAttnTmux bool, getenv func(string) string) *terminal.Here {
 	place, placeErr := where(os.Getpid())
-	rexApp, pane := rexAt(place, getenv, where)
+	rexApp, pane := rexAt(place, getenv)
 	h := &terminal.Here{Focus: terminals(rexApp), Tmux: tm, Locate: where, Shells: shells}
 	if attn == "" {
 		return h

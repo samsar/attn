@@ -165,7 +165,7 @@ func New(cfg Config) *Adapter {
 		cfg.OpenFiles = platform.OpenFiles
 	}
 	if cfg.Locate == nil {
-		cfg.Locate = func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) }
+		cfg.Locate = locate.Local
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

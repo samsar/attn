@@ -41,12 +41,12 @@ func (s *State) LocalConversations() ([]LocalConversation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read this machine's conversations: %w", err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	stored, err := s.storedArchived()
+	stored, err := s.loadArchived()
 	if err != nil {
 		return nil, err
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	recs := make(map[string]store.Agent, len(stored)+len(s.agents))
 	titles := make(map[string]string, len(stored)+len(s.agents))
 	for _, r := range stored {
@@ -76,10 +76,13 @@ func (s *State) LocalConversations() ([]LocalConversation, error) {
 // agent on another host, one with no conversation yet and the chief of
 // staff's desk.
 func (s *State) LocalConversation(id string) (LocalConversation, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, err := s.followed(id)
-	if err != nil || s.remote(a) || a.rec.SessionID == "" || s.isChief(id) {
+	a, err := s.readAgent(id)
+	if err != nil || a.rec.SessionID == "" {
+		return LocalConversation{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.remote(a) || s.isChief(id) {
 		return LocalConversation{}, false
 	}
 	v := s.view(a)

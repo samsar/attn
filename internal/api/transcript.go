@@ -14,6 +14,7 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // An agent's view reads its tabs here: a conversation's transcript, its
@@ -255,7 +256,7 @@ func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 // busy answers a read that the node had no room for, or whose files didn't answer
 // in time: not attn's failure either, and to be tried again.
 func (s *Server) busy(w http.ResponseWriter, r *http.Request, err error) {
-	s.log.Debug("a read was refused for now", "request_id", requestID(r.Context()), "path", r.URL.Path, "err", err)
+	s.log.Debug("a read was refused for now", "request_id", textutil.LogValue(requestID(r.Context())), "path", textutil.LogValue(r.URL.Path), "err", textutil.LogError(err))
 	w.Header().Set("Retry-After", strconv.Itoa(busyRetrySeconds))
 	writeProblem(w, r, http.StatusServiceUnavailable, problemTooManyWaiting, err.Error())
 }
@@ -264,7 +265,7 @@ func (s *Server) busy(w http.ResponseWriter, r *http.Request, err error) {
 // past the node's wait: not attn's failure, and the node logs it only now
 // and then, since each open view retries until it frees.
 func (s *Server) locked(w http.ResponseWriter, r *http.Request, err error) {
-	s.log.Debug("its harness holds its sessions locked", "request_id", requestID(r.Context()), "path", r.URL.Path, "err", err)
+	s.log.Debug("its harness holds its sessions locked", "request_id", textutil.LogValue(requestID(r.Context())), "path", textutil.LogValue(r.URL.Path), "err", textutil.LogError(err))
 	w.Header().Set("Retry-After", strconv.Itoa(busyRetrySeconds))
 	writeProblem(w, r, http.StatusServiceUnavailable, problemLocked, err.Error())
 }

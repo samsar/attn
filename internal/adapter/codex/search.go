@@ -103,7 +103,7 @@ func (r *Reader) searchOutput(ctx context.Context, q node.SearchQuery, from curs
 		out.Reset, from = true, cursor{}
 	}
 	m := harness.NewMatcher(q.Search, limit)
-	for i := int(from.offset); i < len(lines); i++ {
+	for i := boundedInt(from.offset, len(lines)); i < len(lines); i++ {
 		record := outputRecord(i, lines[i])
 		m.Look(record, allOf(lines[i], record.Text))
 	}

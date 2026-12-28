@@ -54,13 +54,57 @@ type item struct {
 
 // View is l's wake view in at most budget lines, oldest first.
 func View(l Log, budget int) []Line {
-	n := len(l.Notes)
-	if n == 0 || budget <= 0 {
-		return nil
+	lines, _ := BuildView(len(l.Notes), budget,
+		func(node Node) (Summary, error) { return l.Nodes[node], nil },
+		func(positions []int) (map[int]Note, error) {
+			out := make(map[int]Note, len(positions))
+			for _, p := range positions {
+				out[p] = l.Notes[p]
+			}
+			return out, nil
+		},
+	)
+	return lines
+}
+
+// BuildView builds a wake view of n notes in at most budget lines without
+// loading the whole log. fetchSummary is called at most once per distinct
+// level>0 summary node inspected (at most ~2*budget nodes); fetchNotes is
+// called once with the sorted unique note positions needed to render the final
+// lines (at most 2*budget positions).
+func BuildView(n, budget int, fetchSummary func(Node) (Summary, error), fetchNotes func([]int) (map[int]Note, error)) ([]Line, error) {
+	if n <= 0 || budget <= 0 {
+		return nil, nil
 	}
 	items := cover(n, budget)
+	summaries := make(map[Node]Summary, min(budget*2, n))
+	fetched := make(map[Node]bool, min(budget*2, n))
+	getSummary := func(node Node) (Summary, error) {
+		if fetched[node] {
+			return summaries[node], nil
+		}
+		s, err := fetchSummary(node)
+		if err != nil {
+			return Summary{}, err
+		}
+		summaries[node], fetched[node] = s, true
+		return s, nil
+	}
 	for len(items) < budget {
-		i := newest(items, func(it item) bool { return !l.merged(it.node) })
+		i := -1
+		for j, it := range slices.Backward(items) {
+			if it.whole || it.node.Level == 0 {
+				continue
+			}
+			s, err := getSummary(it.node)
+			if err != nil {
+				return nil, err
+			}
+			if !s.Merged {
+				i = j
+				break
+			}
+		}
 		if i < 0 {
 			i = newest(items, func(item) bool { return true })
 		}
@@ -70,11 +114,95 @@ func View(l Log, budget int) []Line {
 		a, b := items[i].node.Children()
 		items = append(items[:i], append([]item{{node: a}, {node: b}}, items[i+1:]...)...)
 	}
+	positions := make([]int, 0, len(items)*2)
+	for _, it := range items {
+		lo, hi := it.lo, it.hi
+		if !it.whole {
+			lo, hi = it.node.Span()
+		}
+		positions = append(positions, lo)
+		if hi-1 != lo {
+			positions = append(positions, hi-1)
+		}
+		if !it.whole && it.node.Level > 0 {
+			if _, err := getSummary(it.node); err != nil {
+				return nil, err
+			}
+		}
+	}
+	slices.Sort(positions)
+	positions = slices.Compact(positions)
+	notes, err := fetchNotes(positions)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Line, 0, len(items))
 	for _, it := range items {
-		out = append(out, l.line(it))
+		out = append(out, renderItem(it, notes, summaries))
+	}
+	return out, nil
+}
+
+// PredictNodes returns the level>0 summary nodes inspected when building a
+// wake view of n notes with budget lines assuming summaries are merged.
+// Callers can prefetch these nodes in a single batch query and fall back to
+// point lookups only when an unmerged summary triggers a different split.
+func PredictNodes(n, budget int) []Node {
+	if n <= 0 || budget <= 0 {
+		return nil
+	}
+	items := cover(n, budget)
+	seen := make(map[Node]bool, min(budget*2, n))
+	out := make([]Node, 0, min(budget*2, n))
+	add := func(node Node) {
+		if node.Level > 0 && !seen[node] {
+			seen[node] = true
+			out = append(out, node)
+		}
+	}
+	for _, it := range items {
+		if !it.whole {
+			add(it.node)
+		}
+	}
+	for len(items) < budget {
+		i := newest(items, func(item) bool { return true })
+		if i < 0 {
+			break
+		}
+		a, b := items[i].node.Children()
+		add(a)
+		add(b)
+		items = append(items[:i], append([]item{{node: a}, {node: b}}, items[i+1:]...)...)
 	}
 	return out
+}
+
+// LineFrom builds node's line from its boundary notes and summary without
+// requiring the full Log.
+func LineFrom(node Node, first, last Note, sum Summary) Line {
+	lo, hi := node.Span()
+	ln := Line{Node: node, Lo: lo, Hi: hi, From: first.At, To: last.At}
+	switch {
+	case node.Level == 0:
+		ln.Kind, ln.Source, ln.Text = KindNote, first.Source, first.Text
+		if first.Forgotten {
+			ln.Text = Forgotten
+		}
+	case sum.Merged:
+		ln.Kind, ln.Text = KindSummary, sum.Text
+	default:
+		ln.Kind = KindPending
+	}
+	return ln
+}
+
+func renderItem(it item, notes map[int]Note, summaries map[Node]Summary) Line {
+	if it.whole {
+		return Line{Kind: KindPending, Older: true, Lo: it.lo, Hi: it.hi, From: notes[it.lo].At, To: notes[it.hi-1].At}
+	}
+	lo, hi := it.node.Span()
+	return LineFrom(it.node, notes[lo], notes[hi-1], summaries[it.node])
 }
 
 // cover is the canonical cover of n notes, its oldest nodes made one line

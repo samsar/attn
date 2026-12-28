@@ -2,7 +2,6 @@ package state
 
 import (
 	"fmt"
-	"iter"
 	"slices"
 	"strings"
 	"time"
@@ -20,8 +19,8 @@ func (s *State) Status(now time.Time) model.Status {
 	if err != nil {
 		s.log.Debug("read attn.db on disk", "err", err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	h := s.healthOf(HarnessClaude)
 	total, unknown, _ := s.reporting()
 	poll := s.pollOf(h, now)
@@ -100,8 +99,8 @@ func (s *State) judgeTrust() model.Trust {
 		return degraded(fmt.Sprintf("can't save to attn.db since %s: %s", clock(s.storeFailingSince), s.storeErr))
 	}
 
-	total, unknown, reason := s.reporting()
-	warming, awaited := s.warming()
+	total, unknown, awaited, reason := s.reportingCounts()
+	warming := s.warmingWords()
 	switch total, unknown = total-awaited, unknown-awaited; {
 	case unknown > 0:
 		return degraded(fmt.Sprintf("%d of %d agents unknown: %s", unknown, total+awaited, reason))
@@ -123,54 +122,59 @@ func (s *State) judgeTrust() model.Trust {
 // ones whose activity is unknown, with the reason of the longest unknown but
 // for those of a harness still waiting to be seen. Callers hold mu.
 func (s *State) reporting() (total, unknown int, reason string) {
-	var longest time.Time
-	for v, activity := range s.live() {
-		total++
-		if activity != model.ActivityUnknown {
-			continue
-		}
-		unknown++
-		if !s.awaits(v) && (reason == "" || v.Since.Before(longest)) {
-			reason, longest = strings.TrimPrefix(s.agents[v.ID].detail, "unknown: "), v.Since
-		}
-	}
+	total, unknown, _, reason = s.reportingCounts()
 	return total, unknown, reason
 }
 
-// live yields the board's agents whose runs are live, and what each is doing.
-// Jobs under the agent that started them aren't on the board. Callers hold mu.
-func (s *State) live() iter.Seq2[model.Agent, model.Activity] {
-	return func(yield func(model.Agent, model.Activity) bool) {
-		for _, v := range s.sorted() {
-			a := s.agents[v.ID]
-			if v.State.OnBoard() && a.activity != model.ActivityEnded && !s.underParent(v) && !yield(v, a.activity) {
-				return
-			}
+// reportingCounts computes total live on-board agents, unknown count, awaited
+// count (unknown solely because their local harness is warming), and the
+// reason of the longest-unknown non-awaited agent in a single pass without
+// building full agent views or sorting. Callers hold mu.
+func (s *State) reportingCounts() (total, unknown, awaited int, reason string) {
+	var (
+		longest   time.Time
+		longestID string
+	)
+	for id, a := range s.agents {
+		if s.isChief(id) || a.activity == model.ActivityEnded {
+			continue
 		}
-	}
-}
-
-// warming says which harness is waiting to be seen, as the daemon has just
-// started, and what it waits for, "" for none; awaited is how many live
-// agents on the board are unknown for that alone. Callers hold mu.
-func (s *State) warming() (words string, awaited int) {
-	for h := range s.harnessHealths() {
-		if h.Warming && words == "" {
-			words = notSeenYet(h)
+		st := model.StateOf(a.rec.Intent.Kind, a.activity)
+		if !st.OnBoard() {
+			continue
 		}
-	}
-	for v, activity := range s.live() {
-		if activity == model.ActivityUnknown && s.awaits(v) {
+		if a.startedBy != "" && s.underParent(s.view(a)) {
+			continue
+		}
+		total++
+		if a.activity != model.ActivityUnknown {
+			continue
+		}
+		unknown++
+		if a.rec.Host == s.opts.NodeID && s.healthOf(a.rec.Harness).Warming {
 			awaited++
+			continue
+		}
+		since := a.since
+		if a.rec.Intent.Kind != model.IntentActive {
+			since = a.rec.Intent.At
+		}
+		if reason == "" || since.Before(longest) || (since.Equal(longest) && id < longestID) {
+			reason, longest, longestID = strings.TrimPrefix(a.detail, "unknown: "), since, id
 		}
 	}
-	return words, awaited
+	return total, unknown, awaited, reason
 }
 
-// awaits reports whether this node's harness that v runs is only waiting to
-// be seen. Callers hold mu.
-func (s *State) awaits(v model.Agent) bool {
-	return !v.Remote() && s.healthOf(v.Harness).Warming
+// warmingWords says which harness is waiting to be seen, as the daemon has
+// just started, and what it waits for, "" for none. Callers hold mu.
+func (s *State) warmingWords() string {
+	for h := range s.harnessHealths() {
+		if h.Warming {
+			return notSeenYet(h)
+		}
+	}
+	return ""
 }
 
 func notSeenYet(h node.HarnessHealth) string {

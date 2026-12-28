@@ -611,6 +611,12 @@ func hostings(r node.Run) []hosting {
 	return h
 }
 
+// listerWithClients is implemented by *tmux.Server so place() fetches sessions
+// and attached clients in a single tmux subprocess instead of two.
+type listerWithClients interface {
+	ListWithClients(context.Context) (tmux.Listing, []tmux.Viewer, error)
+}
+
 // place lists the runtime, places every unplaced run in tmux, and records
 // where terminals show sessions. If only the terminals listing fails, runs
 // are still placed, shown in no known place. unplaced says a run waits to
@@ -618,7 +624,18 @@ func hostings(r node.Run) []hosting {
 func (n *Node) place(ctx context.Context, runs []node.Run, unplaced bool) {
 	listing, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	l, err := n.runtime.List(listing)
+	var (
+		l        tmux.Listing
+		viewers  []tmux.Viewer
+		gotViews bool
+		err      error
+	)
+	if lc, ok := n.runtime.(listerWithClients); ok {
+		l, viewers, err = lc.ListWithClients(listing)
+		gotViews = err == nil
+	} else {
+		l, err = n.runtime.List(listing)
+	}
 	switch {
 	case errors.Is(err, tmux.ErrNoServer):
 	case err != nil:
@@ -662,10 +679,14 @@ func (n *Node) place(ctx context.Context, runs []node.Run, unplaced bool) {
 			}
 		}
 	}
-	n.shown, err = n.shownIn(ctx, l.Sessions)
-	if err != nil {
-		n.listFailed(ctx, err, "the agents a terminal shows say so, not where, until it can")
-		return
+	if gotViews {
+		n.shown = shownFrom(l.Sessions, viewers)
+	} else {
+		n.shown, err = n.shownIn(ctx, l.Sessions)
+		if err != nil {
+			n.listFailed(ctx, err, "the agents a terminal shows say so, not where, until it can")
+			return
+		}
 	}
 	if n.listErr != "" {
 		n.listErr = ""
@@ -740,6 +761,16 @@ func (n *Node) shownIn(ctx context.Context, sessions []tmux.Session) (map[string
 		}
 		return shown, err
 	}
+	return shownFrom(sessions, viewers), nil
+}
+
+func shownFrom(sessions []tmux.Session, viewers []tmux.Viewer) map[string]model.Place {
+	shown := map[string]model.Place{}
+	for _, s := range sessions {
+		if s.Attached {
+			shown[s.ID] = model.PlaceTab
+		}
+	}
 	for _, v := range viewers {
 		if _, ok := shown[v.Run]; !ok {
 			continue
@@ -748,7 +779,7 @@ func (n *Node) shownIn(ctx context.Context, sessions []tmux.Session) (map[string
 			shown[v.Run] = p
 		}
 	}
-	return shown, nil
+	return shown
 }
 
 // listFailed handles a failed runtime listing: a timeout while ctx lasts

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/samsar/attn/internal/chief"
@@ -232,10 +233,9 @@ func (s *Server) chiefSpecFor(ctx context.Context, spec node.RunSpec, agent stri
 // read its desks.
 const whyDesksMisread = "attn couldn't read the chief's desks in attn.db: none comes until it can (see attn's log)"
 
-// shiftNow is the shift change as the chief's view shows it: its rule, why
-// none comes on its own, the one due and what it waits for, a handoff
-// running for it, and the last.
-func (s *Server) shiftNow(ctx context.Context, desk state.ChiefDesk) model.ChiefShift {
+// shiftFrom is the shift change as the chief's view shows it, reusing desks
+// and handoff lines already read for the request.
+func (s *Server) shiftFrom(desk state.ChiefDesk, desks []store.ChiefDesk, desksErr error, lines map[string]int, sessionOf func(string) string) model.ChiefShift {
 	sh := model.ChiefShift{Rule: s.opts.Chief.Rotation()}
 	switch {
 	case sh.Rule == model.RotateNever:
@@ -250,14 +250,12 @@ func (s *Server) shiftNow(ctx context.Context, desk state.ChiefDesk) model.Chief
 	if desk.Desk == nil {
 		return sh
 	}
-	desks, err := s.desks(ctx)
-	if err != nil {
+	if desksErr != nil {
 		if sh.Off == "" && sh.Rule != model.RotateNever {
 			sh.Off = whyDesksMisread
 		}
 		return sh
 	}
-	lines := s.handoffLines(ctx)
 	for i, d := range desks {
 		if d.Agent != desk.Desk.ID {
 			continue
@@ -266,7 +264,7 @@ func (s *Server) shiftNow(ctx context.Context, desk state.ChiefDesk) model.Chief
 		if i+1 < len(desks) {
 			prev := desks[i+1]
 			sh.Last.Handoff, sh.Last.Detail = prev.Handoff, prev.HandoffWhy
-			sh.Last.Lines = lines[s.sessionOf(prev.Agent)]
+			sh.Last.Lines = lines[sessionOf(prev.Agent)]
 		}
 		break
 	}
@@ -293,41 +291,66 @@ func (s *Server) memoryNow(ctx context.Context) *model.ChiefMemory {
 	return m
 }
 
-// pastDesksNow is the earlier desks, the newest first, pastDesks at most,
+// pastDesksFrom is the earlier desks, the newest first, pastDesks at most,
 // the running one left out, each resumable unless its transcript is gone.
-func (s *Server) pastDesksNow(ctx context.Context, running string) []model.ChiefDeskPast {
+// Uncached resumability probes run concurrently and coalesce across callers.
+func (s *Server) pastDesksFrom(ctx context.Context, running string, desks []store.ChiefDesk, desksErr error, lines map[string]int, sessionOf func(string) string) []model.ChiefDeskPast {
 	out := []model.ChiefDeskPast{}
-	desks, err := s.desks(ctx)
-	if err != nil {
+	if desksErr != nil {
 		return out
 	}
-	lines := s.handoffLines(ctx)
+	var picked []store.ChiefDesk
 	for _, d := range desks {
-		if len(out) == pastDesks {
+		if len(picked) == pastDesks {
 			break
 		}
 		if d.Agent == "" || d.Agent == running {
 			continue
 		}
-		out = append(out, model.ChiefDeskPast{
+		picked = append(picked, d)
+	}
+	if len(picked) == 0 {
+		return out
+	}
+	resumable := make([]bool, len(picked))
+	now := s.opts.Now()
+	var need []int
+	s.resumables.Lock()
+	for i, d := range picked {
+		if r, ok := s.resumables.m[d.Agent]; ok && now.Sub(r.at) < resumableFor {
+			resumable[i] = r.ok
+		} else {
+			need = append(need, i)
+		}
+	}
+	s.resumables.Unlock()
+	if len(need) == 1 {
+		i := need[0]
+		resumable[i] = s.resumable(ctx, picked[i].Agent)
+	} else if len(need) > 1 {
+		var wg sync.WaitGroup
+		for _, i := range need {
+			wg.Add(1)
+			go func(idx int, agent string) {
+				defer wg.Done()
+				resumable[idx] = s.resumable(ctx, agent)
+			}(i, picked[i].Agent)
+		}
+		wg.Wait()
+	}
+	out = make([]model.ChiefDeskPast, len(picked))
+	for i, d := range picked {
+		out[i] = model.ChiefDeskPast{
 			Agent: d.Agent, BeganAt: d.BeganAt, BeganWhy: d.BeganWhy, EndedAt: d.EndedAt, Handoff: d.Handoff,
-			Lines: lines[s.sessionOf(d.Agent)], Resumable: s.resumable(ctx, d.Agent),
-		})
+			Lines: lines[sessionOf(d.Agent)], Resumable: resumable[i],
+		}
 	}
 	return out
 }
 
-// sessionOf is agent's conversation's session id, "" where attn keeps none.
-func (s *Server) sessionOf(agent string) string {
-	d, err := s.opts.State.Agent(agent)
-	if err != nil {
-		return ""
-	}
-	return d.Agent.SessionID
-}
-
 // resumable reports whether agent's conversation can be resumed: its
-// transcript is still there, as read within resumableFor.
+// transcript is still there, as read within resumableFor. Concurrent probes for
+// the same agent coalesce through singleflight.
 func (s *Server) resumable(ctx context.Context, agent string) bool {
 	s.resumables.Lock()
 	r, ok := s.resumables.m[agent]
@@ -335,14 +358,35 @@ func (s *Server) resumable(ctx context.Context, agent string) bool {
 	if ok && s.opts.Now().Sub(r.at) < resumableFor {
 		return r.ok
 	}
-	reading, cancel := context.WithTimeout(ctx, deskWait)
-	defer cancel()
-	tr, err := errandAgents{s}.Transcript(reading, agent, model.TranscriptQuery{Limit: 1})
-	ok = err == nil && !tr.Missing
-	s.resumables.Lock()
-	s.resumables.m[agent] = resumableRead{ok: ok, at: s.opts.Now()}
-	s.resumables.Unlock()
-	return ok
+	v, _, _ := s.resumables.flight.Do(agent, func() (any, error) {
+		reading, cancel := context.WithTimeout(context.WithoutCancel(ctx), deskWait)
+		defer cancel()
+		tr, err := errandAgents{s}.Transcript(reading, agent, model.TranscriptQuery{Limit: 1})
+		ok := err == nil && !tr.Missing
+		now := s.opts.Now()
+		s.resumables.Lock()
+		s.resumables.m[agent] = resumableRead{ok: ok, at: now}
+		if len(s.resumables.m) > 64 {
+			for k, entry := range s.resumables.m {
+				if now.Sub(entry.at) >= 2*resumableFor {
+					delete(s.resumables.m, k)
+				}
+			}
+			for len(s.resumables.m) > 64 {
+				var oldest string
+				var oldestAt time.Time
+				for k, entry := range s.resumables.m {
+					if oldest == "" || entry.at.Before(oldestAt) {
+						oldest, oldestAt = k, entry.at
+					}
+				}
+				delete(s.resumables.m, oldest)
+			}
+		}
+		s.resumables.Unlock()
+		return ok, nil
+	})
+	return v.(bool)
 }
 
 // resumableRead is whether an earlier desk's transcript was there, and

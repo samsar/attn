@@ -220,7 +220,7 @@ func (*Adapter) RefetchesAfter() time.Duration { return refetchesAfter }
 
 func (a *Adapter) ConfigDir() string { return a.cfg.ConfigDir }
 
-func (*Adapter) InstalledVersion(path string) string { return InstalledVersion(path) }
+func (a *Adapter) InstalledVersion(path string) string { return a.cachedInstalledVersion(path) }
 
 // sameFile reports whether info matches seen: same size and modification
 // time.

@@ -227,3 +227,28 @@ func TestTicksToDuration(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkParseProcStat(b *testing.B) {
+	data, err := os.ReadFile(filepath.Join("testdata", "proc", "1", "stat"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, _, err := parseProcStatWithRSS(data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkProcUsageSelf(b *testing.B) {
+	pid := os.Getpid()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, err := ProcUsage(pid); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

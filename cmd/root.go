@@ -53,6 +53,10 @@ func (e usageError) Error() string { return e.err.Error() }
 func (e usageError) Unwrap() error { return e.err }
 
 func Execute(ctx context.Context, args []string) int {
+	if len(args) > 0 && args[0] == "hook" {
+		_ = handHook(ctx, defaultHookDeps(), args[1:])
+		return 0
+	}
 	d := defaultDeps()
 	return run(ctx, newRootCmd(d), args, d.stdout, d.stderr)
 }

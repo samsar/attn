@@ -77,7 +77,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.now = time.Time(msg)
 		m.expireToasts()
-		return m, tick()
+		return m, m.nextTick()
 	case dataMsg:
 		return m.onData(msg)
 	case memoryMsg:

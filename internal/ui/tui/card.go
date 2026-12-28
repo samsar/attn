@@ -76,15 +76,22 @@ var outline = lipgloss.Border{
 // selection gray) inside the outline, on the board's background. The outline
 // is dim, or in a's state color when selected.
 func (m Model) card(a model.Agent, w int, d density, selected bool) string {
-	edge, bg := m.pal.outline, m.pal.raised
+	return m.cardWith(a, w, d, selected, m.manyHarnesses())
+}
+
+func (m Model) cardWith(a model.Agent, w int, d density, selected, manyH bool) string {
+	bg := m.pal.raised
+	borderStyle := m.pal.styles().cardBorder
 	if selected {
-		edge, bg = m.pal.token(a.Display.Token), m.pal.selected
+		bg = m.pal.selected
+		borderStyle = lipgloss.NewStyle().Border(outline).BorderForeground(m.pal.token(a.Display.Token))
 	}
-	lines := m.cardBody(a, w-2, d.lines(), selected)
+	lines := m.cardBodyWith(a, w-2, d.lines(), selected, manyH)
+	bgSeq := m.pal.bgSeq(bg)
 	for i, l := range lines {
-		lines[i] = withBg(l, w-2, bg)
+		lines[i] = withBgSeq(l, w-2, bgSeq)
 	}
-	return lipgloss.NewStyle().Border(outline).BorderForeground(edge).Render(strings.Join(lines, "\n"))
+	return borderStyle.Render(strings.Join(lines, "\n"))
 }
 
 // lineCard renders a on one line, w cells, behind a bar in its state's
@@ -95,7 +102,7 @@ func (m Model) lineCard(a model.Agent, w int, selected bool) string {
 	if selected {
 		bar, bg = lipgloss.NewStyle().Foreground(col).Render("▌"), m.pal.selected
 	}
-	return bar + withBg(m.cardBody(a, w-1, 1, selected)[0], w-1, bg)
+	return bar + m.pal.withBg(m.cardBody(a, w-1, 1, selected)[0], w-1, bg)
 }
 
 // Floors for a card line's text past its indent (" ◆ " or three spaces),
@@ -127,19 +134,24 @@ const (
 // keep the title readable. Only the selected card's title is bold; unread
 // draws nothing.
 func (m Model) cardBody(a model.Agent, w, lines int, selected bool) []string {
-	title := lipgloss.NewStyle().Foreground(m.pal.text)
+	return m.cardBodyWith(a, w, lines, selected, m.manyHarnesses())
+}
+
+func (m Model) cardBodyWith(a model.Agent, w, lines int, selected, manyH bool) []string {
+	st := m.pal.styles()
+	title := st.text
 	if selected {
-		title = lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)
+		title = st.strongBold
 	}
 	glyph := " " + m.statusStyle(a.Display.Token).Render(a.Display.Glyph) + " "
-	since := lipgloss.NewStyle().Foreground(m.pal.subtle).Render(model.FormatSince(m.now.Sub(a.Since)))
+	since := st.subtle.Render(model.FormatSince(m.now.Sub(a.Since)))
 	switch lines {
 	case 1:
 		return []string{m.lineBody(a, glyph, title, since, w)}
 	case zenCardLines:
 		return []string{
 			fit(glyph+title.Render(a.Title), w-len(cardMargin)) + cardMargin,
-			fit(strings.Repeat(" ", cardIndent)+m.detailText(a), w-len(cardMargin)) + cardMargin,
+			fit(spaces(cardIndent)+m.detailText(a), w-len(cardMargin)) + cardMargin,
 		}
 	}
 	tail := since + cardMargin
@@ -148,20 +160,18 @@ func (m Model) cardBody(a model.Agent, w, lines int, selected bool) []string {
 	}
 	return []string{
 		spread(glyph+title.Render(a.Title), tail, w),
-		m.folderLine(a, w),
+		m.folderLineWith(a, w, manyH),
 		m.stateLine(a, w),
 	}
 }
 
-// folderLine is a card's middle line, w cells: the folder, and for an
-// attn-hosted agent its place at the right, between time in state and
-// context, so the right edge reads as status. The place is full or short
-// when the width leaves every folder minFolder cells beside that form's
-// widest, so a column's cards match; else short when it leaves this card's
-// folder placeFolder cells, or whole. The folder is cut, never the place.
 func (m Model) folderLine(a model.Agent, w int) string {
+	return m.folderLineWith(a, w, m.manyHarnesses())
+}
+
+func (m Model) folderLineWith(a model.Agent, w int, manyH bool) string {
 	room := w - cardIndent - len(cardMargin)
-	folder, place := m.folderOf(a, room), ""
+	folder, place := folderOf(a, room, manyH), ""
 	// A host's name makes its cards' places wider than any form's widest,
 	// so each is checked against its own folder too.
 	for _, form := range []placeForm{placeFormAt(room - minFolder - len(placeGap)), shortPlace} {
@@ -171,27 +181,19 @@ func (m Model) folderLine(a model.Agent, w int) string {
 			break
 		}
 	}
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	indent := strings.Repeat(" ", cardIndent)
+	subtle := m.pal.styles().subtle
+	indent := spaces(cardIndent)
 	if place == "" {
 		return fit(indent+subtle.Render(folder), w-len(cardMargin)) + cardMargin
 	}
 	left := room - len(placeGap) - lipgloss.Width(place)
-	folder = cut(m.folderOf(a, left), left)
+	folder = cut(folderOf(a, left, manyH), left)
 	return spread(indent+subtle.Render(folder), place+cardMargin, w)
 }
 
-// folderOf is a's folder as its card shows it, in w cells: after the
-// harness name when the board mixes harnesses (opencode · proj), and after
-// its tab in the TUI showing it when that TUI has several (opencode · tab 2
-// of 3 · proj), so two sessions of one TUI tell apart. When narrow, the
-// folder is cut down to placeFolder cells, then dropped; then the harness
-// (only OpenCode shows tabs), bringing the folder back if it fits; then the
-// tab, whole. Only when the tab shows is the text cut to w here; otherwise
-// the caller cuts it.
-func (m Model) folderOf(a model.Agent, w int) string {
+func folderOf(a model.Agent, w int, manyH bool) string {
 	lead := ""
-	if m.manyHarnesses() {
+	if manyH {
 		lead = a.Harness + folderSep
 	}
 	if a.Tab != nil && a.Tab.Of > 1 {

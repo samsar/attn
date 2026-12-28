@@ -2,6 +2,7 @@ package state
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -60,12 +61,12 @@ func (s *State) Archived(search string, said map[string]Said) (model.Archived, e
 // archivedView is Archived without the lines said, which are made without
 // holding mu. It drops from best the agents that words find by themselves.
 func (s *State) archivedView(search string, words []string, best map[string]Said) (model.Archived, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	stored, err := s.storedArchived()
+	stored, err := s.loadArchived()
 	if err != nil {
 		return model.Archived{}, err
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	archived := make([]model.Agent, 0, len(stored))
 	for id, a := range s.agents {
 		if v := s.leftView(a); !v.State.OnBoard() && !s.isChief(id) {
@@ -94,6 +95,12 @@ func (s *State) archivedView(search string, words []string, best map[string]Said
 	}, nil
 }
 
+// conversationAgentLookup is an optional fast path on store.Store that looks
+// up agent IDs for only the requested sessions using the primary key index.
+type conversationAgentLookup interface {
+	ConversationAgentsOf(ctx context.Context, sessions []string) (map[string]string, error)
+}
+
 // bestSaid returns the best of said among each agent's conversations, by agent
 // id: of equals the last said, then by session, so that a refresh shows the
 // same. It reads the store without holding mu.
@@ -104,11 +111,20 @@ func (s *State) bestSaid(said map[string]Said) (map[string]Said, error) {
 	}
 	ctx, cancel := storeCtx()
 	defer cancel()
-	agents, err := s.store.ConversationAgents(ctx)
+	sessions := slices.Sorted(maps.Keys(said))
+	var (
+		agents map[string]string
+		err    error
+	)
+	if lookup, ok := s.store.(conversationAgentLookup); ok {
+		agents, err = lookup.ConversationAgentsOf(ctx, sessions)
+	} else {
+		agents, err = s.store.ConversationAgents(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read whose conversations these are: %w", err)
 	}
-	for _, session := range slices.Sorted(maps.Keys(said)) {
+	for _, session := range sessions {
 		h := said[session]
 		id, ok := agents[session]
 		if !ok {
@@ -121,20 +137,29 @@ func (s *State) bestSaid(said map[string]Said) (map[string]Said, error) {
 	return best, nil
 }
 
-// storedArchived returns the archived agents the store keeps. They are
-// re-read only after a write, the only thing that changes them, so a search
-// typed key by key reads the store at most once. Callers hold mu.
-func (s *State) storedArchived() ([]store.Archived, error) {
+// loadArchived returns the archived agents the store keeps without holding mu
+// across store I/O. They are re-read only after a write that can affect
+// archived agents, so a search typed key by key reads the store at most once.
+func (s *State) loadArchived() ([]store.Archived, error) {
+	s.mu.RLock()
 	if s.archivedRead {
-		return s.archived, nil
+		stored := s.archived
+		s.mu.RUnlock()
+		return stored, nil
 	}
+	gen := s.archivedGen
+	s.mu.RUnlock()
 	ctx, cancel := storeCtx()
 	defer cancel()
 	stored, err := s.store.Archived(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the archived agents: %w", err)
 	}
-	s.archived, s.archivedRead = stored, true
+	s.mu.Lock()
+	if s.archivedGen == gen {
+		s.archived, s.archivedRead = stored, true
+	}
+	s.mu.Unlock()
 	return stored, nil
 }
 

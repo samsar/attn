@@ -115,6 +115,25 @@ type Adapter struct {
 	installed    bool
 	settingsSeen fs.FileInfo
 	usageSeen    fs.FileInfo
+
+	// cacheMu guards cached LookPath and InstalledVersion lookups so repeated
+	// polls and CanRunErrands checks avoid walking PATH and reading package.json.
+	defaultLookPath bool
+	cacheMu         sync.Mutex
+	cachedPath      string
+	cachedPathErr   error
+	cachedPathAt    time.Time
+	cachedVer       versionCache
+}
+
+type versionCache struct {
+	path      string
+	version   string
+	at        time.Time
+	lstatMod  time.Time
+	lstatSize int64
+	statMod   time.Time
+	statSize  int64
 }
 
 type placed struct {
@@ -141,8 +160,10 @@ func New(cfg Config) *Adapter {
 	if cfg.Run == nil {
 		cfg.Run = procutil.Run
 	}
+	defaultLookPath := false
 	if cfg.LookPath == nil {
 		cfg.LookPath = exec.LookPath
+		defaultLookPath = true
 	}
 	if cfg.ManagedDir == "" {
 		cfg.ManagedDir = ManagedDir()
@@ -151,10 +172,10 @@ func New(cfg Config) *Adapter {
 		cfg.Self = os.Getpid()
 	}
 	if cfg.ProcInfo == nil {
-		cfg.ProcInfo = platform.ProcInfo
+		cfg.ProcInfo = platform.ProcBasic
 	}
 	if cfg.Locate == nil {
-		cfg.Locate = func(pid int) (locate.Place, error) { return locate.Process(pid, platform.ProcInfo) }
+		cfg.Locate = locate.Local
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -162,18 +183,22 @@ func New(cfg Config) *Adapter {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	reader := NewTranscriptReader(cfg.ConfigDir, cfg.Log)
+	tr := newTranscripts(cfg.ConfigDir, cfg.Now, cfg.Log)
+	tr.reader = reader
 	return &Adapter{
-		cfg:         cfg,
-		env:         ScrubEnv(cfg.Env),
-		registry:    registry{dir: filepath.Join(cfg.ConfigDir, "sessions")},
-		reader:      NewTranscriptReader(cfg.ConfigDir, cfg.Log),
-		transcripts: newTranscripts(cfg.ConfigDir, cfg.Now, cfg.Log),
-		statuses:    map[string]runStatus{},
-		places:      map[string]placed{},
-		versions:    map[string]string{},
-		unlisted:    map[int]unlistedRecord{},
-		jobs:        map[string]jobNeeds{},
-		recheck:     map[string]bool{},
+		cfg:             cfg,
+		env:             ScrubEnv(cfg.Env),
+		registry:        registry{dir: filepath.Join(cfg.ConfigDir, "sessions")},
+		reader:          reader,
+		transcripts:     tr,
+		statuses:        map[string]runStatus{},
+		places:          map[string]placed{},
+		versions:        map[string]string{},
+		unlisted:        map[int]unlistedRecord{},
+		jobs:            map[string]jobNeeds{},
+		recheck:         map[string]bool{},
+		defaultLookPath: defaultLookPath,
 	}
 }
 
@@ -344,6 +369,11 @@ func (a *Adapter) startedBySelf(proc platform.Proc) bool {
 
 // ClaudePath returns the claude to run now: ATTN_CLAUDE_BIN, or claude on
 // PATH, looked up afresh each time.
+const (
+	claudePathTTL    = 5 * time.Second
+	claudeVersionTTL = 30 * time.Second
+)
+
 func (a *Adapter) ClaudePath() (string, error) {
 	if bin := a.cfg.ClaudeBin; bin != "" {
 		if !filepath.IsAbs(bin) {
@@ -351,11 +381,66 @@ func (a *Adapter) ClaudePath() (string, error) {
 		}
 		return bin, nil
 	}
+	if a.defaultLookPath {
+		now := a.cfg.Now()
+		a.cacheMu.Lock()
+		fresh := !a.cachedPathAt.IsZero() && now.Sub(a.cachedPathAt) < claudePathTTL
+		cachedPath, cachedErr := a.cachedPath, a.cachedPathErr
+		a.cacheMu.Unlock()
+		if fresh {
+			if cachedErr != nil {
+				return "", cachedErr
+			}
+			if _, err := os.Stat(cachedPath); err == nil {
+				return cachedPath, nil
+			}
+		}
+		path, err := a.cfg.LookPath("claude")
+		if err != nil {
+			err = fmt.Errorf("%w: %w", ErrClaudeNotFound, err)
+		}
+		a.cacheMu.Lock()
+		a.cachedPath, a.cachedPathErr, a.cachedPathAt = path, err, now
+		a.cacheMu.Unlock()
+		return path, err
+	}
 	path, err := a.cfg.LookPath("claude")
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrClaudeNotFound, err)
 	}
 	return path, nil
+}
+
+// cachedInstalledVersion caches InstalledVersion(path) gated on lstat/stat
+// metadata and a short TTL.
+func (a *Adapter) cachedInstalledVersion(path string) string {
+	if path == "" {
+		return ""
+	}
+	now := a.cfg.Now()
+	lfi, lerr := os.Lstat(path)
+	sfi, serr := os.Stat(path)
+	if lerr == nil && serr == nil {
+		a.cacheMu.Lock()
+		c := a.cachedVer
+		a.cacheMu.Unlock()
+		if c.path == path && now.Sub(c.at) < claudeVersionTTL &&
+			c.lstatMod.Equal(lfi.ModTime()) && c.lstatSize == lfi.Size() &&
+			c.statMod.Equal(sfi.ModTime()) && c.statSize == sfi.Size() {
+			return c.version
+		}
+	}
+	v := InstalledVersion(path)
+	if lerr == nil && serr == nil {
+		a.cacheMu.Lock()
+		a.cachedVer = versionCache{
+			path: path, version: v, at: now,
+			lstatMod: lfi.ModTime(), lstatSize: lfi.Size(),
+			statMod: sfi.ModTime(), statSize: sfi.Size(),
+		}
+		a.cacheMu.Unlock()
+	}
+	return v
 }
 
 // status rereads run key's registry record only when the run is new, its

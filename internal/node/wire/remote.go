@@ -66,6 +66,9 @@ const (
 	// callWait bounds calls that have no deadline of their own: the
 	// handshake, a snapshot read, ServerGone.
 	callWait = 10 * time.Second
+	// freshFor is how recent a remote snapshot read must be for Refresh to
+	// skip issuing another wire round-trip, matching local.Node.
+	freshFor = 2 * time.Second
 	// maxWhyRunes caps why a host isn't connected, what hooks wait for, and why
 	// they may not run; maxWordRunes caps each one-word handshake field
 	// (machine, OS, hash, ...).
@@ -163,14 +166,15 @@ type RemoteOptions struct {
 // call fails at once. Run keeps it connected; every other method is safe
 // for concurrent use.
 type Remote struct {
-	opts    RemoteOptions
-	log     *slog.Logger
-	changed chan struct{} // cap 1, signalled after each snapshot read, record read and change of state
-	rewatch chan struct{} // cap 1: SetWatched changed
-	catch   chan struct{} // cap 1: the records held were taken, or a snapshot read outside the watch
-	ackDue  chan struct{} // cap 1: the control plane committed more of the log
-	wake    chan struct{} // cap 1: Redial asked, while the host isn't connected
-	reads   sync.Mutex    // one snapshot read at a time
+	opts       RemoteOptions
+	log        *slog.Logger
+	changed    chan struct{} // cap 1, signalled after each snapshot read, record read and change of state
+	rewatch    chan struct{} // cap 1: SetWatched changed
+	catch      chan struct{} // cap 1: the records held were taken, or a snapshot read outside the watch
+	ackDue     chan struct{} // cap 1: the control plane committed more of the log
+	wake       chan struct{} // cap 1: Redial asked, while the host isn't connected
+	reads      sync.Mutex    // one snapshot read at a time
+	refreshing sync.Mutex    // coalesces concurrent Refresh calls
 
 	mu sync.Mutex
 	// conn is the connection while the host answers, else nil. switched
@@ -178,9 +182,12 @@ type Remote struct {
 	conn     *Conn
 	switched chan struct{}
 	// snap is the node's last snapshot, asked for at snapRead by the wall
-	// clock, which runs on while the Mac sleeps.
+	// clock, which runs on while the Mac sleeps. snapAt is monotonic for
+	// freshFor gating, and snapGen increments whenever the shown snapshot changes.
 	snap     node.Snapshot
 	snapRead time.Time
+	snapAt   time.Time
+	snapGen  uint64
 	state    model.HostState
 	since    time.Time
 	why      string
@@ -240,6 +247,28 @@ func NewRemote(opts RemoteOptions) *Remote {
 }
 
 func (r *Remote) Name() string { return r.opts.Name }
+
+// Connected reports whether the remote host is currently connected without
+// cloning its full Status view.
+func (r *Remote) Connected() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.state == model.HostConnected
+}
+
+// MachineInfo returns the remote host's provider and machine state without
+// cloning its full Status view.
+func (r *Remote) MachineInfo() (string, model.MachineState, time.Time) {
+	return r.opts.Provider, r.opts.MachineState, time.Time{}
+}
+
+// SnapGen returns a generation counter incremented whenever the shown snapshot
+// changes.
+func (r *Remote) SnapGen() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.snapGen
+}
 
 func (r *Remote) Status() model.Host {
 	r.mu.Lock()
@@ -770,7 +799,8 @@ func (r *Remote) read(ctx context.Context, conn *Conn, connect bool) error {
 		r.mu.Unlock()
 		return nil
 	}
-	r.snap, r.snapRead, r.skew = snap, t.Sent.Round(0), t.Skew()
+	r.snap, r.snapRead, r.snapAt, r.skew = snap, t.Sent.Round(0), time.Now(), t.Skew()
+	r.snapGen++
 	r.updateShown()
 	r.mu.Unlock()
 	signal(r.changed)
@@ -930,8 +960,17 @@ func (r *Remote) SetWatched(watched bool) {
 func (*Remote) Ingest(model.HookEvent) {}
 
 // Refresh has the node observe, rereads its snapshot, and has the follow
-// loop catch up on the log to it.
+// loop catch up on the log to it. If a snapshot was read within freshFor,
+// it returns at once; concurrent callers coalesce through refreshing.
 func (r *Remote) Refresh(ctx context.Context) error {
+	if r.isFresh() {
+		return nil
+	}
+	r.refreshing.Lock()
+	defer r.refreshing.Unlock()
+	if r.isFresh() {
+		return nil
+	}
 	conn, err := r.current()
 	if err != nil {
 		return err
@@ -944,6 +983,12 @@ func (r *Remote) Refresh(ctx context.Context) error {
 	}
 	signal(r.catch)
 	return nil
+}
+
+func (r *Remote) isFresh() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.conn != nil && !r.snapAt.IsZero() && time.Since(r.snapAt) < freshFor
 }
 
 // AskSignIn has the node ask harness, by id, whether it is signed in now, and

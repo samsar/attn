@@ -23,24 +23,44 @@ func (s *State) ApplyHost(rec node.HostRecord, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now = stamp(now)
-	was, known := s.positions[rec.Host]
-	same := known && was.Node == rec.Position.Node && was.Epoch == rec.Position.Epoch
-	switch {
-	case rec.Base && (!same || rec.Position.Seq != was.Seq):
-		return false, nil
-	case !rec.Base && !rec.Rewound && same && rec.Position.Seq <= was.Seq:
-		return false, nil
+	var (
+		next map[string]agent
+		b    *batch
+		at   time.Time
+	)
+	for {
+		was, known := s.positions[rec.Host]
+		same := known && was.Node == rec.Position.Node && was.Epoch == rec.Position.Epoch
+		switch {
+		case rec.Base && (!same || rec.Position.Seq != was.Seq):
+			return false, nil
+		case !rec.Base && !rec.Rewound && same && rec.Position.Seq <= was.Seq:
+			return false, nil
+		}
+		if err := validRecord(rec); err != nil {
+			return false, err
+		}
+		at = recordTime(rec.Position.At, was.At, now)
+		s.taking = &node.Host{Name: rec.Host, Answering: true, Harnesses: rec.Harnesses, Hooked: rec.Hooked, StaleIn: rec.StaleIn}
+		var err error
+		next, b, err = s.observe(node.Snapshot{Runs: s.placed(rec.Runs, rec.Host), Exits: rec.Exits}, rec.Host, at)
+		if err != nil {
+			s.taking = nil
+			return false, err
+		}
+		if len(b.merges) == 0 || s.mergeBackedUp {
+			break
+		}
+		s.taking = nil
+		s.mu.Unlock()
+		err = s.ensureMergeBackup(now)
+		s.mu.Lock()
+		if err != nil {
+			s.stored(err, now)
+			return false, err
+		}
 	}
-	if err := validRecord(rec); err != nil {
-		return false, err
-	}
-	at := recordTime(rec.Position.At, was.At, now)
-	s.taking = &node.Host{Name: rec.Host, Answering: true, Harnesses: rec.Harnesses, Hooked: rec.Hooked, StaleIn: rec.StaleIn}
 	defer func() { s.taking = nil }()
-	next, b, err := s.observe(node.Snapshot{Runs: s.placed(rec.Runs, rec.Host), Exits: rec.Exits}, rec.Host, at)
-	if err != nil {
-		return false, err
-	}
 	if !rec.Base {
 		b.hostLogs = append(b.hostLogs, store.HostLog{Host: rec.Host, Node: rec.Position.Node, Epoch: rec.Position.Epoch, Seq: rec.Position.Seq, At: at})
 	}
@@ -131,7 +151,7 @@ func (s *State) hostPositions(b *batch, hosts []node.Host, now time.Time) {
 // Positions returns the state's position in each host's log, by host, as
 // attn.db keeps it.
 func (s *State) Positions() map[string]node.Position {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return maps.Clone(s.positions)
 }

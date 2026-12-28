@@ -12,7 +12,7 @@ import (
 // start time names one process for good, since pids are reused and start
 // times aren't. It calls sysctl directly, without a subprocess (about 50µs).
 func ProcStart(pid int) (time.Time, error) {
-	p, err := ProcInfo(pid)
+	p, err := ProcBasic(pid)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -21,18 +21,32 @@ func ProcStart(pid int) (time.Time, error) {
 
 // ProcInfo returns the kernel's view of pid, via sysctl.
 func ProcInfo(pid int) (Proc, error) {
+	p, tdev, err := procBasic(pid)
+	if err != nil {
+		return Proc{}, err
+	}
+	p.TTY = ttyName(tdev)
+	return p, nil
+}
+
+// ProcBasic returns the kernel's view of pid without resolving TTY (avoiding
+// /dev/ttysNNN stat calls when callers discard TTY).
+func ProcBasic(pid int) (Proc, error) {
+	p, _, err := procBasic(pid)
+	return p, err
+}
+
+func procBasic(pid int) (Proc, int32, error) {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	switch {
 	// For a missing pid the kernel returns an empty result, which x/sys
 	// reports as EIO.
 	case errors.Is(err, unix.EIO), errors.Is(err, unix.ESRCH):
-		return Proc{}, fmt.Errorf("pid %d: %w", pid, ErrNoProcess)
+		return Proc{}, noDevice, fmt.Errorf("pid %d: %w", pid, ErrNoProcess)
 	case err != nil:
-		return Proc{}, fmt.Errorf("read process %d: %w", pid, err)
+		return Proc{}, noDevice, fmt.Errorf("read process %d: %w", pid, err)
 	}
-	p := procOf(kp)
-	p.TTY = ttyName(kp.Eproc.Tdev)
-	return p, nil
+	return procOf(kp), kp.Eproc.Tdev, nil
 }
 
 // processes lists every process in one sysctl (kern.proc.all), about

@@ -77,7 +77,7 @@ func (a *Adapter) Desk(spec harness.DeskSpec) (harness.DeskRecipe, error) {
 	if err != nil {
 		return harness.DeskRecipe{}, fmt.Errorf("%w: %w", node.ErrCantStart, err)
 	}
-	if err := deskVersionOK(InstalledVersion(path)); err != nil {
+	if err := deskVersionOK(a.cachedInstalledVersion(path)); err != nil {
 		return harness.DeskRecipe{}, err
 	}
 	return DeskRecipe(spec, userTUI(a.cfg.Settings))

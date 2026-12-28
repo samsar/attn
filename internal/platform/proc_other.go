@@ -17,6 +17,11 @@ func ProcInfo(int) (Proc, error) {
 	return Proc{}, errors.ErrUnsupported
 }
 
+// ProcBasic is supported only on macOS and Linux.
+func ProcBasic(int) (Proc, error) {
+	return Proc{}, errors.ErrUnsupported
+}
+
 // processes is supported only on macOS and Linux.
 func processes() ([]Proc, error) {
 	return nil, errors.ErrUnsupported

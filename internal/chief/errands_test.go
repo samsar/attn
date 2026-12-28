@@ -1077,3 +1077,82 @@ func TestErrandSkippedStandsAgain(t *testing.T) {
 
 // homeIn returns an attn home in a test folder.
 func homeIn(t *testing.T) home.Home { return home.Home{Path: t.TempDir()} }
+
+type cursorAgents struct {
+	*fakeAgents
+	mu      sync.Mutex
+	queries []model.TranscriptQuery
+	pages   []model.Transcript
+}
+
+func (c *cursorAgents) Transcript(_ context.Context, _ string, q model.TranscriptQuery) (model.Transcript, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.queries = append(c.queries, q)
+	if len(c.pages) == 0 {
+		return model.Transcript{}, nil
+	}
+	p := c.pages[0]
+	c.pages = c.pages[1:]
+	return p, nil
+}
+
+func TestCheckTripwiresIncrementalCursor(t *testing.T) {
+	t0 := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	fa := &fakeAgents{cards: map[string]model.Card{}, records: map[string][]model.Record{}, hung: map[string]bool{}}
+	ca := &cursorAgents{
+		fakeAgents: fa,
+		pages: []model.Transcript{
+			// First check: initial page returns 2 failed Bash calls with End cursor "c2".
+			{
+				Agent: "a-1", SessionID: "s-1", End: "c2",
+				Records: []model.Record{
+					{ID: "r1", At: t0.Add(1 * time.Second), Kind: model.RecordTool, Tool: &model.ToolCall{Name: "Bash", Input: "go test ./...", Result: &model.ToolResult{Error: true}}},
+					{ID: "r2", At: t0.Add(2 * time.Second), Kind: model.RecordTool, Tool: &model.ToolCall{Name: "Bash", Input: "go test ./...", Result: &model.ToolResult{Error: true}}},
+				},
+			},
+			// Second check: incremental After="c2" returns 1 pending Bash call at "c3".
+			{
+				Agent: "a-1", SessionID: "s-1", End: "c3",
+				Records: []model.Record{
+					{ID: "r3", At: t0.Add(35 * time.Second), Kind: model.RecordTool, Tool: &model.ToolCall{Name: "Bash", Input: "go test ./..."}},
+				},
+			},
+			// Third check: incremental After="c3" updates r3 with Error=true -> trips repeatedFailure!
+			{
+				Agent: "a-1", SessionID: "s-1", End: "c3",
+				Updates: []model.Record{
+					{ID: "r3", At: t0.Add(35 * time.Second), Kind: model.RecordTool, Tool: &model.ToolCall{Name: "Bash", Input: "go test ./...", Result: &model.ToolResult{Error: true}}},
+				},
+			},
+		},
+	}
+	e := NewErrands(ErrandsOptions{Agents: ca, Now: func() time.Time { return t0 }})
+	agent := state.ErrandAgent{Agent: model.Agent{ID: "a-1", Harness: model.HarnessClaude, SessionID: "s-1", Activity: model.ActivityRunning, Since: t0}}
+	e.track([]state.ErrandAgent{agent}, t0)
+
+	// Check 1: full read (After == "")
+	e.mu.Lock()
+	turns := e.turnsToRead([]state.ErrandAgent{agent}, t0.Add(tripEvery))
+	e.mu.Unlock()
+	if e.checkTripwires(t.Context(), turns, t0.Add(tripEvery)) {
+		t.Fatal("tripped on 2 failures, want 3")
+	}
+	// Check 2: incremental After="c2"
+	e.mu.Lock()
+	turns = e.turnsToRead([]state.ErrandAgent{agent}, t0.Add(2*tripEvery))
+	e.mu.Unlock()
+	if e.checkTripwires(t.Context(), turns, t0.Add(2*tripEvery)) {
+		t.Fatal("tripped before r3 failed")
+	}
+	// Check 3: incremental After="c3" applies Update to r3 and fires tripwire
+	e.mu.Lock()
+	turns = e.turnsToRead([]state.ErrandAgent{agent}, t0.Add(3*tripEvery))
+	e.mu.Unlock()
+	if !e.checkTripwires(t.Context(), turns, t0.Add(3*tripEvery)) {
+		t.Fatal("expected repeatedFailure tripwire to fire after incremental update")
+	}
+	if len(ca.queries) != 3 || ca.queries[0].After != "" || ca.queries[1].After != "c2" || ca.queries[2].After != "c3" {
+		t.Errorf("queries = %+v, want After '', 'c2', 'c3'", ca.queries)
+	}
+}

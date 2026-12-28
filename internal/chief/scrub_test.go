@@ -137,3 +137,24 @@ func TestScrub(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkScrubCleanProse(b *testing.B) {
+	in := strings.Repeat("Implemented the incremental cursor for transcript reads and verified unit tests pass cleanly.\n", 40)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		_, _ = Scrub(in)
+	}
+}
+
+func BenchmarkScrubMixedSecrets(b *testing.B) {
+	in := strings.Repeat("Authorization: Bearer secret-token-value-1234567890\n"+
+		"db_password=hunter2\n"+
+		"https://admin:supersecret@db.example.com/app\n"+
+		"normal line with no secrets at all\n", 10)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		_, _ = Scrub(in)
+	}
+}

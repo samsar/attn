@@ -11,6 +11,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // The chief of staff's desk. GET /v1/chief says where it is, what memory
@@ -51,15 +52,31 @@ func (s *Server) chiefNow(ctx context.Context) (model.Chief, error) {
 	if desk.Run != nil && desk.Desk != nil {
 		running = desk.Desk.ID
 	}
+	desks, desksErr := s.desks(ctx)
+	var lines map[string]int
+	if desksErr == nil && len(desks) > 0 {
+		lines = s.handoffLines(ctx)
+	} else {
+		lines = map[string]int{}
+	}
+	sessions := map[string]string{}
+	sessionOf := func(agent string) string {
+		if sid, ok := sessions[agent]; ok {
+			return sid
+		}
+		sid := s.opts.State.SessionID(agent)
+		sessions[agent] = sid
+		return sid
+	}
 	c := model.Chief{
 		Seq: s.opts.State.Seq(), Off: d.Off(), Harness: d.Harness(), Home: d.Home(), Config: d.Config(), CantStart: d.CantStart(),
 		Running: desk.Run != nil, Run: desk.Run, Desk: desk.Desk, Paused: s.errands.Paused(), Lifecycle: s.deskLifecycle(desk),
-		Memory: s.memoryNow(ctx), Desks: s.pastDesksNow(ctx, running),
+		Memory: s.memoryNow(ctx), Desks: s.pastDesksFrom(ctx, running, desks, desksErr, lines, sessionOf),
 	}
 	proposals := s.opts.State.ProposalsNow(s.opts.Now())
 	c.Proposals = &proposals
 	if c.Lifecycle != nil {
-		c.Lifecycle.Shift = s.shiftNow(ctx, desk)
+		c.Lifecycle.Shift = s.shiftFrom(desk, desks, desksErr, lines, sessionOf)
 	}
 	return c, nil
 }
@@ -423,5 +440,20 @@ func (s *Server) chiefRefused(w http.ResponseWriter, r *http.Request, err error)
 // attn's own words for a refusal, never a path or an agent's text. The desk
 // is on no board, so the log is the only trail its starts leave.
 func (s *Server) chiefNotStarted(cause string, attrs ...any) {
-	s.log.Warn("the chief's desk didn't start", append([]any{"cause", cause}, attrs...)...)
+	clean := make([]any, 0, 2+len(attrs))
+	clean = append(clean, "cause", textutil.LogValue(cause))
+	for i := range attrs {
+		if i%2 == 1 {
+			switch v := attrs[i].(type) {
+			case string:
+				clean = append(clean, textutil.LogValue(v))
+				continue
+			case error:
+				clean = append(clean, textutil.LogError(v))
+				continue
+			}
+		}
+		clean = append(clean, attrs[i])
+	}
+	s.log.Warn("the chief's desk didn't start", clean...)
 }

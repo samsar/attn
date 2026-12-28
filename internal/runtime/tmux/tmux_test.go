@@ -1205,6 +1205,9 @@ func TestListNamesTheServersProcess(t *testing.T) {
 func TestListKeepsAnOlderServer(t *testing.T) {
 	s, b := server(t)
 	r := readReport(t, create(t, s, "r-000000000001", agentEnv()))
+	if _, err := s.List(t.Context()); err != nil { // a server listed before is no exception
+		t.Fatal(err)
+	}
 	ctl(t, s, b.Path, "set-option", "-s", "exit-empty", "on")
 	before, err := s.List(t.Context())
 	if err != nil {
@@ -1707,5 +1710,32 @@ func TestAgentScrolling(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestListWithClients(t *testing.T) {
+	s, _ := server(t)
+	readReport(t, create(t, s, "r-000000000001", agentEnv()))
+
+	l1, v1, err := s.ListWithClients(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l1.Sessions) != 1 || l1.Sessions[0].ID != "r-000000000001" || len(v1) != 0 {
+		t.Fatalf("detached: sessions=%+v viewers=%+v", l1.Sessions, v1)
+	}
+
+	c, err := s.AttachCommand(t.Context(), "r-000000000001", "", model.PlaceTab, model.StatusLineOff, model.ViewFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm := runIn(t, c, []string{"HOME=" + os.Getenv("HOME"), "PATH=/usr/bin:/bin", "TERM=xterm-256color"})
+	waitFor(t, "client attached", func() bool {
+		l, v, err := s.ListWithClients(t.Context())
+		return err == nil && len(l.Sessions) == 1 && l.Sessions[0].Attached && len(v) == 1 && v[0].Run == "r-000000000001"
+	})
+	tm.send(t, "\x1c")
+	if err := tm.exited(t); err != nil {
+		t.Fatal(err)
 	}
 }

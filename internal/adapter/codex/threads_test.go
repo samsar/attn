@@ -264,3 +264,81 @@ func TestRootsAreBounded(t *testing.T) {
 		t.Errorf("roots = %+v", loop)
 	}
 }
+
+func TestIndexCacheReuseOnSettledDB(t *testing.T) {
+	h := newHome(t)
+	db := h.index("wal", row{id: threadN(1), source: "cli"}, row{id: threadN(2), source: "cli"})
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Minute)
+	idxPath := filepath.Join(h.dir, indexFile)
+	if err := os.Chtimes(idxPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	first, err := h.read.indexed(t.Context())
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first indexed: %d, %v", len(first), err)
+	}
+	if h.read.indexStamp == "" || h.read.indexSchemaOK == "" {
+		t.Fatalf("expected index cache populated, got stamp=%q schema=%q", h.read.indexStamp, h.read.indexSchemaOK)
+	}
+	second, err := h.read.indexed(t.Context())
+	if err != nil || len(second) != 2 {
+		t.Fatalf("second indexed: %d, %v", len(second), err)
+	}
+}
+
+func BenchmarkReadCodexIndexSettled(b *testing.B) {
+	dir := b.TempDir()
+	idxPath := filepath.Join(dir, indexFile)
+	db, err := sql.Open("sqlite", idxPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE threads (
+			id TEXT PRIMARY KEY, source TEXT, thread_source TEXT, cwd TEXT, name TEXT,
+			first_user_message TEXT, agent_nickname TEXT, model TEXT, cli_version TEXT,
+			archived INTEGER, created_at_ms INTEGER, updated_at_ms INTEGER
+		);
+		CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT);
+	`); err != nil {
+		b.Fatal(err)
+	}
+	for i := range 200 {
+		if _, err := db.Exec(`INSERT INTO threads VALUES (?, 'cli', 'cli', '/work/repo', ?, ?, '', 'gpt-5', '0.180.0', 0, 1700000000000, 1700000000000)`,
+			fmt.Sprintf("01960000-0000-7000-8000-%012d", i), fmt.Sprintf("thread %d", i), strings.Repeat("prompt ", 100)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	past := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(idxPath, past, past); err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Uncached", func(b *testing.B) {
+		r := NewReader(dir, nil)
+		r.now = func() time.Time { return past } // never settled -> always reads SQLite
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if _, err := r.indexed(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("Cached", func(b *testing.B) {
+		r := NewReader(dir, nil)
+		if _, err := r.indexed(b.Context()); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if _, err := r.indexed(b.Context()); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

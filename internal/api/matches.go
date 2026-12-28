@@ -111,7 +111,7 @@ func (s *Server) findMatches(w http.ResponseWriter, r *http.Request, n node.Node
 		if err == nil {
 			return kept, true
 		}
-		s.log.Debug("can't search what the search index kept of a conversation", "request_id", requestID(ctx), "err", err)
+		s.log.Debug("can't search what the search index kept of a conversation", "request_id", textutil.LogValue(requestID(ctx)), "err", textutil.LogError(err))
 	}
 	return m, true
 }

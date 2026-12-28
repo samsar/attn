@@ -418,3 +418,65 @@ func TestLooks(t *testing.T) {
 		t.Errorf("looks %+v, %v", l, err)
 	}
 }
+
+func TestWakeAndZoomMatchLogView(t *testing.T) {
+	ctx := t.Context()
+	db := openTest(t, migrations.FS).DB
+	texts := make([]string, 70)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("note %d", i)
+	}
+	addNotes(t, db, memory.You, texts...)
+	// Merge only half of the due nodes so Wake exercises both merged and pending splits.
+	due, err := db.DueNodes(ctx, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merges []store.Merge
+	for i, d := range due {
+		if i%2 == 0 {
+			merges = append(merges, store.Merge{Scope: d.Scope, Node: d.Node, Gen: d.Gen, Text: fmt.Sprintf("sum %s", d.Node), Model: "test", At: t0})
+		}
+	}
+	if _, err := db.Merge(ctx, merges, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Forget one note so forgotten rendering is verified too.
+	if _, err := db.Forget(ctx, memory.You, 5, t0); err != nil {
+		t.Fatal(err)
+	}
+	full, err := db.Log(ctx, memory.You)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ through, budget int }{
+		{-1, 96}, {-1, 20}, {-1, 4}, {35, 16}, {0, 16},
+	} {
+		wantLog := full
+		if tc.through >= 0 {
+			wantLog = wantLog.Upto(tc.through)
+		}
+		want := memory.View(wantLog, tc.budget)
+		got, err := db.WakeLines(ctx, memory.You, tc.through, tc.budget)
+		if err != nil {
+			t.Fatalf("WakeLines(%d, %d): %v", tc.through, tc.budget, err)
+		}
+		if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
+			t.Errorf("WakeLines(%d, %d) mismatch:\n got %+v\nwant %+v", tc.through, tc.budget, got, want)
+		}
+	}
+	for _, node := range []memory.Node{{Level: 1, Idx: 0}, {Level: 2, Idx: 1}, {Level: 5, Idx: 0}} {
+		a, b := node.Children()
+		want := []memory.Line{full.LineOf(a), full.LineOf(b)}
+		got, err := db.ZoomLines(ctx, memory.You, node)
+		if err != nil {
+			t.Fatalf("ZoomLines(%s): %v", node, err)
+		}
+		if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
+			t.Errorf("ZoomLines(%s) mismatch:\n got %+v\nwant %+v", node, got, want)
+		}
+	}
+	if _, err := db.ZoomLines(ctx, memory.You, memory.Node{Level: 7, Idx: 0}); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("out-of-range ZoomLines: %v, want ErrNotFound", err)
+	}
+}

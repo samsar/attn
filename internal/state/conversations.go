@@ -22,9 +22,7 @@ const MaxEvents = 500
 // Transcript locates agent id's conversation sessionID (the current one if
 // empty) for the caller to read, or returns ErrNotFound.
 func (s *State) Transcript(id, sessionID string) (node.TranscriptQuery, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, err := s.followed(id)
+	a, err := s.readAgent(id)
 	if err != nil {
 		return node.TranscriptQuery{}, err
 	}
@@ -82,12 +80,10 @@ func (s *State) Conversations(id string) (model.Conversations, error) {
 }
 
 // lookUp returns agent id as followed has it, for a store read that needs
-// nothing else of the state: the read runs after mu is released, so the
-// poll's Apply doesn't wait on it.
+// nothing else of the state: the read runs without holding mu, so the poll's
+// Apply doesn't wait on it.
 func (s *State) lookUp(id string) (agent, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.followed(id)
+	return s.readAgent(id)
 }
 
 type ending struct {

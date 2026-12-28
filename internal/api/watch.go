@@ -34,6 +34,10 @@ type hub struct {
 	held   bool
 	closed bool
 	done   chan struct{} // closed on shutdown
+	// watchMu serializes onWatched notifications outside mu so SetWatched
+	// never runs while mu is held; notified is the last value sent to onWatched.
+	watchMu  sync.Mutex
+	notified bool
 	// changed is signalled at every published notice, for the daemon's own
 	// followers (RunHints), which watch no stream: a stream would make the node
 	// poll as fast as for a board. It coalesces.
@@ -79,22 +83,27 @@ func (h *hub) wouldAdmit() error {
 // moment: notices published after it arrive on the subscriber.
 func (h *hub) subscribe() (sub *subscriber, start, current uint64, err error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if err := h.admits(); err != nil {
+		h.mu.Unlock()
 		return nil, 0, 0, err
 	}
 	sub = &subscriber{notices: make(chan uint64, 1)}
-	h.watching(func() { h.subs[sub] = struct{}{} })
-	return sub, h.start, h.seq, nil
+	h.subs[sub] = struct{}{}
+	start, current = h.start, h.seq
+	h.mu.Unlock()
+	h.notifyWatched()
+	return sub, start, current, nil
 }
 
 func (h *hub) unsubscribe(sub *subscriber) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if _, ok := h.subs[sub]; !ok {
+		h.mu.Unlock()
 		return
 	}
-	h.watching(func() { delete(h.subs, sub) })
+	delete(h.subs, sub)
+	h.mu.Unlock()
+	h.notifyWatched()
 }
 
 // hold sets whether the chief's errands are due: while they are, the node is
@@ -102,18 +111,26 @@ func (h *hub) unsubscribe(sub *subscriber) {
 // their pause reads.
 func (h *hub) hold(due bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.watching(func() { h.held = due })
+	h.held = due
+	h.mu.Unlock()
+	h.notifyWatched()
 }
 
-// watching applies change, then calls onWatched if that changed whether the
-// node is watched (a stream is open, or errands are due). Callers hold mu.
-func (h *hub) watching(change func()) {
-	was := len(h.subs) > 0 || h.held
-	change()
-	if now := len(h.subs) > 0 || h.held; now != was {
-		h.onWatched(now)
+// notifyWatched calls onWatched outside mu whenever whether the node is
+// watched (a stream is open, or errands are due) differs from the last value
+// notified. watchMu preserves notification order without holding mu.
+func (h *hub) notifyWatched() {
+	h.watchMu.Lock()
+	defer h.watchMu.Unlock()
+	h.mu.Lock()
+	now := len(h.subs) > 0 || h.held
+	if now == h.notified {
+		h.mu.Unlock()
+		return
 	}
+	h.notified = now
+	h.mu.Unlock()
+	h.onWatched(now)
 }
 
 // publish tells every stream about seq, replacing a notice a stream hasn't

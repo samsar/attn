@@ -149,6 +149,7 @@ func (t *transcripts) before(ctx context.Context, id string, place harness.Token
 	if err == nil {
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		boundMap(t.earlier, id, 1024)
 		t.earlier[id] = now
 	}
 	return now, err
@@ -170,6 +171,7 @@ func (t *transcripts) count(ctx context.Context, id string, r tokenReading, maxB
 	if err == nil {
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		boundMap(t.odd, id, 1024)
 		t.odd[id] = now.odd
 		if now.place.Offset != r.place.Offset {
 			delete(t.earlier, id) // the next goes on from another place
@@ -277,9 +279,19 @@ func (t *transcripts) copy(ctx context.Context, id string) (copied, error) {
 	if err == nil {
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		boundMap(t.copies, id, 1024)
 		t.copies[id] = now
 	}
 	return now, err
+}
+
+func boundMap[V any](m map[string]V, key string, limit int) {
+	if _, exists := m[key]; !exists && len(m) >= limit {
+		for old := range m {
+			delete(m, old)
+			break
+		}
+	}
 }
 
 type dayModel struct{ day, model string }

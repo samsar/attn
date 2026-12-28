@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -34,23 +35,36 @@ var ErrNewerSchema = errors.New("attn.db is from a newer attn")
 // last ones.
 // secure_delete overwrites pruned rows: attn.db holds prompts, arguments
 // and card text, and deleting one shouldn't leave it in free pages.
-const options = "_txlock=immediate&_busy_timeout=" + busyTimeout + "&_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=1&_pragma=secure_delete(1)"
+const (
+	options = "_txlock=immediate&_busy_timeout=" + busyTimeout +
+		"&_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=1&_pragma=secure_delete(1)" +
+		"&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(67108864)"
+	readOptions = "_busy_timeout=" + busyTimeout +
+		"&_journal_mode=WAL&_foreign_keys=1&_query_only=1" +
+		"&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(67108864)"
+	backupOptions = "_busy_timeout=" + busyTimeout +
+		"&_journal_mode=WAL&_pragma=cache_size(-8000)&_pragma=temp_store(MEMORY)"
+	readPoolConns = 4
+)
 
 // busyTimeout is how many milliseconds a statement waits out another
 // process's lock on attn.db.
 const busyTimeout = "5000"
 
-// DB is attn.db. It holds one connection: the control plane has one
-// writer, and its few reads take microseconds, so a pool would only add a
-// second writer to wait out.
+// DB is attn.db. It separates a single writer connection from a read-only pool
+// so WAL readers run concurrently with writes, prunes, and backups.
 type DB struct {
 	db      *sql.DB
+	reader  *sql.DB
 	path    string
 	backups string
 
 	mu sync.Mutex
 	// backupErr is why the last daily backup failed, until one works.
 	backupErr string
+	// writeGen increments after every committed write transaction so StatsSQL
+	// can skip rebuilding stats.db when attn.db has not changed.
+	writeGen atomic.Uint64
 }
 
 // Open opens (creating if needed) the database at path and migrates it to
@@ -84,6 +98,12 @@ func open(ctx context.Context, path, backupDir string, fsys fs.FS, now time.Time
 	if err := d.migrate(ctx, fsys, now); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	reader, err := sql.Open("sqlite", path+"?"+readOptions)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open attn.db for reading: %w", err), db.Close())
+	}
+	reader.SetMaxOpenConns(readPoolConns)
+	d.reader = reader
 	return d, nil
 }
 
@@ -142,10 +162,16 @@ func (d *DB) Info() (store.Info, error) {
 
 // Close closes the database.
 func (d *DB) Close() error {
-	if err := d.db.Close(); err != nil {
-		return fmt.Errorf("close attn.db: %w", err)
+	var errs []error
+	if d.reader != nil {
+		if err := d.reader.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close attn.db reader: %w", err))
+		}
 	}
-	return nil
+	if err := d.db.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close attn.db: %w", err))
+	}
+	return errors.Join(errs...)
 }
 
 // migrate applies the migrations the database lacks. goose runs each in

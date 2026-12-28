@@ -304,3 +304,46 @@ func TestRefreshUsageFails(t *testing.T) {
 		t.Errorf("a relative ATTN_CLAUDE_BIN ran: %v", err)
 	}
 }
+
+func BenchmarkReadUsageCacheLarge(b *testing.B) {
+	raw, err := os.ReadFile(cachedFixture)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		b.Fatal(err)
+	}
+	projects := make(map[string]any, 400)
+	entry := map[string]any{
+		"allowedTools":    []string{"Read", "Edit", "Bash", "Grep", "Glob"},
+		"history":         strings.Repeat("recent prompt history item ", 200),
+		"hasTrustDialog":  true,
+		"lastCost":        1.23,
+		"lastTotalInput":  123456,
+		"lastTotalOutput": 12345,
+		"mcpContextUris":  []string{"file:///a", "file:///b"},
+		"exampleFiles":    []string{"main.go", "server.go", "client.go"},
+	}
+	for i := range 400 {
+		projects[fmt.Sprintf("/Users/test/projects/repo-%03d", i)] = entry
+	}
+	cfg["projects"] = projects
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	path := filepath.Join(b.TempDir(), ".claude.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(data)))
+	b.ResetTimer()
+	for range b.N {
+		u, err := ReadUsageCache(path)
+		if err != nil || u.State != model.UsageCached {
+			b.Fatalf("ReadUsageCache: %+v, %v", u, err)
+		}
+	}
+}

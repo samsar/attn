@@ -24,6 +24,8 @@ import (
 const (
 	// eventsPage is how many events one read asks for.
 	eventsPage = 200
+	// maxAgentEvents caps how many events the Events tab keeps in memory.
+	maxAgentEvents = 2000
 	// listHeaderRows is a tab table's header height.
 	listHeaderRows = 1
 	// minHowEnded is the narrowest how a conversation ended is cut to;
@@ -204,7 +206,7 @@ func (m *Model) fetchEvents(older bool) tea.Cmd {
 	switch {
 	case !older && e.fetching:
 		return nil
-	case older && (e.older || !e.more || len(e.list) == 0 || e.row < len(e.list)-pageBack):
+	case older && (e.older || !e.more || len(e.list) == 0 || len(e.list) >= maxAgentEvents || e.row < len(e.list)-pageBack):
 		return nil
 	case older:
 		e.older, before = true, e.list[len(e.list)-1].Seq
@@ -255,6 +257,10 @@ func (m *Model) onEvents(msg eventsMsg) {
 			i = len(e.list)
 		}
 		e.list = slices.Concat(page, e.list[i:])
+	}
+	if len(e.list) > maxAgentEvents {
+		e.list = slices.Clone(e.list[:maxAgentEvents])
+		e.more = false
 	}
 	e.have, e.err = true, ""
 	if i := slices.IndexFunc(e.list, func(ev model.AgentEvent) bool { return ev.Seq == e.selSeq }); e.selSeq != 0 && i >= 0 {

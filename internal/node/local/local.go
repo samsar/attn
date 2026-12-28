@@ -355,11 +355,14 @@ func (n *Node) Changed() <-chan struct{} { return n.changed }
 // change is signalled so readers see the new interval right away.
 func (n *Node) SetWatched(watched bool) {
 	n.mu.Lock()
+	changed := n.watched != watched
 	n.watched = watched
 	n.staleAfter = max(n.staleAfter, staleAfter(n.interval()))
 	n.mu.Unlock()
-	signal(n.wake)
-	signal(n.changed)
+	if changed {
+		signal(n.wake)
+		signal(n.changed)
+	}
 }
 
 // Refresh returns nil at once if an attempt ended within freshFor;
@@ -528,12 +531,19 @@ func (n *Node) attempt(ctx context.Context) {
 	n.watchUsage()
 	n.refreshUsageIfDue(ctx)
 	looks := make([]look, len(n.watches))
+	var releaseProcs func()
+	if len(n.watches) > 1 {
+		releaseProcs = platform.ShareProcesses()
+	}
 	for i, w := range n.watches {
 		if w.looked { // as this look began, whatever a Mac has told since
 			looks[i] = w.observe(ctx)
 		} else {
 			n.letGo(w)
 		}
+	}
+	if releaseProcs != nil {
+		releaseProcs()
 	}
 	if ctx.Err() != nil {
 		return
@@ -562,6 +572,9 @@ func (n *Node) attempt(ctx context.Context) {
 	n.done = make(chan struct{})
 	n.mu.Unlock()
 	n.forgetSamples(end)
+	// After every poll, one that changed nothing too: the control plane looks at
+	// what time alone changes as it hears this, such as the chief's desk
+	// (api.Server.Follow). A host's log keeps such polls off the wire (nodelog).
 	signal(n.changed)
 }
 

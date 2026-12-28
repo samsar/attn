@@ -86,7 +86,7 @@ func scanAgent(s scanner, extra ...any) (store.Agent, error) {
 }
 
 func (d *DB) Followed(ctx context.Context) ([]store.Followed, error) {
-	rows, err := d.db.QueryContext(ctx, selectAgents+`,
+	rows, err := d.reader.QueryContext(ctx, selectAgents+`,
 		COALESCE((SELECT key FROM runs WHERE agent_id = agents.id AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1), '')`+
 		fromAgents+` WHERE `+followed+` ORDER BY agents.id`)
 	if err != nil {
@@ -113,7 +113,7 @@ const selectArchived = selectAgents + `, (SELECT MAX(ended_at) FROM runs WHERE a
 	fromAgents + ` WHERE NOT (` + followed + `) ORDER BY agents.id`
 
 func (d *DB) Archived(ctx context.Context) ([]store.Archived, error) {
-	rows, err := d.db.QueryContext(ctx, selectArchived)
+	rows, err := d.reader.QueryContext(ctx, selectArchived)
 	if err != nil {
 		return nil, fmt.Errorf("load the archived agents: %w", err)
 	}
@@ -140,7 +140,7 @@ func (d *DB) Archived(ctx context.Context) ([]store.Archived, error) {
 
 func (d *DB) RunEnded(ctx context.Context, id string) (time.Time, error) {
 	var ended sql.NullInt64
-	if err := d.db.QueryRowContext(ctx, `SELECT MAX(ended_at) FROM runs WHERE agent_id = ?`, id).Scan(&ended); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT MAX(ended_at) FROM runs WHERE agent_id = ?`, id).Scan(&ended); err != nil {
 		return time.Time{}, fmt.Errorf("read when the last run of %s ended: %w", id, err)
 	}
 	if !ended.Valid {
@@ -150,7 +150,7 @@ func (d *DB) RunEnded(ctx context.Context, id string) (time.Time, error) {
 }
 
 func (d *DB) Agent(ctx context.Context, id string) (store.Agent, error) {
-	a, err := scanAgent(d.db.QueryRowContext(ctx, selectAgents+fromAgents+` WHERE agents.id = ?`, id))
+	a, err := scanAgent(d.reader.QueryRowContext(ctx, selectAgents+fromAgents+` WHERE agents.id = ?`, id))
 	if err != nil {
 		return store.Agent{}, notFound(err, "agent "+id)
 	}
@@ -159,7 +159,7 @@ func (d *DB) Agent(ctx context.Context, id string) (store.Agent, error) {
 
 func (d *DB) AgentForRun(ctx context.Context, key string) (string, error) {
 	var id string
-	if err := d.db.QueryRowContext(ctx, `SELECT agent_id FROM runs WHERE key = ?`, key).Scan(&id); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT agent_id FROM runs WHERE key = ?`, key).Scan(&id); err != nil {
 		return "", notFound(err, "run "+key)
 	}
 	return id, nil
@@ -167,7 +167,7 @@ func (d *DB) AgentForRun(ctx context.Context, key string) (string, error) {
 
 func (d *DB) AgentForSession(ctx context.Context, sessionID string) (string, error) {
 	var id string
-	if err := d.db.QueryRowContext(ctx, `SELECT agent_id FROM conversations WHERE session_id = ?`, sessionID).Scan(&id); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT agent_id FROM conversations WHERE session_id = ?`, sessionID).Scan(&id); err != nil {
 		return "", notFound(err, "conversation "+sessionID)
 	}
 	return id, nil
@@ -182,12 +182,12 @@ func (d *DB) OpenRuns(ctx context.Context, agentID string) ([]string, error) {
 }
 
 func (d *DB) RunArgs(ctx context.Context, key string) (store.RunArgs, error) {
-	return scanRunArgs(d.db.QueryRowContext(ctx, `SELECT key, args, started_at FROM runs WHERE key = ? AND args IS NOT NULL`, key),
+	return scanRunArgs(d.reader.QueryRowContext(ctx, `SELECT key, args, started_at FROM runs WHERE key = ? AND args IS NOT NULL`, key),
 		"the arguments of run "+key)
 }
 
 func (d *DB) LastRunArgs(ctx context.Context, agentID string) (store.RunArgs, error) {
-	return scanRunArgs(d.db.QueryRowContext(ctx, `SELECT key, args, started_at FROM runs
+	return scanRunArgs(d.reader.QueryRowContext(ctx, `SELECT key, args, started_at FROM runs
 		WHERE agent_id = ? AND args IS NOT NULL ORDER BY started_at DESC, key DESC LIMIT 1`, agentID),
 		"the arguments of the runs of "+agentID)
 }
@@ -198,7 +198,7 @@ func (d *DB) LastRun(ctx context.Context, agentID string) (store.Run, error) {
 		started int64
 		ended   sql.NullInt64
 	)
-	if err := d.db.QueryRowContext(ctx, `SELECT key, pid, started_at, ended_at FROM runs
+	if err := d.reader.QueryRowContext(ctx, `SELECT key, pid, started_at, ended_at FROM runs
 		WHERE agent_id = ? ORDER BY started_at DESC, key DESC LIMIT 1`, agentID).Scan(&r.Key, &r.PID, &started, &ended); err != nil {
 		return store.Run{}, notFound(err, "the runs of "+agentID)
 	}
@@ -228,7 +228,7 @@ func scanRunArgs(s scanner, what string) (store.RunArgs, error) {
 
 func (d *DB) Conversations(ctx context.Context, agentID string) ([]store.Conversation, error) {
 	what := "load the conversations of " + agentID
-	rows, err := d.db.QueryContext(ctx, `SELECT session_id, started_at FROM conversations WHERE agent_id = ? ORDER BY started_at, session_id`, agentID)
+	rows, err := d.reader.QueryContext(ctx, `SELECT session_id, started_at FROM conversations WHERE agent_id = ? ORDER BY started_at, session_id`, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -286,7 +286,7 @@ func (d *DB) EventsAfter(ctx context.Context, after int64, since time.Time, limi
 
 func (d *DB) LastSeq(ctx context.Context) (int64, error) {
 	var seq int64
-	if err := d.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
+	if err := d.reader.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("read the newest event: %w", err)
 	}
 	return seq, nil
@@ -294,7 +294,7 @@ func (d *DB) LastSeq(ctx context.Context) (int64, error) {
 
 func (d *DB) CardFields(ctx context.Context, agentID string) ([]store.CardField, error) {
 	what := "load the card of " + agentID
-	rows, err := d.db.QueryContext(ctx, `SELECT field, value, author, at, version FROM card_fields WHERE agent_id = ?`, agentID)
+	rows, err := d.reader.QueryContext(ctx, `SELECT field, value, author, at, version FROM card_fields WHERE agent_id = ?`, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -320,7 +320,7 @@ func (d *DB) CardFields(ctx context.Context, agentID string) ([]store.CardField,
 
 func (d *DB) CardVersions(ctx context.Context, agentID string, limit int) ([]store.CardVersion, error) {
 	what := "load the versions of the card of " + agentID
-	rows, err := d.db.QueryContext(ctx, `SELECT version, author, at, fields FROM card_versions
+	rows, err := d.reader.QueryContext(ctx, `SELECT version, author, at, fields FROM card_versions
 		WHERE agent_id = ? ORDER BY version DESC LIMIT ?`, agentID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -369,7 +369,7 @@ func (d *DB) LastActivities(ctx context.Context) (map[string]store.Event, error)
 
 // events runs query and scans its events; what names the read in errors.
 func (d *DB) events(ctx context.Context, what, query string, args ...any) ([]store.Event, error) {
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := d.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -396,7 +396,7 @@ func (d *DB) events(ctx context.Context, what, query string, args ...any) ([]sto
 // keys runs query and returns its single text column; what names the read
 // in errors.
 func (d *DB) keys(ctx context.Context, what, query string, args ...any) ([]string, error) {
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := d.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -421,7 +421,7 @@ func (d *DB) Request(ctx context.Context, key string) (store.Request, error) {
 		at       int64
 		response string
 	)
-	err := d.db.QueryRowContext(ctx, `SELECT key, agent_id, action, hash, response, at FROM action_requests WHERE key = ?`, key).
+	err := d.reader.QueryRowContext(ctx, `SELECT key, agent_id, action, hash, response, at FROM action_requests WHERE key = ?`, key).
 		Scan(&r.Key, &r.AgentID, &r.Action, &r.Hash, &response, &at)
 	if err != nil {
 		return store.Request{}, notFound(err, "request "+key)
@@ -457,7 +457,7 @@ func scanOperation(s scanner) (store.Operation, error) {
 }
 
 func (d *DB) Operation(ctx context.Context, id string) (store.Operation, error) {
-	o, err := scanOperation(d.db.QueryRowContext(ctx, `SELECT `+operationColumns+` FROM operations WHERE id = ?`, id))
+	o, err := scanOperation(d.reader.QueryRowContext(ctx, `SELECT `+operationColumns+` FROM operations WHERE id = ?`, id))
 	if err != nil {
 		return store.Operation{}, notFound(err, "operation "+id)
 	}
@@ -465,7 +465,7 @@ func (d *DB) Operation(ctx context.Context, id string) (store.Operation, error) 
 }
 
 func (d *DB) OperationByKey(ctx context.Context, key string) (store.Operation, error) {
-	o, err := scanOperation(d.db.QueryRowContext(ctx, `SELECT `+operationColumns+` FROM operations WHERE key = ?`, key))
+	o, err := scanOperation(d.reader.QueryRowContext(ctx, `SELECT `+operationColumns+` FROM operations WHERE key = ?`, key))
 	if err != nil {
 		return store.Operation{}, notFound(err, "the operation of key "+key)
 	}
@@ -473,7 +473,7 @@ func (d *DB) OperationByKey(ctx context.Context, key string) (store.Operation, e
 }
 
 func (d *DB) OpenOperations(ctx context.Context) ([]store.Operation, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT `+operationColumns+` FROM operations
+	rows, err := d.reader.QueryContext(ctx, `SELECT `+operationColumns+` FROM operations
 		WHERE state IN ('typing', 'sent', 'starting', 'waiting', 'saving', 'ending') ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("load the open operations: %w", err)
@@ -526,7 +526,7 @@ func (d *DB) HostedIn(ctx context.Context, dir string) ([]store.Hosted, error) {
 
 // hosted runs query and scans its hosted runs; what names the read.
 func (d *DB) hosted(ctx context.Context, what, query string, args ...any) ([]store.Hosted, error) {
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := d.reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -546,7 +546,7 @@ func (d *DB) hosted(ctx context.Context, what, query string, args ...any) ([]sto
 }
 
 func (d *DB) LastHosted(ctx context.Context, agentID string) (store.Hosted, error) {
-	h, err := scanHosted(d.db.QueryRowContext(ctx, `SELECT `+hostedColumns+` FROM hosted
+	h, err := scanHosted(d.reader.QueryRowContext(ctx, `SELECT `+hostedColumns+` FROM hosted
 		WHERE agent_id = ? ORDER BY created_at DESC, run_id DESC LIMIT 1`, agentID))
 	if err != nil {
 		return store.Hosted{}, notFound(err, "the hosted runs of "+agentID)
@@ -561,7 +561,7 @@ func (d *DB) SkippedHosted(ctx context.Context) ([]string, error) {
 }
 
 func (d *DB) HostLogs(ctx context.Context) ([]store.HostLog, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT host, node, epoch, seq, at FROM host_logs ORDER BY host`)
+	rows, err := d.reader.QueryContext(ctx, `SELECT host, node, epoch, seq, at FROM host_logs ORDER BY host`)
 	if err != nil {
 		return nil, fmt.Errorf("read the hosts' logs: %w", err)
 	}
@@ -600,6 +600,7 @@ func (d *DB) write(ctx context.Context, fn func(txn) error) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit a write: %w", err)
 	}
+	d.writeGen.Add(1)
 	return nil
 }
 

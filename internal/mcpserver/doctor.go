@@ -84,7 +84,11 @@ func (t tools) doctor(ctx context.Context, in doctorIn) (string, doctorOut, erro
 	for i, f := range out.Findings {
 		out.Findings[i] = findingOut{Verdict: clean(f.Verdict), Topic: clean(f.Topic), Text: s.scrub(f.Text)}
 	}
-	if err := fit(&out, maxDoctorAnswer, out.drop); err != nil {
+	origFindings, origMore := out.Findings, out.More
+	if err := fitIndex(&out, maxDoctorAnswer, len(origFindings), func(keep int) {
+		out.Findings = origFindings[:keep]
+		out.More = origMore + (len(origFindings) - keep)
+	}); err != nil {
 		return "", doctorOut{}, err
 	}
 	return t.doctorText(out), out, nil

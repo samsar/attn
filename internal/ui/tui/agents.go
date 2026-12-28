@@ -129,9 +129,10 @@ func (m Model) noAgents(s search, none, starts string) string {
 // TITLE, FOLDER and HOST sort A to Z first; SINCE, AGE and CONTEXT the
 // longest, oldest and fullest first, a context attn can't tell last.
 func (m Model) agentsTable(rows []model.Agent, host bool) table[model.Agent] {
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	st := m.pal.styles()
+	text := st.text
+	subtle := st.subtle
+	faint := st.faint
 	hostOf := func(a model.Agent) string { return cmp.Or(a.Host, model.HostLocal) }
 	cols := []column[model.Agent]{
 		{header: "TITLE", width: flexFrom(minAgentText), zen: true, name: true, cell: func(a model.Agent) string { return text.Render(a.Title) },
@@ -184,8 +185,30 @@ func (m Model) agentsTable(rows []model.Agent, host bool) table[model.Agent] {
 	}
 }
 
-// foldCompare orders a and b as words, whatever their case.
-func foldCompare(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }
+// foldCompare orders a and b as words, whatever their case, without allocating
+// on ASCII strings.
+func foldCompare(a, b string) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		ca, cb := a[i], b[i]
+		if ca >= 0x80 || cb >= 0x80 {
+			return strings.Compare(strings.ToLower(a[i:]), strings.ToLower(b[i:]))
+		}
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			if ca < cb {
+				return -1
+			}
+			return 1
+		}
+	}
+	return cmp.Compare(len(a), len(b))
+}
 
 // sorts are the bindings that sort a table of agents, in the order the
 // palette lists them; sort_off puts it back in attention order.

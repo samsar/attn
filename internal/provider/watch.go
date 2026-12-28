@@ -553,13 +553,26 @@ func (w *Watcher) heard(ctx context.Context, p *watched, r *round, machines []Ma
 // account's; any other's never are, so lists through another account's key
 // count for nothing however many come.
 func (r *round) sameAccount(p *watched, machines []Machine, byID map[string]Machine) bool {
+	const maxListedMachines = 512
 	held := slices.ContainsFunc(p.hosts, func(b binding) bool {
 		_, ok := byID[b.machine]
 		return ok
 	})
 	anchored := held || slices.ContainsFunc(machines, func(m Machine) bool { return m.Ours || r.listed[m.ID] })
 	if anchored {
+		if len(r.listed)+len(machines) > maxListedMachines {
+			rebuilt := make(map[string]bool, len(machines)+len(p.hosts))
+			for _, b := range p.hosts {
+				if r.listed[b.machine] {
+					rebuilt[b.machine] = true
+				}
+			}
+			r.listed = rebuilt
+		}
 		for _, m := range machines {
+			if len(r.listed) >= maxListedMachines {
+				break
+			}
 			r.listed[m.ID] = true
 		}
 	}

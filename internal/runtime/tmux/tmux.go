@@ -120,10 +120,21 @@ type Server struct {
 	// server runs, which tmux starts it, and its record stay in agreement.
 	mu sync.Mutex
 	// verifyMu guards verified, the recorded binary whose -V attn checked,
-	// so the check isn't run on every client command.
-	verifyMu sync.Mutex
-	verified string
+	// and fallbackPath/fallbackAt when the recorded binary is gone.
+	verifyMu     sync.Mutex
+	verified     string
+	fallbackPath string
+	fallbackAt   time.Time
 }
+
+// fallbackBinaryTTL bounds how long a fallback tmux binary discovery is cached
+// when the recorded binary is missing.
+const fallbackBinaryTTL = 30 * time.Second
+
+// clientsSep separates list-sessions output from list-clients output in
+// ListWithClients. It does not start with '-' (so tmux won't parse it as a
+// flag) and cannot appear in sessionFormat (4 space-separated tokens).
+const clientsSep = "ATTN_CLIENTS"
 
 // New returns the server kept in dir, which needn't exist yet.
 func New(dir string, opts Options) *Server {
@@ -377,27 +388,50 @@ const (
 // server started by an older attn doesn't end with its last run and make
 // an exited agent look lost with its server.
 func (s *Server) List(ctx context.Context) (Listing, error) {
+	l, _, err := s.list(ctx, false)
+	return l, err
+}
+
+// ListWithClients returns the same Listing as List together with the attached
+// clients (same as Clients) in a single tmux invocation.
+func (s *Server) ListWithClients(ctx context.Context) (Listing, []Viewer, error) {
+	return s.list(ctx, true)
+}
+
+func (s *Server) list(ctx context.Context, withClients bool) (Listing, []Viewer, error) {
 	if !s.alive(ctx) {
-		return Listing{}, noServer(ctx)
+		return Listing{}, nil, noServer(ctx)
 	}
 	c, err := s.client(ctx)
 	if err != nil {
-		return Listing{}, err
+		return Listing{}, nil, err
 	}
-	out, err := s.tmux(ctx, c.Path, "set-option", "-s", "exit-empty", "off", ";",
-		"display-message", "-p", serverFormat, ";", "list-sessions", "-F", sessionFormat)
+	args := []string{"set-option", "-s", "exit-empty", "off", ";",
+		"display-message", "-p", serverFormat, ";", "list-sessions", "-F", sessionFormat}
+	if withClients {
+		args = append(args, ";", "display-message", "-p", clientsSep, ";", "list-clients", "-F", viewerFormat)
+	}
+	out, err := s.tmux(ctx, c.Path, args...)
 	switch {
 	case err != nil && !s.alive(ctx):
-		return Listing{}, noServer(ctx) // it ended while we asked
+		return Listing{}, nil, noServer(ctx) // it ended while we asked
 	case err != nil:
-		return Listing{}, fmt.Errorf("list attn's tmux: %w", err)
+		return Listing{}, nil, fmt.Errorf("list attn's tmux: %w", err)
 	}
-	server, sessions, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	server, rest, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
 	l, err := listingOf(server)
 	if err != nil {
-		return Listing{}, err
+		return Listing{}, nil, err
 	}
 	l.Client = c
+	sessions, clientsOut := rest, ""
+	if withClients {
+		if before, after, ok := strings.Cut(rest, clientsSep+"\n"); ok {
+			sessions, clientsOut = before, after
+		} else if before, ok := strings.CutSuffix(rest, clientsSep); ok {
+			sessions = before
+		}
+	}
 	for line := range strings.SplitSeq(sessions, "\n") {
 		f := strings.Split(line, " ")
 		if len(f) != 4 || f[1] != f[0] {
@@ -409,7 +443,11 @@ func (s *Server) List(ctx context.Context) (Listing, error) {
 		}
 		l.Sessions = append(l.Sessions, Session{ID: f[0], PID: pid, Attached: f[3] != "0"})
 	}
-	return l, nil
+	var viewers []Viewer
+	if withClients && clientsOut != "" {
+		viewers = viewersIn([]byte(clientsOut))
+	}
+	return l, viewers, nil
 }
 
 // listingOf parses a line in serverFormat.
@@ -944,10 +982,21 @@ func (s *Server) client(ctx context.Context) (Client, error) {
 	if recorded != "" && s.opts.Verify(ctx, recorded) {
 		return Client{Path: recorded}, nil
 	}
+	s.verifyMu.Lock()
+	fb, at := s.fallbackPath, s.fallbackAt
+	s.verifyMu.Unlock()
+	if fb != "" && time.Since(at) < fallbackBinaryTTL {
+		if _, err := os.Stat(fb); err == nil {
+			return Client{Path: fb, Gone: recorded}, nil
+		}
+	}
 	found, err := s.Find(ctx)
 	if err != nil {
 		return Client{}, err
 	}
+	s.verifyMu.Lock()
+	s.fallbackPath, s.fallbackAt = found.Path, time.Now()
+	s.verifyMu.Unlock()
 	return Client{Path: found.Path, Gone: recorded}, nil
 }
 

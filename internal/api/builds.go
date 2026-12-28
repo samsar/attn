@@ -10,6 +10,7 @@ import (
 
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Client builds. Every attn client sends X-Attn-Build beside its User-Agent.
@@ -59,8 +60,9 @@ type heardBuild struct {
 // the builds logged; full once those reach clientBuildsKept. Safe for
 // concurrent use.
 type clientBuilds struct {
-	own model.Build
-	log *slog.Logger
+	own       model.Build
+	ownHeader string
+	log       *slog.Logger
 
 	mu     sync.Mutex
 	kept   map[clientKey]heardBuild
@@ -69,14 +71,25 @@ type clientBuilds struct {
 }
 
 func newClientBuilds(own model.Build, log *slog.Logger) *clientBuilds {
-	return &clientBuilds{own: own, log: log, kept: map[clientKey]heardBuild{}, logged: map[buildKey]bool{}}
+	var ownHeader string
+	if h := own.Header(); func() bool { _, err := model.ParseBuild(h); return err == nil }() {
+		ownHeader = h
+	}
+	return &clientBuilds{own: own, ownHeader: ownHeader, log: log, kept: map[clientKey]heardBuild{}, logged: map[buildKey]bool{}}
+}
+
+// needsCheck reports whether header may represent a build other than the
+// daemon's own. The common case (same build or empty) avoids ParseBuild and
+// middleware string allocations entirely.
+func (c *clientBuilds) needsCheck(header string) bool {
+	return header != "" && header != c.ownHeader
 }
 
 // heard records a request from client, acting for actor, whose header named
 // its build: kept and logged once if the build isn't the daemon's and there
 // is room; ignored if the header is empty or malformed.
 func (c *clientBuilds) heard(header, client, actor string, now time.Time) {
-	if header == "" {
+	if !c.needsCheck(header) {
 		return
 	}
 	b, err := model.ParseBuild(header)
@@ -94,7 +107,7 @@ func (c *clientBuilds) heard(header, client, actor string, now time.Time) {
 	case c.logged[key.build]:
 	case len(c.logged) < clientBuildsKept:
 		c.logged[key.build] = true
-		c.log.Info("a client of another build than the daemon's asks it", "client", client, "actor", actor, "version", b.Version)
+		c.log.Info("a client of another build than the daemon's asks it", "client", textutil.LogValue(client), "actor", textutil.LogValue(actor), "version", textutil.LogValue(b.Version))
 	case !c.full:
 		c.full = true
 		c.log.Info("clients of more builds than the daemon logs ask it: it logs no more of them", "logged", clientBuildsKept)

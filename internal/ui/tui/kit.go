@@ -10,36 +10,66 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+// blankSpaces provides zero-allocation space padding up to 256 cells.
+var blankSpaces = strings.Repeat(" ", 256)
+
+func spaces(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n <= len(blankSpaces) {
+		return blankSpaces[:n]
+	}
+	return strings.Repeat(" ", n)
+}
+
 // fit truncates or pads s to exactly w cells.
 func fit(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) > w {
-		s = ansi.Truncate(s, w, "…")
+	sw := lipgloss.Width(s)
+	if sw == w {
+		return s
 	}
-	if n := w - lipgloss.Width(s); n > 0 {
-		s += strings.Repeat(" ", n)
+	if sw > w {
+		s = ansi.Truncate(s, w, "…")
+		sw = lipgloss.Width(s)
+	}
+	if n := w - sw; n > 0 {
+		return s + spaces(n)
 	}
 	return s
 }
 
 // fitRight is s in exactly w cells, right-aligned like a number column.
 func fitRight(s string, w int) string {
-	if n := w - lipgloss.Width(s); n > 0 {
-		return strings.Repeat(" ", n) + s
+	if w <= 0 {
+		return ""
 	}
-	return fit(s, w)
+	sw := lipgloss.Width(s)
+	if sw == w {
+		return s
+	}
+	if sw < w {
+		return spaces(w-sw) + s
+	}
+	s = ansi.Truncate(s, w, "…")
+	if n := w - lipgloss.Width(s); n > 0 {
+		return s + spaces(n)
+	}
+	return s
 }
 
 // spread puts left and right on one line of w cells, cutting left if they
 // don't fit.
 func spread(left, right string, w int) string {
-	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+	lw, rw := lipgloss.Width(left), lipgloss.Width(right)
+	gap := w - lw - rw
 	if gap < 1 {
-		return fit(left, w-lipgloss.Width(right)-1) + " " + right
+		return fit(left, w-rw-1) + " " + right
 	}
-	return left + strings.Repeat(" ", gap) + right
+	return left + spaces(gap) + right
 }
 
 // block pads or clips a multi-line string to exactly w×h.
@@ -54,8 +84,9 @@ func block(s string, w, h int) string {
 	for i := range lines {
 		lines[i] = fit(lines[i], w)
 	}
+	blank := spaces(w)
 	for len(lines) < h {
-		lines = append(lines, strings.Repeat(" ", w))
+		lines = append(lines, blank)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -64,8 +95,16 @@ func block(s string, w, h int) string {
 // every SGR reset so inner styles don't punch holes, and pads it to w
 // cells.
 func withBg(s string, w int, bg color.Color) string {
-	s = fit(s, w)
 	seq, _, _ := strings.Cut(lipgloss.NewStyle().Background(bg).Render("x"), "x")
+	return withBgSeq(s, w, seq)
+}
+
+func (p palette) withBg(s string, w int, bg color.Color) string {
+	return withBgSeq(s, w, p.bgSeq(bg))
+}
+
+func withBgSeq(s string, w int, seq string) string {
+	s = fit(s, w)
 	return seq + strings.ReplaceAll(s, "\x1b[m", "\x1b[m"+seq) + "\x1b[m"
 }
 
@@ -83,15 +122,16 @@ func (p palette) outlinePill(text string, fg color.Color) string {
 // below 24 rows where the rule doesn't show it (Model.barLeft): earlier
 // levels in key-cap gray, the current one in the accent.
 func (p palette) crumbs(levels ...string) string {
-	past := lipgloss.NewStyle().Foreground(p.subtle).Background(p.keyBg).Padding(0, 1)
+	st := p.styles()
 	chips := make([]string, len(levels))
 	for i, level := range levels {
-		chips[i] = past.Render(level)
 		if i == len(levels)-1 {
 			chips[i] = p.pill(level, p.accent)
+		} else {
+			chips[i] = st.crumbPast.Render(level)
 		}
 	}
-	return strings.Join(chips, lipgloss.NewStyle().Foreground(p.faint).Render(" › "))
+	return strings.Join(chips, st.faintSep)
 }
 
 // path is where you are as the rule shows it (Model.pathRule), in room
@@ -102,23 +142,22 @@ func (p palette) path(room int, levels ...string) string {
 	if len(levels) == 0 || room <= 0 {
 		return ""
 	}
-	past := lipgloss.NewStyle().Foreground(p.subtle)
-	here := lipgloss.NewStyle().Foreground(p.accent).Bold(true)
-	sep := lipgloss.NewStyle().Foreground(p.faint).Render(" › ")
+	st := p.styles()
 	last := len(levels) - 1
+	hereRendered := st.accentBold.Render(levels[last])
 	for from := range levels {
 		var words []string
 		if from > 0 {
-			words = append(words, past.Render("…"))
+			words = append(words, st.subtle.Render("…"))
 		}
 		for _, level := range levels[from:last] {
-			words = append(words, past.Render(level))
+			words = append(words, st.subtle.Render(level))
 		}
-		if s := strings.Join(append(words, here.Render(levels[last])), sep); lipgloss.Width(s) <= room {
+		if s := strings.Join(append(words, hereRendered), st.faintSep); lipgloss.Width(s) <= room {
 			return s
 		}
 	}
-	return here.Render(ansi.Truncate(levels[last], room, "…"))
+	return st.accentBold.Render(ansi.Truncate(levels[last], room, "…"))
 }
 
 // views names the top-level views as the rule does at one of them
@@ -127,30 +166,36 @@ func (p palette) path(room int, levels ...string) string {
 // shown, bold in the accent, as path has it, the others faint, two cells
 // apart.
 func (p palette) views(here string, names, caps []string) string {
-	faint := lipgloss.NewStyle().Foreground(p.faint)
-	lit := lipgloss.NewStyle().Foreground(p.accent).Bold(true)
+	st := p.styles()
 	words := make([]string, len(names))
 	for i, name := range names {
-		words[i] = faint.Render(name)
 		if name == here {
-			words[i] = lit.Render(name)
+			words[i] = st.accentBold.Render(name)
+		} else {
+			words[i] = st.faint.Render(name)
 		}
 		if caps[i] != "" {
-			words[i] = faint.Render(caps[i]) + " " + words[i]
+			words[i] = st.faint.Render(caps[i]) + " " + words[i]
 		}
 	}
 	return strings.Join(words, "  ")
+}
+
+// keyHint renders one key/label pair as a key cap and optional subtle label.
+func (p palette) keyHint(key, label string) string {
+	st := p.styles()
+	part := st.keyCap.Render(key)
+	if label != "" {
+		part += " " + st.subtle.Render(label)
+	}
+	return part
 }
 
 // keyHints renders key/label pairs as key caps, a key with no label alone.
 func (p palette) keyHints(pairs ...string) string {
 	parts := make([]string, 0, len(pairs)/2)
 	for i := 0; i+1 < len(pairs); i += 2 {
-		part := lipgloss.NewStyle().Foreground(p.strong).Background(p.keyBg).Bold(true).Padding(0, 1).Render(pairs[i])
-		if label := pairs[i+1]; label != "" {
-			part += " " + lipgloss.NewStyle().Foreground(p.subtle).Render(label)
-		}
-		parts = append(parts, part)
+		parts = append(parts, p.keyHint(pairs[i], pairs[i+1]))
 	}
 	return strings.Join(parts, "  ")
 }

@@ -467,3 +467,23 @@ func mcpExchanges(t *testing.T) []exchange {
 	add(http.MethodPost, call, f.callOf(t, "", "board", `{"search":"`+strings.Repeat("x", maxToolArgs)+`"}`)) // 413
 	return out
 }
+
+func TestJSONContentLengthAndMCPWaitingCap(t *testing.T) {
+	f := newFixture(t, nil)
+	rec := f.do(t, http.MethodGet, "/v1/healthz", nil)
+	if got, want := rec.Header().Get("Content-Length"), strconv.Itoa(rec.Body.Len()); got != want {
+		t.Errorf("healthz Content-Length = %q, want %q", got, want)
+	}
+	prob := f.do(t, http.MethodGet, "/v1/mcp/tools", nil) // 409 problem
+	if got, want := prob.Header().Get("Content-Length"), strconv.Itoa(prob.Body.Len()); got != want {
+		t.Errorf("problem Content-Length = %q, want %q", got, want)
+	}
+	l, _ := toolsOf(t, f.do(t, http.MethodGet, "/v1/mcp/tools", relayAs("")))
+	f.srv.mcp.waiting.Store(maxMCPWaiting)
+	defer f.srv.mcp.waiting.Store(0)
+	capped := f.do(t, http.MethodGet, "/v1/mcp/tools?after="+l.Fingerprint, relayAs(""))
+	p := decode[model.Problem](t, capped, "application/problem+json")
+	if capped.Code != http.StatusServiceUnavailable || p.Type != problemTooManyWaiting || capped.Header().Get("Retry-After") != "2" {
+		t.Errorf("waiting cap: status %d, type %q, Retry-After %q", capped.Code, p.Type, capped.Header().Get("Retry-After"))
+	}
+}

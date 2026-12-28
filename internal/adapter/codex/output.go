@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ func (r *Reader) output(ctx context.Context, q node.TranscriptQuery, from cursor
 	}
 	end := len(lines)
 	begin := max(end-limit, 0)
-	place := int(min(from.offset, int64(end)))
+	place := boundedInt(from.offset, end)
 	var w window
 	switch {
 	case q.Before != "":
@@ -35,7 +36,7 @@ func (r *Reader) output(ctx context.Context, q node.TranscriptQuery, from cursor
 	case q.After != "":
 		begin, end = place, min(place+limit, end)
 	case q.At != "" && at < int64(end):
-		begin = max(int(at)-limit/2, 0)
+		begin = max(boundedInt(at, end)-limit/2, 0)
 		end = min(begin+limit, end)
 	case q.At != "":
 		w.reset = true
@@ -53,6 +54,22 @@ func (r *Reader) output(ctx context.Context, q node.TranscriptQuery, from cursor
 		w.records = append(w.records, outputRecord(i, lines[i]))
 	}
 	return w, nil
+}
+
+// boundedInt converts n to int clamped to [0, hi], checking math.MaxInt
+// explicitly so narrowing from int64 cannot overflow on 32-bit targets.
+func boundedInt(n int64, hi int) int {
+	if n <= 0 || hi <= 0 {
+		return 0
+	}
+	if n > math.MaxInt {
+		return hi
+	}
+	v := int(n)
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 // outputRecord is line i of an output.

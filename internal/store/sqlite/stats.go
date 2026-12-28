@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/store"
 )
 
@@ -17,14 +19,102 @@ import (
 // this month with the same month last year.
 const statsRetention = 400 * 24 * time.Hour
 
+// StatsAgents returns the minimal agent metadata needed by stats queries in
+// one scan, avoiding Followed + Archived's correlated run and card queries.
+func (d *DB) StatsAgents(ctx context.Context) ([]store.StatsAgent, error) {
+	const what = "load the agents for stats"
+	rows, err := d.reader.QueryContext(ctx, `SELECT a.id, COALESCE(NULLIF(t.value, ''), a.title), a.cwd, a.harness, a.host, a.intent
+		FROM agents a LEFT JOIN card_fields t ON t.agent_id = a.id AND t.field = 'title'`)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer rows.Close()
+	var out []store.StatsAgent
+	for rows.Next() {
+		var (
+			a      store.StatsAgent
+			intent string
+		)
+		if err := rows.Scan(&a.ID, &a.Title, &a.Cwd, &a.Harness, &a.Host, &intent); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		a.Intent = model.Intent(intent)
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return out, nil
+}
+
 func (d *DB) EventsSince(ctx context.Context, since time.Time) ([]store.Event, error) {
 	return d.events(ctx, "load the events to count", `SELECT seq, at, source, type, agent_id, session_id, payload FROM events
 		WHERE at >= ? ORDER BY seq`, ms(since))
 }
 
+// EventsForWindow loads all events with at >= from together with only the
+// pre-window state-affecting events for agents that can affect [from, ...):
+// agents with an event at or after from, or agents whose current state is not
+// already archived (done, dropped, or cleanly ended on purpose before from).
+// hasAny reports whether the events table holds any event at all.
+func (d *DB) EventsForWindow(ctx context.Context, from time.Time) ([]store.Event, bool, error) {
+	if from.IsZero() {
+		events, err := d.EventsSince(ctx, time.Time{})
+		return events, len(events) > 0, err
+	}
+	cutoff := ms(from)
+	var hasPrior bool
+	if err := d.reader.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE at < ?)`, cutoff).Scan(&hasPrior); err != nil {
+		return nil, false, fmt.Errorf("check prior events: %w", err)
+	}
+	if !hasPrior {
+		events, err := d.EventsSince(ctx, from)
+		return events, len(events) > 0, err
+	}
+	events, err := d.events(ctx, "load the events to count", `
+		WITH
+		window_agents AS (
+			SELECT DISTINCT agent_id FROM events WHERE at >= ?1
+		),
+		carry_agents AS (
+			SELECT agent_id FROM window_agents
+			UNION
+			SELECT a.id FROM agents a
+			WHERE a.intent NOT IN ('done', 'dropped')
+				AND EXISTS (SELECT 1 FROM events e WHERE e.agent_id = a.id AND e.at < ?1)
+				AND NOT (
+					a.intent = 'active'
+					AND EXISTS (
+						SELECT 1 FROM events last_e
+						WHERE last_e.agent_id = a.id AND last_e.at < ?1
+							AND last_e.seq = (SELECT MAX(e2.seq) FROM events e2 WHERE e2.agent_id = a.id AND e2.at < ?1)
+							AND last_e.type = 'run.ended'
+							AND json_extract(last_e.payload, '$.exit') = 'on_purpose'
+							AND COALESCE(json_extract(last_e.payload, '$.pane'), 0) = 0
+							AND COALESCE(json_extract(last_e.payload, '$.restart'), 0) = 0
+							AND COALESCE(json_extract(last_e.payload, '$.move'), 0) = 0
+					)
+				)
+		)
+		SELECT seq, at, source, type, agent_id, session_id, payload FROM events
+		WHERE at >= ?1
+		UNION ALL
+		SELECT e.seq, e.at, e.source, e.type, e.agent_id, e.session_id, e.payload
+		FROM carry_agents ca
+		JOIN events e ON e.agent_id = ca.agent_id
+		WHERE e.at < ?1
+			AND (e.type IN ('agent.adopted', 'activity', 'run.started', 'run.ended', 'intent', 'resume.failed')
+				OR (e.type = 'seen' AND e.source = 'you'))
+		ORDER BY seq`, cutoff)
+	if err != nil {
+		return nil, false, err
+	}
+	return events, hasPrior || len(events) > 0, nil
+}
+
 func (d *DB) AgentDays(ctx context.Context, from, to string) ([]store.AgentDay, error) {
 	const what = "load the days rolled up"
-	rows, err := d.db.QueryContext(ctx, `SELECT day, agent_id, metric, value FROM agent_days
+	rows, err := d.reader.QueryContext(ctx, `SELECT day, agent_id, metric, value FROM agent_days
 		WHERE day BETWEEN ? AND ? ORDER BY day, agent_id, metric`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -72,7 +162,7 @@ func (d *DB) RollUp(ctx context.Context, day string, rows []store.AgentDay, at t
 
 func (d *DB) Tokens(ctx context.Context, from, to string) ([]store.Tokens, error) {
 	const what = "load the tokens"
-	rows, err := d.db.QueryContext(ctx, `SELECT session_id, day, model, subagents, responses, input, cache_write, cache_read, output
+	rows, err := d.reader.QueryContext(ctx, `SELECT session_id, day, model, subagents, responses, input, cache_write, cache_read, output
 		FROM tokens WHERE day BETWEEN ? AND ? ORDER BY day, session_id, model, subagents`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -98,7 +188,7 @@ func (d *DB) ClaudeTotals(ctx context.Context, sessions []string) ([]store.Claud
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT session_id, process, cost_usd, input, cache_write, cache_read, output,
+	rows, err := d.reader.QueryContext(ctx, `SELECT session_id, process, cost_usd, input, cache_write, cache_read, output,
 		lines_added, lines_removed, api_ms, duration_ms, read_at FROM claude_totals
 		WHERE session_id IN (SELECT value FROM json_each(?)) ORDER BY session_id, process`, string(ids))
 	if err != nil {
@@ -126,7 +216,7 @@ func (d *DB) ClaudeTotals(ctx context.Context, sessions []string) ([]store.Claud
 
 func (d *DB) UsageSamples(ctx context.Context, from, to time.Time) ([]store.UsageSample, error) {
 	const what = "load the usage samples"
-	rows, err := d.db.QueryContext(ctx, `SELECT host, harness, config_dir, limit_id, window, minutes, reported_at, used_percent, resets_at
+	rows, err := d.reader.QueryContext(ctx, `SELECT host, harness, config_dir, limit_id, window, minutes, reported_at, used_percent, resets_at
 		FROM usage_samples WHERE reported_at >= ? AND reported_at < ? ORDER BY reported_at, window, host, harness, config_dir, limit_id`, ms(from), ms(to))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -156,7 +246,7 @@ func (d *DB) UsageSamples(ctx context.Context, from, to time.Time) ([]store.Usag
 
 func (d *DB) ConversationAgents(ctx context.Context) (map[string]string, error) {
 	const what = "load the conversations' agents"
-	rows, err := d.db.QueryContext(ctx, `SELECT session_id, agent_id FROM conversations`)
+	rows, err := d.reader.QueryContext(ctx, `SELECT session_id, agent_id FROM conversations`)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -175,9 +265,54 @@ func (d *DB) ConversationAgents(ctx context.Context) (map[string]string, error) 
 	return out, nil
 }
 
+// ConversationAgentsOf returns session_id -> agent_id for only the requested
+// sessions using indexed primary-key lookups instead of scanning all rows.
+func (d *DB) ConversationAgentsOf(ctx context.Context, sessions []string) (map[string]string, error) {
+	const (
+		what      = "load the conversations' agents"
+		chunkSize = 500
+	)
+	out := make(map[string]string, len(sessions))
+	if len(sessions) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(sessions); start += chunkSize {
+		chunk := sessions[start:min(start+chunkSize, len(sessions))]
+		args := make([]any, len(chunk))
+		var b strings.Builder
+		b.WriteString(`SELECT session_id, agent_id FROM conversations WHERE session_id IN (`)
+		for i, s := range chunk {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteByte('?')
+			args[i] = s
+		}
+		b.WriteByte(')')
+		rows, err := d.reader.QueryContext(ctx, b.String(), args...)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		for rows.Next() {
+			var session, agent string
+			if err := rows.Scan(&session, &agent); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("%s: %w", what, err)
+			}
+			out[session] = agent
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 func (d *DB) TokenConversations(ctx context.Context, host string) ([]store.TokenConversation, error) {
 	const what = "load the conversations to read tokens of"
-	rows, err := d.db.QueryContext(ctx, `SELECT c.session_id, a.id, a.harness, a.cwd FROM conversations c
+	rows, err := d.reader.QueryContext(ctx, `SELECT c.session_id, a.id, a.harness, a.cwd FROM conversations c
 		JOIN agents a ON a.id = c.agent_id WHERE a.host = ? ORDER BY c.started_at, c.session_id`, host)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
@@ -199,7 +334,7 @@ func (d *DB) TokenConversations(ctx context.Context, host string) ([]store.Token
 
 func (d *DB) TokenSessions(ctx context.Context) ([]string, error) {
 	const what = "load the conversations whose tokens attn keeps"
-	rows, err := d.db.QueryContext(ctx, `SELECT DISTINCT session_id FROM tokens ORDER BY session_id`)
+	rows, err := d.reader.QueryContext(ctx, `SELECT DISTINCT session_id FROM tokens ORDER BY session_id`)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -220,7 +355,7 @@ func (d *DB) TokenSessions(ctx context.Context) ([]string, error) {
 
 func (d *DB) TranscriptReads(ctx context.Context) ([]store.TranscriptRead, error) {
 	const what = "load where the token reader is"
-	rows, err := d.db.QueryContext(ctx, `SELECT path, session_id, subagents, device, inode, offset, last_response, last_output, skipped_lines
+	rows, err := d.reader.QueryContext(ctx, `SELECT path, session_id, subagents, device, inode, offset, last_response, last_output, skipped_lines
 		FROM transcript_reads ORDER BY session_id, path`)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)

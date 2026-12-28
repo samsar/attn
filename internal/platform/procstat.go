@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -54,62 +55,139 @@ const (
 	fieldCSTime  = 17
 	fieldThreads = 20
 	fieldStart   = 22
+	fieldRSS     = 24
 )
 
 // parseProcStat parses /proc/<pid>/stat: the pid, the name in
 // parentheses, then space-separated fields. The name may contain spaces
 // and parentheses, so the last ")" ends it.
 func parseProcStat(b []byte) (procStat, error) {
+	s, _, err := parseProcStatWithRSS(b)
+	return s, err
+}
+
+// parseProcStatWithRSS parses /proc/<pid>/stat and also returns its resident
+// set size in pages (field 24), scanning fields directly from b without
+// allocating a []string.
+func parseProcStatWithRSS(b []byte) (procStat, uint64, error) {
 	open, end := bytes.IndexByte(b, '('), bytes.LastIndexByte(b, ')')
 	if open < 0 || end < open {
-		return procStat{}, fmt.Errorf("a process's stat: %w", errNotProcFile)
+		return procStat{}, 0, fmt.Errorf("a process's stat: %w", errNotProcFile)
 	}
-	rest := strings.Fields(string(b[end+1:]))
-	if len(rest) < fieldStart-fieldState+1 {
-		return procStat{}, fmt.Errorf("a process's stat: %w", errNotProcFile)
-	}
-	field := func(n int) string { return rest[n-fieldState] }
 	var (
 		s    = procStat{Comm: string(b[open+1 : end])}
+		rss  uint64
 		errs []error
 	)
-	s.PID, errs = atoi(string(bytes.TrimSpace(b[:open])), errs)
-	s.PPID, errs = atoi(field(fieldPPID), errs)
-	s.PGID, errs = atoi(field(fieldPGID), errs)
-	s.TTY, errs = atoi(field(fieldTTY), errs)
-	s.TPGID, errs = atoi(field(fieldTPGID), errs)
-	for _, n := range []int{fieldUTime, fieldSTime, fieldCUTime, fieldCSTime} {
-		var ticks uint64
-		ticks, errs = atou(field(n), errs)
-		s.CPU += ticks
+	s.PID, errs = atoiBytes(bytes.TrimSpace(b[:open]), errs)
+
+	// Scan space-separated fields starting at fieldState (field 3).
+	rest := b[end+1:]
+	fieldNum := fieldState - 1
+	var stateByte byte
+	var threads int
+	i := 0
+	for i < len(rest) && fieldNum < fieldRSS {
+		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\n' || rest[i] == '\r') {
+			i++
+		}
+		if i >= len(rest) {
+			break
+		}
+		start := i
+		for i < len(rest) && rest[i] != ' ' && rest[i] != '\t' && rest[i] != '\n' && rest[i] != '\r' {
+			i++
+		}
+		fieldNum++
+		tok := rest[start:i]
+		switch fieldNum {
+		case fieldState:
+			if len(tok) == 1 {
+				stateByte = tok[0]
+			}
+		case fieldPPID:
+			s.PPID, errs = atoiBytes(tok, errs)
+		case fieldPGID:
+			s.PGID, errs = atoiBytes(tok, errs)
+		case fieldTTY:
+			s.TTY, errs = atoiBytes(tok, errs)
+		case fieldTPGID:
+			s.TPGID, errs = atoiBytes(tok, errs)
+		case fieldUTime, fieldSTime, fieldCUTime, fieldCSTime:
+			var ticks uint64
+			ticks, errs = atouBytes(tok, errs)
+			s.CPU += ticks
+		case fieldThreads:
+			threads, errs = atoiBytes(tok, errs)
+		case fieldStart:
+			s.Start, errs = atouBytes(tok, errs)
+		case fieldRSS:
+			if n, err := parseIntBytes(tok); err == nil && n > 0 {
+				rss = uint64(n)
+			}
+		}
 	}
-	s.Start, errs = atou(field(fieldStart), errs)
+	if fieldNum < fieldStart {
+		return procStat{}, 0, fmt.Errorf("a process's stat: %w", errNotProcFile)
+	}
 	// A live process reads as a zombie too once its first thread has ended, but
 	// with its other threads counted.
-	threads, errs := atoi(field(fieldThreads), errs)
-	s.Dead = field(fieldState) == "Z" && threads <= 1
+	s.Dead = stateByte == 'Z' && threads <= 1
 	if err := errors.Join(errs...); err != nil {
-		return procStat{}, fmt.Errorf("a process's stat: %w: %w", errNotProcFile, err)
+		return procStat{}, 0, fmt.Errorf("a process's stat: %w: %w", errNotProcFile, err)
 	}
-	return s, nil
+	return s, rss, nil
 }
 
-// atoi parses s, appending any error to errs.
-func atoi(s string, errs []error) (int, []error) {
-	n, err := strconv.Atoi(s)
+// atoiBytes parses an ASCII decimal int without allocating a string copy.
+func atoiBytes(b []byte, errs []error) (int, []error) {
+	n, err := parseIntBytes(b)
 	if err != nil {
 		errs = append(errs, err)
 	}
 	return n, errs
 }
 
-// atou parses s as a uint64, appending any error to errs.
-func atou(s string, errs []error) (uint64, []error) {
-	n, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		errs = append(errs, err)
+func parseIntBytes(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, strconv.ErrSyntax
 	}
-	return n, errs
+	neg := false
+	i := 0
+	if b[0] == '-' {
+		neg = true
+		i = 1
+		if i == len(b) {
+			return 0, strconv.ErrSyntax
+		}
+	}
+	var v uint64
+	for ; i < len(b); i++ {
+		c := b[i]
+		if c < '0' || c > '9' {
+			return 0, strconv.ErrSyntax
+		}
+		v = v*10 + uint64(c-'0')
+	}
+	if neg {
+		return -int(v), nil
+	}
+	return int(v), nil
+}
+
+// atouBytes parses an ASCII decimal uint64 without allocating a string copy.
+func atouBytes(b []byte, errs []error) (uint64, []error) {
+	if len(b) == 0 {
+		return 0, append(errs, strconv.ErrSyntax)
+	}
+	var v uint64
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0, append(errs, strconv.ErrSyntax)
+		}
+		v = v*10 + uint64(c-'0')
+	}
+	return v, errs
 }
 
 // proc converts s to a Proc for user uid and the given boot time. As on
@@ -207,7 +285,10 @@ func ptsName(dev int) string {
 // and stat(2): the minor's low byte, the major's 12 bits, then the minor's
 // other 12.
 func devNumbers(dev int) (major, minor uint32) {
-	d := uint32(dev) //nolint:gosec // G115: the kernel writes a device's number as a 32-bit int, whose bits are the encoding
+	if dev < 0 || int64(dev) > math.MaxUint32 {
+		return 0, 0
+	}
+	d := uint32(dev)
 	return d >> 8 & 0xfff, d&0xff | d>>12&0xfff00
 }
 

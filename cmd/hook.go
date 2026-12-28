@@ -82,6 +82,9 @@ that prints {}, which asks for nothing and decides nothing.`,
 
 // hookIntake is how attn hook takes one harness's hooks.
 type hookIntake struct {
+	// accept validates args and environment before walking process ancestry;
+	// nil accepts all args.
+	accept func(d deps, args []string) bool
 	// read reads the event a hook hands on, given what follows the harness's id
 	// on its command line; false for one attn doesn't take.
 	read func(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool)
@@ -116,11 +119,12 @@ type hookIntake struct {
 
 // hookIntakes are the harnesses whose hooks run attn hook, by id.
 var hookIntakes = map[string]hookIntake{
-	claude.ID:   {read: readClaudeHook},
-	opencode.ID: {read: readOpenCodeHook, report: opencode.IsReport},
-	codex.ID:    {read: readCodexHook},
+	claude.ID:   {accept: acceptClaudeHook, read: readClaudeHook},
+	opencode.ID: {accept: acceptOpenCodeHook, read: readOpenCodeHook, report: opencode.IsReport},
+	codex.ID:    {accept: acceptOneArg, read: readCodexHook},
 	antigravity.ID: {
-		read: readAntigravityHook, reply: "{}", budget: antigravityBudget,
+		accept: acceptOneArg,
+		read:   readAntigravityHook, reply: "{}", budget: antigravityBudget,
 		// Its headless copies (agy -p) and its shared server run the same hooks.
 		// Whether agy adopts orphans on Linux isn't known: a dead copy's hook would
 		// then count as that of the agent that ran it.
@@ -174,6 +178,9 @@ func (in hookIntake) hand(ctx context.Context, d deps, args []string, at time.Ti
 	if d.getenv("ATTN_INTERNAL") == "1" {
 		return errNotForAttn
 	}
+	if in.accept != nil && !in.accept(d, args) {
+		return errNotForAttn
+	}
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(in.budget, hookBudget))
 	defer cancel()
 	// Read the ancestry before the input: a process may exit as soon as it
@@ -194,7 +201,12 @@ func (in hookIntake) hand(ctx context.Context, d deps, args []string, at time.Ti
 	if err := h.Check(); err != nil {
 		return err // no attn home: attn isn't set up here
 	}
-	err = handTo(ctx, func(ctx context.Context) error { return d.newClient(h.Socket()).Hook(ctx, e) })
+	err = handTo(ctx, func(ctx context.Context) error {
+		if d.sendHook != nil {
+			return d.sendHook(ctx, h.Socket(), e)
+		}
+		return d.newClient(h.Socket()).Hook(ctx, e)
+	})
 	if err != nil {
 		err = handTo(ctx, func(ctx context.Context) error { return wire.Hook(ctx, h.NodeSocket(), e) })
 	}
@@ -214,6 +226,18 @@ func handTo(ctx context.Context, hand func(context.Context) error) error {
 	return hand(ctx)
 }
 
+func acceptClaudeHook(d deps, args []string) bool {
+	return len(args) == 1 && claude.ValidHookEvent(args[0]) && !claude.NonInteractive(d.getenv("CLAUDE_CODE_ENTRYPOINT"))
+}
+
+func acceptOpenCodeHook(_ deps, args []string) bool {
+	return len(args) == 1 && (args[0] == opencode.KindServer || args[0] == opencode.KindTabs || args[0] == opencode.KindEvent)
+}
+
+func acceptOneArg(_ deps, args []string) bool {
+	return len(args) == 1
+}
+
 // readClaudeHook reads the event Claude's hooks hand on as attn hook <event>,
 // its JSON on stdin. ok is false for an event Claude has none of, and in a
 // print or SDK session. Every event carries the tab its Claude runs in, as
@@ -221,12 +245,30 @@ func handTo(ctx context.Context, hand func(context.Context) error) error {
 // started since the run's last event learns it from the next one. The daemon
 // works out which app it is from the ancestry.
 func readClaudeHook(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool) {
-	if len(args) != 1 || !claude.ValidHookEvent(args[0]) || claude.NonInteractive(d.getenv("CLAUDE_CODE_ENTRYPOINT")) {
+	if !acceptClaudeHook(d, args) {
 		return model.HookEvent{}, false
 	}
-	e := claude.ReadHook(args[0], readInput(ctx, d.stdin, maxHookInput))
+	e := readClaudeInput(ctx, args[0], d.stdin, maxHookInput)
 	e.At, e.TerminalID = at, model.TerminalIDIn(d.getenv)
 	return e, true
+}
+
+// readClaudeInput streams a Claude hook payload directly from r without
+// buffering multi-megabyte tool outputs, draining any remainder so the
+// harness's write never fails.
+func readClaudeInput(ctx context.Context, event string, r io.Reader, limit int64) model.HookEvent {
+	done := make(chan model.HookEvent, 1)
+	go func() {
+		e := claude.ReadHookReader(event, io.LimitReader(r, limit))
+		_, _ = io.Copy(io.Discard, r)
+		done <- e
+	}()
+	select {
+	case e := <-done:
+		return e
+	case <-ctx.Done():
+		return model.HookEvent{V: model.HookEventVersion, Event: event}
+	}
 }
 
 // readOpenCodeHook reads the event attn's OpenCode plugin hands on as
@@ -315,14 +357,14 @@ func (in hookIntake) ancestry(d deps) []string {
 	if in.ranBy == nil {
 		return d.ancestry()
 	}
-	return hookRunner(hookWalk(os.Getppid(), platform.ProcInfo), in.ranBy)
+	return hookRunner(hookWalk(os.Getppid(), platform.ProcBasic), in.ranBy)
 }
 
 // hookAncestry is the run keys of this process's parent and grandparent;
 // one of them is the agent that ran the hook, unless it has exited or the
 // walk fails. The daemon then links the event by its session instead.
 func hookAncestry() []string {
-	walk := hookWalk(os.Getppid(), platform.ProcInfo)
+	walk := hookWalk(os.Getppid(), platform.ProcBasic)
 	keys := make([]string, 0, len(walk))
 	for _, p := range walk {
 		keys = append(keys, node.ProcessKey(p.PID, p.Start))

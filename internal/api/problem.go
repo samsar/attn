@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"strconv"
+	"time"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/textutil"
 )
 
 // Problem types, as RFC 7807 type URIs.
@@ -168,15 +171,30 @@ func writeTitled(w http.ResponseWriter, r *http.Request, status int, typ, title,
 		http.Error(w, detail, status)
 		return
 	}
+	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	writeWithDeadline(w, defaultWriteTimeout, status, body)
+}
+
+// writeWithDeadline writes status and body, setting a per-write deadline on
+// connections that support ResponseController and clearing it afterwards so
+// keep-alive connections are not affected.
+func writeWithDeadline(w http.ResponseWriter, timeout time.Duration, status int, body []byte) {
+	if timeout > 0 {
+		rc := http.NewResponseController(w)
+		if rc.SetWriteDeadline(time.Now().Add(timeout)) == nil {
+			defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+		}
+	}
 	w.WriteHeader(status)
-	_, _ = w.Write(append(body, '\n')) // fails only when the client has gone
+	_, _ = w.Write(body) // fails only when the client has gone
 }
 
 // serverError answers a 500 for err and logs it once with the request id
 // the client also gets, since the problem is all the client sees.
 func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) {
-	s.log.Error("request failed", "request_id", requestID(r.Context()), "method", r.Method, "path", r.URL.Path, "err", err)
+	s.log.Error("request failed", "request_id", textutil.LogValue(requestID(r.Context())), "method", textutil.LogValue(r.Method), "path", textutil.LogValue(r.URL.Path), "err", textutil.LogError(err))
 	writeProblem(w, r, http.StatusInternalServerError, problemInternal, err.Error())
 }
 
@@ -194,9 +212,20 @@ func (s *Server) writeJSONStatus(w http.ResponseWriter, r *http.Request, status 
 		s.serverError(w, r, fmt.Errorf("encode response: %w", err))
 		return
 	}
+	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(append(body, '\n')) // fails only when the client has gone
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	writeWithDeadline(w, s.opts.WriteTimeout, status, body)
+}
+
+// writeRawJSON writes an already-encoded JSON payload without re-marshaling it.
+func (s *Server) writeRawJSON(w http.ResponseWriter, status int, raw json.RawMessage) {
+	body := make([]byte, len(raw)+1)
+	copy(body, raw)
+	body[len(raw)] = '\n'
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	writeWithDeadline(w, s.opts.WriteTimeout, status, body)
 }
 
 type requestIDKey struct{}
@@ -241,8 +270,8 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 			if v == http.ErrAbortHandler { //nolint:errorlint // the sentinel is recovered as itself, never wrapped
 				panic(v)
 			}
-			s.log.Error("handler panicked", "request_id", requestID(r.Context()), "method", r.Method, "path", r.URL.Path,
-				"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
+			s.log.Error("handler panicked", "request_id", textutil.LogValue(requestID(r.Context())), "method", textutil.LogValue(r.Method), "path", textutil.LogValue(r.URL.Path),
+				"panic", textutil.LogValue(fmt.Sprint(v)), "stack", string(debug.Stack()))
 			writeProblem(w, r, http.StatusInternalServerError, problemInternal, "the daemon hit an internal error")
 		}()
 		next.ServeHTTP(w, r)

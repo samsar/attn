@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/samsar/attn/internal/chief"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -170,7 +172,8 @@ type Server struct {
 	background sync.WaitGroup
 	resumables struct {
 		sync.Mutex
-		m map[string]resumableRead
+		m      map[string]resumableRead
+		flight singleflight.Group
 	}
 	// misreads is when each failing read of the chief's records in attn.db
 	// was last logged (shift.go).
@@ -239,7 +242,7 @@ func (s *Server) Sync() {
 	if holds {
 		logs.Committed(s.opts.State.Positions())
 	}
-	if s.errands != nil {
+	if s.errands != nil && (changed || s.listed != was) {
 		s.errands.Kick()
 	}
 }

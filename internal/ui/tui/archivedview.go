@@ -77,27 +77,46 @@ func (m Model) archivedBody(w, h int) string {
 // the search couldn't read, and why a refresh failed.
 func (m Model) archivedTable() table[model.Agent] {
 	v := m.archived.list
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	held := slices.Concat(m.archived.all, v.Agents)
+	st := m.pal.styles()
+	text := st.text
+	subtle := st.subtle
+	var (
+		held     []model.Agent
+		measured []model.Agent
+	)
+	if m.archived.search.on() && len(m.archived.all) > 0 {
+		held = slices.Concat(m.archived.all, v.Agents)
+		measured = m.archived.all
+	} else {
+		held = v.Agents
+	}
 	w, _ := m.bodySize()
 	w -= 5 // the box's edges, the selection's bar and a cell each side
 	// beside is the cells the title and how it left have where nothing else shows.
 	beside := w - tableGap
 	how := func(a model.Agent) string { return howLeftIn(a, beside-minArchivedTitle, beside-minTitleByCommand) }
-	unexited := slices.DeleteFunc(slices.Clone(held), func(a model.Agent) bool { return a.Left == nil || a.Left.NotExited == nil })
-	title := min(minArchivedTitle, max(minTitleByCommand, beside-widestHow(unexited, how)))
+	unexitedW, allHowW := len(howLabel), len(howLabel)
+	for _, a := range held {
+		hw := lipgloss.Width(a.Display.Glyph) + 1 + lipgloss.Width(how(a))
+		if hw > allHowW {
+			allHowW = hw
+		}
+		if a.Left != nil && a.Left.NotExited != nil && hw > unexitedW {
+			unexitedW = hw
+		}
+	}
+	title := min(minArchivedTitle, max(minTitleByCommand, beside-unexitedW))
 	cols := []column[model.Agent]{
 		{header: titleLabel, width: flexFrom(title), zen: true, name: true, cell: func(a model.Agent) string {
 			return text.Render(ansi.Truncate(a.Title, maxTitleWidth, "…"))
 		}},
-		{header: howLabel, width: flexFrom(widestHow(held, how)), zen: true, cell: func(a model.Agent) string {
+		{header: howLabel, width: flexFrom(allHowW), zen: true, cell: func(a model.Agent) string {
 			return m.statusStyle(a.Display.Token).Render(a.Display.Glyph) + " " + subtle.Render(how(a))
 		}},
 		{header: folderLabel, width: fitUpTo(maxFolderWidth), zen: true, drop: 4, cell: func(a model.Agent) string { return subtle.Render(a.Folder) }},
 	}
 	card := func(header string, drop int, of func(model.Agent) string) {
-		if slices.ContainsFunc(held, func(a model.Agent) bool { return collapseSpaces(of(a)) != "" }) {
+		if slices.ContainsFunc(held, func(a model.Agent) bool { return strings.TrimSpace(of(a)) != "" }) {
 			cols = append(cols, column[model.Agent]{header: header, width: fitUpTo(maxCardTextWidth), zen: true, drop: drop, cell: func(a model.Agent) string {
 				return subtle.Render(collapseSpaces(of(a)))
 			}})
@@ -116,7 +135,7 @@ func (m Model) archivedTable() table[model.Agent] {
 		return subtle.Render(leftAgo(a, m.now))
 	}})
 	t := table[model.Agent]{
-		title: viewArchived, cols: cols, rows: v.Agents, measured: m.archived.all, zen: m.zen(), pal: m.pal,
+		title: viewArchived, cols: cols, rows: v.Agents, measured: measured, zen: m.zen(), pal: m.pal,
 		key:     func(a model.Agent) string { return a.ID },
 		counted: fmt.Sprintf("(%d)", v.Total),
 		empty:   m.nothingArchived(),
@@ -125,7 +144,7 @@ func (m Model) archivedTable() table[model.Agent] {
 		t.counted = fmt.Sprintf("(%d of %d)", v.Matching, v.Total)
 		t.empty = "nothing archived matches “" + m.archived.search.words() + "”"
 	}
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	faint := st.faint
 	if len(v.Agents) < v.Matching {
 		t.foot = append(t.foot, wrapped(faint, fmt.Sprintf("the %d most recent shown: / searches them all", len(v.Agents)), w)...)
 	}
@@ -133,19 +152,9 @@ func (m Model) archivedTable() table[model.Agent] {
 		t.foot = append(t.foot, wrapped(faint, v.Note, w)...)
 	}
 	if m.archived.err != "" {
-		t.foot = append(t.foot, wrapped(lipgloss.NewStyle().Foreground(m.pal.stuck), "attn couldn't refresh the archived agents: "+m.archived.err+"; they show as last read", w)...)
+		t.foot = append(t.foot, wrapped(st.stuck, "attn couldn't refresh the archived agents: "+m.archived.err+"; they show as last read", w)...)
 	}
 	return t
-}
-
-// widestHow is the widest how-it-left of agents, as how words it, its glyph
-// and space included: a column at least so wide shows each whole.
-func widestHow(agents []model.Agent, how func(model.Agent) string) int {
-	w := len(howLabel)
-	for _, a := range agents {
-		w = max(w, lipgloss.Width(a.Display.Glyph)+1+lipgloss.Width(how(a)))
-	}
-	return w
 }
 
 // nothingArchived says the view is empty and how agents get here: D marks

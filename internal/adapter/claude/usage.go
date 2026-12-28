@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -158,6 +160,18 @@ func ReadUsageCache(path string) (harness.Usage, error) {
 	return c.usage(), nil
 }
 
+var (
+	errMalformedGlobalConfig = errors.New("invalid JSON")
+	errUnexpectedJSONEOF     = errors.New("unexpected end of JSON input")
+)
+
+func jsonReadErr(err error) error {
+	if errors.Is(err, io.EOF) {
+		return errUnexpectedJSONEOF
+	}
+	return errMalformedGlobalConfig
+}
+
 func readGlobalConfig(path string) (globalConfig, error) {
 	f, err := openRegular(path)
 	if err != nil {
@@ -171,19 +185,476 @@ func readGlobalConfig(path string) (globalConfig, error) {
 	if info.Size() > maxGlobalConfigBytes {
 		return globalConfig{}, errGlobalConfigTooLarge
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxGlobalConfigBytes+1))
-	switch {
-	case err != nil:
-		return globalConfig{}, withoutPath(err)
-	case len(b) > maxGlobalConfigBytes:
+	lim := &io.LimitedReader{R: f, N: maxGlobalConfigBytes + 1}
+	c, err := parseGlobalConfigStream(bufio.NewReaderSize(lim, 32*1024))
+	if lim.N == 0 {
 		return globalConfig{}, errGlobalConfigTooLarge
 	}
-	var c globalConfig
-	err = json.Unmarshal(b, &c)
-	if _, mistyped := errors.AsType[*json.UnmarshalTypeError](err); err != nil && !mistyped {
+	if err != nil {
+		if _, isIO := errors.AsType[*fs.PathError](err); isIO {
+			return globalConfig{}, withoutPath(err)
+		}
 		return globalConfig{}, fmt.Errorf("not JSON: %w", err)
 	}
 	return c, nil
+}
+
+// parseGlobalConfigStream streams a JSON file, decoding only top-level
+// "oauthAccount" and "cachedUsageUtilization" while validating and skipping
+// every other value without allocating it into memory.
+func parseGlobalConfigStream(r *bufio.Reader) (globalConfig, error) {
+	c, err := skipJSONSpace(r)
+	if err != nil {
+		return globalConfig{}, jsonReadErr(err)
+	}
+	var out globalConfig
+	if c != '{' {
+		// Any other valid JSON value (e.g. null, []) yields empty globalConfig,
+		// matching json.Unmarshal ignoring *json.UnmarshalTypeError.
+		if err := skipConfigJSONValue(r, 0); err != nil {
+			return globalConfig{}, err
+		}
+		return out, expectJSONEOF(r)
+	}
+	_, _ = r.ReadByte()
+	c, err = skipJSONSpace(r)
+	if err != nil {
+		return globalConfig{}, jsonReadErr(err)
+	}
+	if c == '}' {
+		_, _ = r.ReadByte()
+		return out, expectJSONEOF(r)
+	}
+	var keyBuf, valBuf bytes.Buffer
+	for {
+		c, err = skipJSONSpace(r)
+		if err != nil {
+			return globalConfig{}, jsonReadErr(err)
+		}
+		if c != '"' {
+			return globalConfig{}, errMalformedGlobalConfig
+		}
+		keyBuf.Reset()
+		if err := readConfigJSONString(r, &keyBuf); err != nil {
+			return globalConfig{}, err
+		}
+		c, err = skipJSONSpace(r)
+		if err != nil {
+			return globalConfig{}, jsonReadErr(err)
+		}
+		if c != ':' {
+			return globalConfig{}, errMalformedGlobalConfig
+		}
+		_, _ = r.ReadByte()
+		keyBytes := keyBuf.Bytes()
+		// Decode only the two top-level keys we care about; skip everything else.
+		switch {
+		case bytes.Equal(keyBytes, []byte(`"oauthAccount"`)):
+			valBuf.Reset()
+			if err := captureJSONValue(r, &valBuf, 0); err != nil {
+				return globalConfig{}, err
+			}
+			if uerr := json.Unmarshal(valBuf.Bytes(), &out.OAuthAccount); uerr != nil {
+				if _, mistyped := errors.AsType[*json.UnmarshalTypeError](uerr); !mistyped {
+					return globalConfig{}, errMalformedGlobalConfig
+				}
+			}
+		case bytes.Equal(keyBytes, []byte(`"cachedUsageUtilization"`)):
+			valBuf.Reset()
+			if err := captureJSONValue(r, &valBuf, 0); err != nil {
+				return globalConfig{}, err
+			}
+			if uerr := json.Unmarshal(valBuf.Bytes(), &out.CachedUsage); uerr != nil {
+				if _, mistyped := errors.AsType[*json.UnmarshalTypeError](uerr); !mistyped {
+					return globalConfig{}, errMalformedGlobalConfig
+				}
+			}
+		default:
+			if err := skipConfigJSONValue(r, 0); err != nil {
+				return globalConfig{}, err
+			}
+		}
+		c, err = skipJSONSpace(r)
+		if err != nil {
+			return globalConfig{}, jsonReadErr(err)
+		}
+		if c == ',' {
+			_, _ = r.ReadByte()
+			continue
+		}
+		if c == '}' {
+			_, _ = r.ReadByte()
+			return out, expectJSONEOF(r)
+		}
+		return globalConfig{}, errMalformedGlobalConfig
+	}
+}
+
+const maxJSONNesting = 10000
+
+func skipJSONSpace(r *bufio.Reader) (byte, error) {
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
+			return 0, err
+		}
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			_ = r.UnreadByte()
+			return b, nil
+		}
+	}
+}
+
+func expectJSONEOF(r *bufio.Reader) error {
+	_, err := skipJSONSpace(r)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return errMalformedGlobalConfig
+}
+
+func skipConfigJSONValue(r *bufio.Reader, depth int) error {
+	return scanJSONValue(r, nil, depth)
+}
+
+func captureJSONValue(r *bufio.Reader, dst *bytes.Buffer, depth int) error {
+	return scanJSONValue(r, dst, depth)
+}
+
+func scanJSONValue(r *bufio.Reader, dst *bytes.Buffer, depth int) error {
+	if depth > maxJSONNesting {
+		return errMalformedGlobalConfig
+	}
+	c, err := skipJSONSpace(r)
+	if err != nil {
+		return jsonReadErr(err)
+	}
+	switch c {
+	case '"':
+		return readConfigJSONString(r, dst)
+	case '{':
+		_, _ = r.ReadByte()
+		if dst != nil {
+			dst.WriteByte('{')
+		}
+		c, err = skipJSONSpace(r)
+		if err != nil {
+			return jsonReadErr(err)
+		}
+		if c == '}' {
+			_, _ = r.ReadByte()
+			if dst != nil {
+				dst.WriteByte('}')
+			}
+			return nil
+		}
+		for {
+			c, err = skipJSONSpace(r)
+			if err != nil {
+				return jsonReadErr(err)
+			}
+			if c != '"' {
+				return errMalformedGlobalConfig
+			}
+			if err := readConfigJSONString(r, dst); err != nil {
+				return err
+			}
+			c, err = skipJSONSpace(r)
+			if err != nil {
+				return jsonReadErr(err)
+			}
+			if c != ':' {
+				return errMalformedGlobalConfig
+			}
+			_, _ = r.ReadByte()
+			if dst != nil {
+				dst.WriteByte(':')
+			}
+			if err := scanJSONValue(r, dst, depth+1); err != nil {
+				return err
+			}
+			c, err = skipJSONSpace(r)
+			if err != nil {
+				return jsonReadErr(err)
+			}
+			if c == ',' {
+				_, _ = r.ReadByte()
+				if dst != nil {
+					dst.WriteByte(',')
+				}
+				continue
+			}
+			if c == '}' {
+				_, _ = r.ReadByte()
+				if dst != nil {
+					dst.WriteByte('}')
+				}
+				return nil
+			}
+			return errMalformedGlobalConfig
+		}
+	case '[':
+		_, _ = r.ReadByte()
+		if dst != nil {
+			dst.WriteByte('[')
+		}
+		c, err = skipJSONSpace(r)
+		if err != nil {
+			return jsonReadErr(err)
+		}
+		if c == ']' {
+			_, _ = r.ReadByte()
+			if dst != nil {
+				dst.WriteByte(']')
+			}
+			return nil
+		}
+		for {
+			if err := scanJSONValue(r, dst, depth+1); err != nil {
+				return err
+			}
+			c, err = skipJSONSpace(r)
+			if err != nil {
+				return jsonReadErr(err)
+			}
+			if c == ',' {
+				_, _ = r.ReadByte()
+				if dst != nil {
+					dst.WriteByte(',')
+				}
+				continue
+			}
+			if c == ']' {
+				_, _ = r.ReadByte()
+				if dst != nil {
+					dst.WriteByte(']')
+				}
+				return nil
+			}
+			return errMalformedGlobalConfig
+		}
+	case 't':
+		return readJSONLiteral(r, "true", dst)
+	case 'f':
+		return readJSONLiteral(r, "false", dst)
+	case 'n':
+		return readJSONLiteral(r, "null", dst)
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return readJSONNumber(r, dst)
+	default:
+		return errMalformedGlobalConfig
+	}
+}
+
+func readConfigJSONString(r *bufio.Reader, dst *bytes.Buffer) error {
+	b, err := r.ReadByte()
+	if err != nil {
+		return jsonReadErr(err)
+	}
+	if b != '"' {
+		return errMalformedGlobalConfig
+	}
+	if dst != nil {
+		dst.WriteByte('"')
+	}
+	for {
+		b, err = r.ReadByte()
+		if err != nil {
+			return jsonReadErr(err)
+		}
+		if b < 0x20 {
+			return errMalformedGlobalConfig
+		}
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+		if b == '"' {
+			return nil
+		}
+		if b == '\\' {
+			esc, err := r.ReadByte()
+			if err != nil {
+				return jsonReadErr(err)
+			}
+			if dst != nil {
+				dst.WriteByte(esc)
+			}
+			switch esc {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+			case 'u':
+				for range 4 {
+					h, err := r.ReadByte()
+					if err != nil {
+						return jsonReadErr(err)
+					}
+					if !isHex(h) {
+						return errMalformedGlobalConfig
+					}
+					if dst != nil {
+						dst.WriteByte(h)
+					}
+				}
+			default:
+				return errMalformedGlobalConfig
+			}
+		}
+	}
+}
+
+func isHex(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
+}
+
+func readJSONLiteral(r *bufio.Reader, lit string, dst *bytes.Buffer) error {
+	for i := range len(lit) {
+		b, err := r.ReadByte()
+		if err != nil {
+			return jsonReadErr(err)
+		}
+		if b != lit[i] {
+			return errMalformedGlobalConfig
+		}
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+	}
+	return nil
+}
+
+func readJSONNumber(r *bufio.Reader, dst *bytes.Buffer) error {
+	b, err := r.ReadByte()
+	if err != nil {
+		return errMalformedGlobalConfig
+	}
+	if b == '-' {
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+		b, err = r.ReadByte()
+		if err != nil {
+			return errMalformedGlobalConfig
+		}
+	}
+	switch {
+	case b == '0':
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+	case b >= '1' && b <= '9':
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+		for {
+			b, err = r.ReadByte()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				return errMalformedGlobalConfig
+			}
+			if b >= '0' && b <= '9' {
+				if dst != nil {
+					dst.WriteByte(b)
+				}
+				continue
+			}
+			_ = r.UnreadByte()
+			break
+		}
+	default:
+		return errMalformedGlobalConfig
+	}
+	b, err = r.ReadByte()
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return errMalformedGlobalConfig
+	}
+	if b == '.' {
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+		digits := 0
+		for {
+			b, err = r.ReadByte()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					if digits == 0 {
+						return errMalformedGlobalConfig
+					}
+					return nil
+				}
+				return errMalformedGlobalConfig
+			}
+			if b >= '0' && b <= '9' {
+				digits++
+				if dst != nil {
+					dst.WriteByte(b)
+				}
+				continue
+			}
+			_ = r.UnreadByte()
+			break
+		}
+		if digits == 0 {
+			return errMalformedGlobalConfig
+		}
+		b, err = r.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return errMalformedGlobalConfig
+		}
+	}
+	if b == 'e' || b == 'E' {
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+		b, err = r.ReadByte()
+		if err != nil {
+			return errMalformedGlobalConfig
+		}
+		if b == '+' || b == '-' {
+			if dst != nil {
+				dst.WriteByte(b)
+			}
+			b, err = r.ReadByte()
+			if err != nil {
+				return errMalformedGlobalConfig
+			}
+		}
+		if b < '0' || b > '9' {
+			return errMalformedGlobalConfig
+		}
+		if dst != nil {
+			dst.WriteByte(b)
+		}
+		for {
+			b, err = r.ReadByte()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				return errMalformedGlobalConfig
+			}
+			if b >= '0' && b <= '9' {
+				if dst != nil {
+					dst.WriteByte(b)
+				}
+				continue
+			}
+			_ = r.UnreadByte()
+			break
+		}
+		return nil
+	}
+	_ = r.UnreadByte()
+	return nil
 }
 
 // withoutPath strips the path a *fs.PathError names from err.

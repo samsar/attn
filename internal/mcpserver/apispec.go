@@ -101,7 +101,15 @@ func (t tools) api(_ context.Context, in apiIn) (string, apiOut, error) {
 		if err != nil {
 			return "", apiOut{}, err
 		}
-		out.Operation, shrink = op, op.drop
+		out.Operation = op
+		if err := fitOperation(&out, maxAPIAnswer); err != nil {
+			return "", apiOut{}, err
+		}
+		text, err := apiText(out)
+		if err != nil {
+			return "", apiOut{}, err
+		}
+		return text, out, nil
 	case in.Schema != "":
 		s, ok := sp.schemas[in.Schema]
 		if !ok {
@@ -147,16 +155,57 @@ func (sp *spec) operation(id string) (*operationOut, error) {
 	return out, nil
 }
 
+// fitOperation drops the largest schemas from out.Operation until out fits
+// within limit bytes, measuring each schema once and binary-searching how many
+// to drop.
+func fitOperation(out *apiOut, limit int) error {
+	op := out.Operation
+	if len(op.Schemas) == 0 {
+		return fit(out, limit, func() bool { return false })
+	}
+	if size, err := jsonSize(out); err != nil {
+		return err
+	} else if size <= limit {
+		return nil
+	}
+	type sizedSchema struct {
+		name string
+		size int
+	}
+	ranked := make([]sizedSchema, 0, len(op.Schemas))
+	for name, s := range op.Schemas {
+		sz, err := jsonSize(s)
+		if err != nil {
+			continue
+		}
+		ranked = append(ranked, sizedSchema{name: name, size: sz})
+	}
+	slices.SortFunc(ranked, func(a, b sizedSchema) int {
+		return cmp.Or(cmp.Compare(b.size, a.size), cmp.Compare(a.name, b.name))
+	})
+	origSchemas := maps.Clone(op.Schemas)
+	origDropped := slices.Clone(op.Dropped)
+	return fitIndex(out, limit, len(ranked), func(keep int) {
+		dropCount := len(ranked) - keep
+		op.Schemas = maps.Clone(origSchemas)
+		op.Dropped = slices.Clone(origDropped)
+		for _, s := range ranked[:dropCount] {
+			delete(op.Schemas, s.name)
+			op.Dropped = append(op.Dropped, s.name)
+		}
+	})
+}
+
 // drop leaves out the largest schema, naming it; false once none is left.
 func (o *operationOut) drop() bool {
 	largest, size := "", -1
 	for name, s := range o.Schemas {
-		b, err := json.Marshal(s)
+		n, err := jsonSize(s)
 		if err != nil {
 			continue
 		}
-		if len(b) > size || (len(b) == size && name < largest) {
-			largest, size = name, len(b)
+		if n > size || (n == size && name < largest) {
+			largest, size = name, n
 		}
 	}
 	if largest == "" {

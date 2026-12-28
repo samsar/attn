@@ -100,16 +100,16 @@ func (t tools) docs(_ context.Context, in docsIn) (string, docsOut, error) {
 			return "", docsOut{}, noSection(x, in.Section)
 		}
 		out.Section = sectionOf(s)
-		err = fit(&out, maxSectionAnswer, out.Section.cut)
+		err = fitSection(&out, maxSectionAnswer)
 	case in.Words != "":
 		var found docs.Found
 		if found, err = x.Search(in.Words, in.Page); err == nil {
 			out.Search = searchOf(found)
-			err = fit(&out, maxDocsAnswer, out.Search.drop)
+			err = fitSearch(&out, maxDocsAnswer)
 		}
 	default:
 		out.Pages = contentsOf(x, in.Page)
-		err = fit(&out, maxDocsAnswer, func() bool { return cutContents(out.Pages) })
+		err = fitContents(&out, maxDocsAnswer)
 	}
 	if err != nil {
 		return "", docsOut{}, err
@@ -272,20 +272,138 @@ func searchText(b *strings.Builder, s docsSearch) {
 	}
 }
 
+// countWriter counts bytes written without retaining them.
+type countWriter int
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	*c += countWriter(len(p))
+	return len(p), nil
+}
+
+// jsonSize returns the byte length of json.Marshal(out) without allocating the
+// output slice. json.NewEncoder emits the same bytes plus a trailing newline.
+func jsonSize(out any) (int, error) {
+	var cw countWriter
+	if err := json.NewEncoder(&cw).Encode(out); err != nil {
+		return 0, fmt.Errorf("measure an answer: %w", err)
+	}
+	return int(cw) - 1, nil
+}
+
 // fit has shrink take from out until its JSON, as the client gets its
 // structured content, is within limit bytes. An answer shrink can't bring
 // within it is an error, never sent past its cap.
 func fit(out any, limit int, shrink func() bool) error {
 	for {
-		b, err := json.Marshal(out)
+		n, err := jsonSize(out)
 		if err != nil {
-			return fmt.Errorf("measure an answer: %w", err)
+			return err
 		}
 		switch {
-		case len(b) <= limit:
+		case n <= limit:
 			return nil
 		case !shrink():
-			return fmt.Errorf("the answer is %d bytes even cut, past the %d this tool answers", len(b), limit)
+			return fmt.Errorf("the answer is %d bytes even cut, past the %d this tool answers", n, limit)
 		}
 	}
+}
+
+// fitIndex binary-searches the largest keep in [0, n] for which apply(keep)
+// makes jsonSize(out) <= limit, running O(log n) encodes instead of O(n).
+// out must already reflect keep == n on entry.
+func fitIndex(out any, limit, n int, apply func(keep int)) error {
+	size, err := jsonSize(out)
+	if err != nil {
+		return err
+	}
+	if size <= limit {
+		return nil
+	}
+	if n == 0 {
+		return fmt.Errorf("the answer is %d bytes even cut, past the %d this tool answers", size, limit)
+	}
+	apply(0)
+	minSize, err := jsonSize(out)
+	if err != nil {
+		return err
+	}
+	if minSize > limit {
+		return fmt.Errorf("the answer is %d bytes even cut, past the %d this tool answers", minSize, limit)
+	}
+	lo, hi := 0, n-1
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		apply(mid)
+		sz, err := jsonSize(out)
+		if err != nil {
+			return err
+		}
+		if sz <= limit {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	apply(lo)
+	return nil
+}
+
+// fitSection cuts out.Section.Text at line boundaries using binary search so
+// out fits within limit bytes.
+func fitSection(out *docsOut, limit int) error {
+	s := out.Section
+	orig := s.Text
+	var breaks []int
+	for i := range len(orig) {
+		if orig[i] == '\n' {
+			breaks = append(breaks, i)
+		}
+	}
+	return fitIndex(out, limit, len(breaks), func(keep int) {
+		if keep == len(breaks) {
+			s.Text, s.Cut = orig, false
+			return
+		}
+		s.Text, s.Cut = orig[:breaks[keep]], true
+	})
+}
+
+// fitSearch drops trailing search hits using binary search so out fits within
+// limit bytes.
+func fitSearch(out *docsOut, limit int) error {
+	s := out.Search
+	orig, origMore := s.Sections, s.More
+	return fitIndex(out, limit, len(orig), func(keep int) {
+		s.Sections = orig[:keep]
+		s.More = origMore + (len(orig) - keep)
+	})
+}
+
+// fitContents drops trailing commands/sections from out.Pages using binary
+// search so out fits within limit bytes.
+func fitContents(out *docsOut, limit int) error {
+	type origPage struct {
+		sections []docsHeading
+		commands []string
+	}
+	orig := make([]origPage, len(out.Pages))
+	total := 0
+	for i, p := range out.Pages {
+		orig[i] = origPage{sections: p.Sections, commands: p.Commands}
+		total += len(p.Sections) + len(p.Commands)
+	}
+	return fitIndex(out, limit, total, func(keep int) {
+		rem := keep
+		for i := range out.Pages {
+			p := &out.Pages[i]
+			o := orig[i]
+			keepSec := min(rem, len(o.sections))
+			rem -= keepSec
+			keepCmd := min(rem, len(o.commands))
+			rem -= keepCmd
+			p.Sections = o.sections[:keepSec]
+			p.Commands = o.commands[:keepCmd]
+			p.Cut = keepSec < len(o.sections) || keepCmd < len(o.commands)
+		}
+	})
 }

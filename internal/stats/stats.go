@@ -202,26 +202,16 @@ type agent struct {
 
 // agents is every agent attn keeps, by id, and the ids of the chief's desk's.
 func (s *Service) agents(ctx context.Context) (map[string]agent, map[string]bool, error) {
-	followed, err := s.o.Store.Followed(ctx)
+	all, err := s.o.Store.StatsAgents(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	archived, err := s.o.Store.Archived(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	out := make(map[string]agent, len(followed)+len(archived))
-	add := func(a store.Agent) {
+	out := make(map[string]agent, len(all))
+	for _, a := range all {
 		out[a.ID] = agent{
-			title: cmp.Or(a.Card.Title, a.Title), cwd: a.Cwd, project: Project(a.Cwd), harness: a.Harness, host: a.Host,
-			intent: a.Intent.Kind,
+			title: a.Title, cwd: a.Cwd, project: Project(a.Cwd), harness: a.Harness, host: a.Host,
+			intent: a.Intent,
 		}
-	}
-	for _, f := range followed {
-		add(f.Agent)
-	}
-	for _, a := range archived {
-		add(a.Agent)
 	}
 	chief := map[string]bool{}
 	if s.o.ChiefHome != "" {
@@ -343,7 +333,7 @@ func (s *Service) count(ctx context.Context, q query, intents map[string]model.I
 	}
 	now := s.o.Now()
 	until := minTime(open[len(open)-1].AddDate(0, 0, 1), now)
-	events, err := s.o.Store.EventsSince(ctx, time.Time{})
+	events, hasAny, err := s.o.Store.EventsForWindow(ctx, open[0])
 	if err != nil {
 		return counted{}, err
 	}
@@ -358,7 +348,7 @@ func (s *Service) count(ctx context.Context, q query, intents map[string]model.I
 	for _, start := range open {
 		// Today is held once attn has any event: the daemon is recording it now,
 		// with the status carried in from before.
-		if heldWhole(start, whole, recorded) || start.Equal(today) && len(events) > 0 {
+		if heldWhole(start, whole, recorded) || start.Equal(today) && hasAny {
 			d := start.Format(time.DateOnly)
 			held[d], out.covered[d] = true, true
 		}

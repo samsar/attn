@@ -433,6 +433,14 @@ type machineHost struct {
 	changed  chan struct{}
 }
 
+func (m *machineHost) MachineInfo() (string, model.MachineState, time.Time) {
+	prov, state, since := m.Remote.MachineInfo()
+	if seen, ok := m.machines.Get(m.Name()); ok {
+		return prov, seen.State, seen.Since
+	}
+	return prov, state, since
+}
+
 func (m *machineHost) Status() model.Host {
 	st := m.Remote.Status()
 	st.Kind = m.conn.kind()
