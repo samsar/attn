@@ -5,41 +5,35 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
 )
 
-// The palette box: the words on its first line after a :, with the move,
-// run and close keys on the right; then the ranked rows, or while browsing
-// every kind under its heading, each row showing its kind, what it is, and
-// at the right the key that does the same, "in use", or why it doesn't
-// apply; then a line naming the agent the actions act on, how many more
-// match, or that Archived couldn't be searched. Its size depends only on the
-// screen, so the words stay put as you type.
+// The palette box: the words typed after a :; then the ranked rows, or while
+// browsing every kind under its heading, each row showing what it is, and at
+// the right the key that does the same, "in use", or why it doesn't apply; then
+// a note, how many more match, say, or that Archived couldn't be searched. The
+// agent the actions act on is named in its top edge. Its size depends only on
+// the screen, so the words stay put as you type.
 
 const (
-	// maxPaletteWidth is the palette's widest, bar and margins included.
-	maxPaletteWidth = 84
 	// maxPaletteRows is the list's height on a tall enough screen; more scroll.
 	maxPaletteRows = 20
 	// minPaletteRows is the list's height on the shortest screen: a row and the
 	// above and below counts.
 	minPaletteRows = 3
-	// paletteChrome is the box's lines besides the list: padding above and
-	// below, the words, and the line under the list, the last two each with a
-	// blank line between them and the list.
-	paletteChrome = 6
-	// kindWidth fits the widest kind, "archived".
-	kindWidth = 8
+	// paletteAside is what two thirds of the screen leave besides the list; the
+	// box's edges are in the rest.
+	paletteAside = 6
 )
 
-// paletteRoom is the list's line count, independent of what it lists: the
-// box takes about two thirds of the screen height, other lines included.
+// paletteRoom is the list's line count, independent of what it lists: with the
+// words and the note, about two thirds of the screen height.
 func (m Model) paletteRoom() int {
-	return max(min(m.h*2/3-paletteChrome, maxPaletteRows), minPaletteRows)
+	_, room := m.popFit(m.palettePop(), max(min(m.h*2/3-paletteAside, maxPaletteRows), minPaletteRows))
+	return room
 }
 
 // palettePage is how far pgup and pgdown move: a page of its room
@@ -69,109 +63,91 @@ func (m Model) paletteWindow() (start, end int) {
 	return start, end
 }
 
-// paletteBox is the palette on an accent panel, as tall as the screen
-// makes it whatever it lists (paletteRoom), the line under the list present
-// even when blank, so it neither shrinks nor moves as you type (compose).
+// paletteBox is the palette, as tall as the screen makes it whatever it lists
+// (paletteRoom), the note's row kept even when blank, so it neither shrinks nor
+// moves as you type (compose).
 func (m Model) paletteBox() string {
-	w := min(maxPaletteWidth, m.w-4)
-	inner := w - 3
-	note := lipgloss.NewStyle().Foreground(m.pal.subtle).Render(ansi.Truncate(m.paletteNote(), inner, "…"))
-	lines := append([]string{m.paletteQuery(inner), ""}, m.paletteRows(inner)...)
-	return m.panel(append(lines, "", note), w, m.pal.accent)
+	k := m.kit(popMid, 0)
+	out := m.palettePop()
+	words := m.command.query.line(max(k.w-4, 1), m.pal.fieldStyle(m.pal.strong))
+	if m.command.query.empty() {
+		words = m.command.query.line(1, m.pal.fieldStyle(m.pal.strong)) + k.subtle(ansi.Truncate(" views, actions, agents, themes, settings", max(k.w-5, 0), "…"))
+	}
+	out.query = k.well(" " + k.accent(":") + " " + words)
+	out.body = m.paletteRows(k)
+	if a, on := m.paletteActsOn(); on {
+		out.meta = "on “" + ansi.Truncate(a.Title, 40, "…") + "”"
+	}
+	if note := m.paletteNote(); note != "" {
+		out.note = []string{k.subtle(ansi.Truncate(note, k.w, "…"))}
+	}
+	out.primary = popKey{cap: "enter", label: "run", off: len(rowLines(m.command.lines)) == 0}
+	return m.popup(out)
 }
 
-// paletteQuery is the typed words after a :, or before typing what they
-// search; at the right, as many palette keys as fit in half of w.
-func (m Model) paletteQuery(w int) string {
-	var hints string
-	for _, form := range [][]string{{"↑ ↓", "move", "⏎", "run", keys.Esc, "close"}, {"⏎", "run", keys.Esc, "close"}, {keys.Esc, "close"}} {
-		if hints = m.pal.keyHints(form...); lipgloss.Width(hints) <= w/2 {
-			break
-		}
-	}
-	room := max(w-lipgloss.Width(hints)-4, minNotice) // the : and the gaps
-	line := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render(":") + " " + m.command.query.line(room, m.pal.fieldStyle(m.pal.strong))
-	if m.command.query.empty() {
-		line += lipgloss.NewStyle().Foreground(m.pal.faint).Render(ansi.Truncate(" views, actions, agents, themes, settings", room-1, "…"))
-	}
-	return spread(line, hints, w)
+// palettePop is the palette without what it lists, which its room is told by.
+func (Model) palettePop() pop {
+	return pop{width: popMid, title: "Commands", query: ":", noteRows: 1, keys: []string{"↑↓", "move"}, leave: "close"}
 }
 
 // paletteRows is exactly the list's room in lines: the rows that fit around
 // the selected one, with one line each counting those above and below, or
 // "nothing matches"; then blank lines.
-func (m Model) paletteRows(w int) []string {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+func (m Model) paletteRows(k kit) []string {
 	lines, room := m.command.lines, m.paletteRoom()
 	out := make([]string, 0, room)
 	if len(lines) == 0 {
 		// Only words can match nothing; while browsing every section is listed.
-		out = append(out, faint.Render(ansi.Truncate("nothing matches “"+strings.TrimSpace(m.command.query.value())+"”", w, "…")))
+		out = append(out, "  "+k.subtle(ansi.Truncate("Nothing matches “"+strings.TrimSpace(m.command.query.value())+"”.", k.w-2, "…")))
 	}
 	start, end := m.paletteWindow()
 	if above := len(rowLines(lines[:start])); above > 0 {
-		out = append(out, faint.Render(fmt.Sprintf("▲ %d more", above)))
+		out = append(out, "  "+k.faint(fmt.Sprintf("▲ %d more", above)))
 	}
 	for i := start; i < end; i++ {
 		switch l := lines[i]; {
 		case l.heading != "":
-			out = append(out, "  "+m.sectionTitle(l.heading))
+			out = append(out, k.strong(l.heading))
 		case l.hint != "":
-			// Indented under the labels, where the row it stands in for would be.
-			out = append(out, strings.Repeat(" ", 2+kindWidth+2)+faint.Render(ansi.Truncate(l.hint, w-kindWidth-4, "…")))
+			out = append(out, "  "+k.faint(ansi.Truncate(l.hint, k.w-2, "…")))
 		default:
-			out = append(out, m.paletteRow(l.item, w, i == m.command.row))
+			out = append(out, m.paletteRow(k, l.item, i == m.command.row))
 		}
 	}
 	if end < len(lines) {
-		out = append(out, faint.Render(fmt.Sprintf("▼ %d more", len(rowLines(lines[end:])))))
+		out = append(out, "  "+k.faint(fmt.Sprintf("▼ %d more", len(rowLines(lines[end:])))))
 	}
-	for len(out) < room {
-		out = append(out, "")
-	}
-	return out
+	return padded(out, room)
 }
 
-// paletteRow is it, w cells wide: kind, label (an agent's glyph in its state
-// color before its title), and detail, faint; at the right, the key that
-// does the same, its note, or why it doesn't apply (dimming the row). The
-// selected row is marked on the selection surface.
-func (m Model) paletteRow(it paletteItem, w int, selected bool) string {
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	label := text.Render(it.label)
-	switch {
-	case it.why != "":
-		label = faint.Render(it.label)
-	case it.kind == kindAgent || it.kind == kindArchived:
-		label = m.statusStyle(it.agent.Display.Token).Render(it.agent.Display.Glyph) + " " + label
+// paletteRow is it: its label (an agent's glyph in its state color before its
+// title) and detail; at the right, the key that does the same, its note, why it
+// doesn't apply (dimming the row), or, under no heading, its kind.
+func (m Model) paletteRow(k kit, it paletteItem, selected bool) string {
+	r := popRow{label: it.label, detail: it.detail, dim: it.why != ""}
+	if it.why == "" && (it.kind == kindAgent || it.kind == kindArchived) {
+		r.mark = m.statusStyle(it.agent.Display.Token).Render(it.agent.Display.Glyph)
 	}
-	left := faint.Render(fit(it.kind.word(), kindWidth)) + "  " + label
-	if it.detail != "" {
-		left += "  " + faint.Render(it.detail)
-	}
-	var right string
 	switch c := m.keyHere(it.key); {
 	case it.why != "":
-		right = lipgloss.NewStyle().Foreground(m.pal.subtle).Render(ansi.Truncate(it.why, w/2, "…"))
+		r.right = k.subtle(ansi.Truncate(it.why, k.w/2, "…"))
 	case c != "":
-		right = m.pal.keyHints(c, "")
+		r.right = m.pal.keyHint(c, "")
+	case it.kind == kindArchived:
+		r.right = k.subtle("archived · " + it.note)
 	case it.note != "":
-		right = faint.Render(it.note)
+		r.right = k.subtle(it.note)
+	case !m.command.query.empty() && it.kind != kindAction:
+		r.right = k.subtle(it.kind.word())
 	}
-	line := spread(left, right, w-2)
-	if !selected {
-		return "  " + line
-	}
-	mark := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("›")
-	return withBg(mark+" "+line, w, m.pal.selected)
+	return k.row(r, selected)
 }
 
 // paletteNote is the line under the rows: why Archived couldn't be
 // searched; how many more match than shown; that the daemon saves no
 // settings (or not the status line) while such a row is selected (the
-// browse list always has them); or the agent the actions act on while one is
-// listed, and that the selection has moved off it.
+// browse list always has them); or that the selection has moved off the agent
+// the actions act on, which the box's edge names.
 func (m Model) paletteNote() string {
 	switch c := m.command; {
 	case c.searchErr != "":
@@ -183,14 +159,23 @@ func (m Model) paletteNote() string {
 	case m.savesNoStatusLine() && m.selectedKind(kindStatusLine):
 		return olderForStatusLine
 	}
-	a, ok, gone := m.paletteAgent()
-	switch {
-	case !ok || !slices.ContainsFunc(m.command.lines, func(l paletteLine) bool { return l.isRow() && l.item.kind == kindAction }):
-		return ""
-	case gone:
-		return "actions act on “" + a.Title + "”, which " + strings.TrimPrefix(m.leftWhy(), "it ")
+	if _, on := m.paletteActsOn(); on {
+		if a, _, gone := m.paletteAgent(); gone {
+			return "“" + a.Title + "” " + strings.TrimPrefix(m.leftWhy(), "it ")
+		}
 	}
-	return "actions act on “" + a.Title + "”"
+	// What was said in the agent selected, whole, as its row may cut it.
+	if it, ok := m.command.selected(); ok && it.said != "" {
+		return "said: " + it.said
+	}
+	return ""
+}
+
+// paletteActsOn is the agent the actions listed act on, on: there is one, and
+// actions are listed.
+func (m Model) paletteActsOn() (a model.Agent, on bool) {
+	a, ok, _ := m.paletteAgent()
+	return a, ok && slices.ContainsFunc(m.command.lines, func(l paletteLine) bool { return l.isRow() && l.item.kind == kindAction })
 }
 
 // settingSelected reports whether the selected row is a theme or setting.

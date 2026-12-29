@@ -1,24 +1,24 @@
- ┌▌                                                                             
- └▌ Keys          j k  select   /  edit   r  rebind   ⌫  default   esc  clear % 
- ─▌ / transcript                                                              ─ 
-  ▌                                                                           s 
-  ▌ ON THE BOARD                          IN A TRANSCRIPT                     
-  ▌ › t       its transcript →              ⏎          whole output             
- ━▌                                         F          follow it again        ━ 
-  ▌ OUTSIDE AN AGENT'S VIEW                 t          timestamps               
- ▕▌   6       search conversations          g home     first                  ▏ 
- ▕▌                                         G end      last, following        ▏ 
- ▕▌                                                                           ▏ 
-  ▌                                       IN THE ARCHIVED VIEW                  
-  ▌                                         t          its transcript →         
- ▕▌                                                                           ▏ 
- ▕▌                                       ON CONVERSATIONS, IN SEARCH         ▏ 
- ▕▌                                         ⏎          its transcript →       ▏ 
-  ▌                                                                             
-  ▌                                       ON THE BACKGROUND TAB                 
-  ▌ ▼ 4 more lines                                                              
-  ▌                                                                             
-  ▌ Transcript · on the board, in Agents and in Archived · default              
-  ▌                                                                             
- ─▌                                                                           ─ 
-  ▌                                                                           s 
+  ╭─ Keys ───────────────────────────────────────────────────────────────────╮
+  │   / transcript                                                           │
+  │                                                                          │
+  │  ON THE BOARD                        IN A TRANSCRIPT                     │
+  │  › t       its transcript →            ⏎          whole output           │
+  │                                        F          follow it again        │
+  │  OUTSIDE AN AGENT'S VIEW               t          timestamps             │
+  │    6       search conversations        g home     first                  │
+  │                                        G end      last, following        │
+  │                                                                          │
+  │                                      IN THE ARCHIVED VIEW                │
+  │                                        t          its transcript →       │
+  │                                                                          │
+  │                                      ON CONVERSATIONS, IN SEARCH         │
+  │                                        ⏎          its transcript →       │
+  │                                                                          │
+  │  ▼ 5 more lines                                                          │
+  │                                                                          │
+  │  Transcript · on the board, in Agents and in Archived · default          │
+  │                                                                          │
+  │                                                                          │
+  ├──────────────────────────────────────────────────────────────────────────┤
+  │   r  rebind    j k  move    /  search                        esc  clear  │
+  ╰──────────────────────────────────────────────────────────────────────────╯

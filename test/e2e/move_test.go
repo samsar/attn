@@ -467,15 +467,15 @@ func TestMoveFromTheBoard(t *testing.T) {
 	b := startBoardWith(t, exec.Command(terminalApp, bin), env)
 	b.waitFor(t, "e2e from the board")
 	b.send(t, ":")
-	b.waitFor(t, "▌ : ")
+	b.waitFor(t, "│   : ")
 	for _, r := range "move into attn" {
 		b.send(t, string(r))
 	}
 	b.waitFor(t, "Move into attn")
 	b.send(t, "\r")
-	b.waitFor(t, "into attn's tmux?")
-	b.waitFor(t, "Left behind: VIRTUAL_ENV.")
-	b.waitFor(t, "then runs attn attach")
+	b.waitFor(t, "into attn?")
+	b.waitFor(t, "left behind  VIRTUAL_ENV")
+	b.waitFor(t, "then shows the agent again")
 	if strings.Contains(b.screen(), venvValue) {
 		t.Error("the confirmation shows the variable's value")
 	}

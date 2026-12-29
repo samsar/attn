@@ -379,7 +379,7 @@ func TestEnterOffersToBringItHere(t *testing.T) {
 		t.Errorf("the toast showing, the status bar %q", bar)
 	}
 	// The agent view's needs-you line says so too, as its status bar does.
-	if plain, bar := agentViewOf(t, m); !strings.Contains(plain, "answer it in its session: ⏎ bring it here") || !strings.Contains(bar, "⏎  bring it here") {
+	if plain, bar := agentViewOf(t, m); !strings.Contains(plain, "▌ ⏎ bring it here") || !strings.Contains(bar, "⏎  bring it here") {
 		t.Errorf("the toast showing, the agent's view says\n%s\nits status bar %q", plain, bar)
 	}
 	if got := listed(press(t, m, ":"), "ACTIONS"); len(got) == 0 || got[0] != "action Bring it here ⏎" {
@@ -399,7 +399,7 @@ func TestEnterOffersToBringItHere(t *testing.T) {
 	if bar := ansi.Strip(m.statusBar()); !strings.Contains(bar, "⏎  go to it ↗   b  open beside ↗") {
 		t.Errorf("the toast gone, the status bar %q", bar)
 	}
-	if plain, _ := agentViewOf(t, m); !strings.Contains(plain, "answer it in its session: ⏎ goes to it ↗") {
+	if plain, _ := agentViewOf(t, m); !strings.Contains(plain, "▌ ⏎ goes to it ↗") {
 		t.Errorf("the toast gone, the agent's view says\n%s", plain)
 	}
 	if m, _ = pressCmd(t, m, "enter"); m.opening == nil || !strings.HasPrefix(m.opening.what, "Going to") {
@@ -885,7 +885,7 @@ func TestSplitFromTheAgentView(t *testing.T) {
 	m, _ := openModel(t, hostedFixture(t), 120, 32, 0, 1)
 	race := m.board.Columns[0].Rows[1]
 	plain := ansi.Strip(m.View().Content)
-	for _, want := range []string{"answer it in its session: b opens it beside the board ↗", "⏎  open here   o  open in a tab ↗   esc  board ←   b  open beside ↗"} {
+	for _, want := range []string{"▌ b opens it beside the board ↗", "⏎  open here   o  open in a tab ↗   esc  board ←   b  open beside ↗"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the view lacks %q", want)
 		}
@@ -913,9 +913,9 @@ func TestHostedAgentViewGolden(t *testing.T) {
 	id := m.board.Columns[0].Rows[1].ID
 	for _, want := range []string{
 		"attn's tmux ttys010",
-		"answer it in its session: b opens it beside the board ↗",
-		"terminal     attn's tmux, on /dev/ttys010",
-		"attach       attn attach " + id,
+		"▌ b opens it beside the board ↗",
+		"terminal  attn's tmux ttys010",
+		"attach    attn attach " + id,
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the view lacks %q", want)
@@ -925,11 +925,11 @@ func TestHostedAgentViewGolden(t *testing.T) {
 	// shows it in the board's place; from one that can't do that either, the
 	// command.
 	openerOf(m).app = model.TerminalTmux
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "answer it in its session: ⏎ opens it here") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "▌ ⏎ opens it here") {
 		t.Error("from a board in tmux, the view doesn't name Enter")
 	}
 	openerOf(m).inAttnTmux = true
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "answer it in its session: attn attach "+id+" opens it") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "▌ attn attach "+id+" opens it") {
 		t.Error("from a board in attn's tmux, the view doesn't name attn attach")
 	}
 }
@@ -1143,7 +1143,7 @@ func TestOpenTabOnAnAgentOpenElsewhere(t *testing.T) {
 func TestTheViewOfAnAgentOpenElsewhere(t *testing.T) {
 	f := atPromptFixture(t)
 	race := &f.Board.Columns[0].Rows[1]
-	race.Attached = true
+	race.Attached, race.Because, race.Detail = true, model.BecauseApproval, "approve Bash: ls"
 	for _, tt := range []struct {
 		place model.Place
 		want  string

@@ -51,6 +51,10 @@ type Options struct {
 	// you leave it alone, and At is where the one before it stood.
 	Reopens bool
 	At      Place
+	// Started is where an earlier board last started an agent, and KeepStart
+	// keeps where this one does, for the next.
+	Started   Start
+	KeepStart func(Start) error
 }
 
 // Run shows the board in the terminal until the user quits or ctx ends, or it
@@ -61,6 +65,7 @@ func Run(ctx context.Context, c *client.Client, o Options) error {
 	m := newModel(ctx, c, o.Focus, o.Here, time.Now)
 	m.outdated, m.browse, m.runs.attn = o.Outdated, openURL, o.Attn
 	m.setup.of, m.setup.open, m.leadsNew = o.Setup, o.SetUp, runtime.GOOS != "darwin"
+	m.started, m.keepsStart = o.Started, o.KeepStart
 	var again Place
 	if m.renews.at = o.At; o.Reopens {
 		m.renews.again = &again

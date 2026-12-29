@@ -6,36 +6,36 @@
   ◆ NEEDS YOU                                 5     ● RUNNING                                   3     ◌ WAITING                                   2     ‖ PARKED                                    2   
  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● ing▌                                                                                      2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
- ▕   curio                                      ▏  ▕   cur▌ :   views, actions, agents, themes, settings      ↑ ↓  move   ⏎  run   esc  close       ▏  ▕   attn                                       ▏ 
- ▕   input needed                  ctx ━━━━ 63% ▏  ▕   bus▌                                                                                   ━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   ACTIONS                                                                         ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▌ › action    Go to its iTerm2 tab ↗                                             ⏎  ▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bum▌   action    Shell beside the board                                             s    20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
- ▕   atlas                                      ▏  ▕   atl▌   action    Park                                                               p        ▏  ▕   atlas                                      ▏ 
- ▕   approve Bash: git push origin feat/a…  41% ▏  ▕   bus▌   action    Waiting on…                                                        w  ━━ 5% ▏  ▕   paused · ended                             ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Done                                                               D  ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▌   action    Drop  asks first                                                   X                                                            
- ▕ ✖ nightly import                          3h ▏  ▕ ● ~  ▌   action    Edit card                                                          e                                                            
- ▕   curio                                      ▏  ▕   ~  ▌   action    Move into attn  its tab gets its shell back                                                                                     
- ▕   failed                         ctx ━━━━ 3% ▏  ▕   bus▌   action    New agent                                                          N                                                            
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Add a host                                                                                                                      
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Chief of staff                                                     ~                                                            
- ▕ ◆ design attn                             5m ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
- ▕   attn                                       ▏         ▌   action    Show less  show the least                                     ctrl+z                                                            
- ▕   turn done                     ctx ━━━━ 61% ▏         ▌   action    Set up attn                                                        S                                                            
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   action    What's new in attn                                                                                                              
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
- ▕ ◆ git-repos-q6                            2h ▏         ▌   action    Open it beside the board                 only for agents attn started                                                           
- ▕   git-repos                                  ▏         ▌   action    Resume                                         not while it needs you                                                           
- ▕   turn done                            ctx – ▏         ▌ ▼ 33 more                                                                                                                                   
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
-                                                          ▌ actions act on “M5 weekly digest”                                                                                                           
-                                                          ▌                                                                                                                                             
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
+ ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● inges  ╭─ Commands ─────────────────────────────────────── on “M5 weekly digest” ─╮       2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
+ ▕   curio                                      ▏  ▕   curio  │                                                                          │          ▏  ▕   attn                                       ▏ 
+ ▕   input needed                  ctx ━━━━ 63% ▏  ▕   busy   │   :   views, actions, agents, themes, settings                           │  ━━━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │                                                                          │  ▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁  │  ACTIONS                                                                 │  ▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bump   │  › Go to its iTerm2 tab ↗                                            ⏎   │      20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
+ ▕   atlas                                      ▏  ▕   atlas  │    Shell beside the board                                            s   │          ▏  ▕   atlas                                      ▏ 
+ ▕   approve Bash: git push origin feat/a…  41% ▏  ▕   busy   │    Park                                                              p   │  ━━━━ 5% ▏  ▕   paused · ended                             ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │    Waiting on…                                                       w   │  ▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁  │    Done                                                              D   │                                                              
+ ▕ ✖ nightly import                          3h ▏  ▕ ● ~      │    Drop  asks first                                                  X   │                                                              
+ ▕   curio                                      ▏  ▕   ~      │    Edit card                                                         e   │                                                              
+ ▕   failed                         ctx ━━━━ 3% ▏  ▕   busy   │    Move into attn  its tab gets its shell back                           │                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │    New agent                                                         N   │                                                              
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              │    Add a host                                                            │                                                              
+ ▕ ◆ design attn                             5m ▏             │    Chief of staff                                                    ~   │                                                              
+ ▕   attn                                       ▏             │    New chief desk  a new conversation, as attn chief --new               │                                                              
+ ▕   turn done                     ctx ━━━━ 61% ▏             │    Show less  show the least                                    ctrl+z   │                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔              │    Set up attn                                                       S   │                                                              
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              │    What's new in attn                                                    │                                                              
+ ▕ ◆ git-repos-q6                            2h ▏             │    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser   │                                                              
+ ▕   git-repos                                  ▏             │    Open it beside the board                only for agents attn started  │                                                              
+ ▕   turn done                            ctx – ▏             │    Resume                                        not while it needs you  │                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔              │    ▼ 33 more                                                             │                                                              
+                                                              │                                                                          │                                                              
+                                                              │                                                                          │                                                              
+                                                              │                                                                          │                                                              
+                                                              ├──────────────────────────────────────────────────────────────────────────┤                                                              
+                                                              │   enter  run    ↑↓  move                                     esc  close  │                                                              
+                                                              ╰──────────────────────────────────────────────────────────────────────────╯                                                              
                                                                                                                                                                                                         
                                                                                                                                                                                                         
                                                                                                                                                                                                         

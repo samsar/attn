@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -21,9 +20,6 @@ import (
 const (
 	// labelWidth is the width of a labeled row's label.
 	labelWidth = 13
-	// twoColumns is the body width at which the card and the where panel sit
-	// side by side.
-	twoColumns = 96
 	sectionGap = 3
 )
 
@@ -54,7 +50,7 @@ func (m Model) agentBody(w, h int) string {
 	case m.open.tab == tabBackground:
 		lines = append(lines, m.workBody(w, ch)...)
 	default:
-		lines = append(lines, m.scrolled(m.agentLines(a, w), ch, m.open.scroll)...)
+		lines = append(lines, m.overviewShown(a, w, ch)...)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -87,45 +83,6 @@ func (m Model) scrolled(lines []string, h, scroll int) []string {
 	return out
 }
 
-// maxScroll is the furthest the Overview scrolls: until its end shows.
-func (m Model) maxScroll() int {
-	a, ok := m.openAgentNow()
-	if !ok {
-		return 0
-	}
-	w, h := m.tabContentSize()
-	return max(len(m.agentLines(a, w))-h, 0)
-}
-
-// agentLines is a's whole Overview, w cells wide.
-func (m Model) agentLines(a model.Agent, w int) []string {
-	lines := m.agentHeader(a, w)
-	if a.State == model.StateNeedsYou {
-		lines = append(lines, "")
-		lines = append(lines, m.needsYou(a, w)...)
-	}
-	if proposals := m.proposalLines(a, w); len(proposals) > 0 {
-		lines = append(lines, "")
-		lines = append(lines, proposals...)
-	}
-	if w >= twoColumns {
-		cw := (w - sectionGap) / 2
-		lines = append(lines, "")
-		lines = append(lines, beside(m.cardLines(a, cw), m.factsLines(a, cw), cw)...)
-		lines = append(lines, "")
-		lines = append(lines, beside(m.where(a, cw), m.processLines(a, cw), cw)...)
-	} else {
-		for _, section := range [][]string{
-			m.cardLines(a, w), m.factsLines(a, w), m.where(a, w), m.processLines(a, w),
-		} {
-			lines = append(lines, "")
-			lines = append(lines, section...)
-		}
-	}
-	lines = append(lines, "")
-	return append(lines, m.session(w)...)
-}
-
 // beside puts left and right side by side, left in w cells.
 func beside(left, right []string, w int) []string {
 	n := max(len(left), len(right))
@@ -141,37 +98,6 @@ func beside(left, right []string, w int) []string {
 		out[i] = fit(l, w) + strings.Repeat(" ", sectionGap) + r
 	}
 	return out
-}
-
-// agentHeader is a's state and reason, after its host's machine while that
-// isn't running, then time in that state and age; its title; then folder,
-// terminal, model, context, and spend where the harness records it: tokens
-// from the first response, cost only above zero.
-func (m Model) agentHeader(a model.Agent, w int) []string {
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	state := m.machineLead(a) + m.statusStyle(a.Display.Token).Render(a.Display.Glyph+" "+a.Display.Label) +
-		lipgloss.NewStyle().Foreground(m.pal.token(a.Display.Token)).Render(reasonText(a))
-	ages := subtle.Render(fmt.Sprintf("in this state %s · age %s",
-		model.FormatSince(m.now.Sub(a.Since)), model.FormatSince(m.now.Sub(a.CreatedAt))))
-	title := lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true).Render(a.Title) + faint.Render(m.titleWritten(a))
-	sep := faint.Render(" · ")
-	where := []string{subtle.Render(a.Folder)}
-	if t := terminalText(a); t != "" {
-		where = append(where, subtle.Render(t))
-	}
-	if live(a) {
-		where = append(where, subtle.Render(orDash(a.Model)), m.contextText(a.Context, cardMeters[0]))
-		if s := a.Spent; s != nil && s.Tokens() > 0 {
-			where = append(where, subtle.Render(tokens(s.Tokens())+" tokens"))
-		}
-		if s := a.Spent; s != nil && s.CostUSD > 0 {
-			where = append(where, subtle.Render(fmt.Sprintf("$%.2f", s.CostUSD)))
-		}
-	} else {
-		where = append(where, subtle.Render("its process has ended"))
-	}
-	return []string{spread(state, ages, w), fit(title, w), fit(strings.Join(where, sep), w)}
 }
 
 // machineLead begins the view's first line while a's host's machine isn't
@@ -212,14 +138,16 @@ func terminalText(a model.Agent) string {
 	return tty
 }
 
-// needsYou is what a needs from you and where to answer, behind a bar in
-// its color. Where matches the status bar's Enter hint (onEnter's order);
-// for a background session with no findable terminal, it is the command
-// that opens it, as Enter's toast says (backgroundNoTab).
-func (m Model) needsYou(a model.Agent, w int) []string {
-	col := m.pal.token(a.Display.Token)
-	bar := lipgloss.NewStyle().Foreground(col).Render("▌ ")
-	what, where := needsText(a), m.keys.says(keys.GoToTab, "goes to its "+orName(a.Terminal.Name(), "terminal")+" tab ↗")
+// needsYou is what a needs from you, under what header, and where to answer; no
+// header for one that needs nothing, or only your next prompt. Where matches the
+// status bar's Enter hint (onEnter's order); for a background session with no
+// findable terminal, it is the command that opens it, as Enter's toast says
+// (backgroundNoTab).
+func (m Model) needsYou(a model.Agent) (label, what, where string) {
+	if label, what = needsText(a); label == "" {
+		return "", "", ""
+	}
+	where = m.keys.says(keys.GoToTab, "goes to its "+orName(a.Terminal.Name(), "terminal")+" tab ↗")
 	opens := a.AttachCommand() + " opens it"
 	if m.here.InPlace() {
 		opens = cmp.Or(m.keys.says(keys.GoToTab, "opens it here"), opens)
@@ -240,10 +168,7 @@ func (m Model) needsYou(a model.Agent, w int) []string {
 	case !m.focus.CanFocus(a):
 		where = m.keys.says(keys.GoToTab, "says where it is")
 	}
-	switch a.Because {
-	case model.BecauseApproval, model.BecauseQuestion, model.BecauseDialog:
-		where = strings.TrimSuffix("answer it in its session: "+where, ": ")
-	case model.BecauseExited:
+	if a.Because == model.BecauseExited {
 		where = "resume it in its folder"
 		h := model.HarnessWordsOf(a.Harness)
 		switch command := h.ByHand(); {
@@ -255,14 +180,8 @@ func (m Model) needsYou(a model.Agent, w int) []string {
 		if done := m.keys.cap(model.ActionDone); done != "" {
 			where += ", or mark it done (" + done + ")"
 		}
-	case model.BecauseTurnDone, model.BecauseError:
-		// Listed for the exhaustive linter: answered at its prompt, which where already names.
 	}
-	return []string{
-		m.sectionTitle("NEEDS YOU"),
-		bar + lipgloss.NewStyle().Foreground(col).Bold(true).Render(ansi.Truncate(what, w-2, "…")),
-		bar + lipgloss.NewStyle().Foreground(m.pal.subtle).Render(ansi.Truncate(where, w-2, "…")),
-	}
+	return label, what, where
 }
 
 // opensUnshown is the command that opens a, a background session no findable
@@ -278,67 +197,34 @@ func opensUnshown(a model.Agent) string {
 	}
 }
 
-// needsText is what a asks for, in its hooks' words when they gave some,
-// else Claude's.
-func needsText(a model.Agent) string {
+// needsText is what a asks for, in its hooks' words when they gave some, else
+// Claude's, and the header it goes under; none for one that needs nothing, or whose
+// turn is done: it waits for your next prompt.
+func needsText(a model.Agent) (label, what string) {
+	if a.State != model.StateNeedsYou {
+		return "", ""
+	}
 	switch a.Because {
 	case model.BecauseApproval:
 		if a.Pending != nil {
-			return a.Detail
+			return "approve", strings.TrimPrefix(a.Detail, "approve ")
 		}
-		return "it waits for your approval (" + a.Detail + ")"
+		return "approve", "it waits for your approval (" + a.Detail + ")"
 	case model.BecauseQuestion:
 		if a.Pending != nil {
-			return "it asks you a question: " + strings.TrimPrefix(a.Detail, "question: ")
+			return "asks you", strings.TrimPrefix(a.Detail, "question: ")
 		}
-		return "it asks you a question (" + a.Detail + ")"
+		return "asks you", "it has a question (" + a.Detail + ")"
 	case model.BecauseDialog:
-		return "a dialog is open: " + a.Detail
-	case model.BecauseTurnDone:
-		return "its turn is done: it waits for your next prompt"
+		return "dialog", "a dialog is open: " + a.Detail
 	case model.BecauseError:
-		return "its turn ended in an error: " + strings.TrimPrefix(a.Detail, "error: ")
+		return "failed", strings.TrimPrefix(a.Detail, "error: ")
 	case model.BecauseExited:
+		return "ended", a.Detail
+	case model.BecauseTurnDone:
+		return "", ""
 	}
-	return a.Detail
-}
-
-func (m Model) canEdit(a model.Agent) bool {
-	return slices.ContainsFunc(m.actions, func(act model.Action) bool { return act.Name == model.ActionEdit }) &&
-		m.keys.cap(model.ActionEdit) != "" && slices.Contains(a.Actions, model.ActionEdit)
-}
-
-// where is where a runs: full folder, terminal, its tab in the TUI showing
-// it when that TUI has several (· OpenCode tab 2 of 3), how to open it when
-// attn hosts it, and its host.
-func (m Model) where(a model.Agent, w int) []string {
-	terminal := "– (attn can't tell)"
-	switch name, tty := a.TerminalName(), a.TTY; {
-	case !live(a):
-		terminal = "– (its process has ended)"
-	case name != "" && tty != "":
-		terminal = name + ", on " + tty
-	case name != "":
-		terminal = name
-	case tty != "":
-		terminal = "on " + tty
-	}
-	if t := a.Tab; live(a) && t != nil && t.Of > 1 {
-		terminal += " · " + m.harnessName(a.Harness) + " " + t.Words()
-	}
-	host := m.open.detail.HostName
-	if host == "" {
-		host = a.Host
-	}
-	lines := []string{
-		m.sectionTitle("WHERE"),
-		m.row("folder", a.Cwd, w),
-		m.row("terminal", terminal, w),
-	}
-	if a.Hosted() {
-		lines = append(lines, m.row("attach", a.AttachCommand(), w))
-	}
-	return append(lines, m.row("host", host, w))
+	return "needs you", a.Detail
 }
 
 // unreadWhy explains why a panel filled from the harness's sessions
@@ -380,96 +266,6 @@ func (m Model) deletedWords(copied string) string {
 		return t.AbsentWords(copied)
 	}
 	return ""
-}
-
-// processLines is the last process-use read for a and its descendants. A
-// session its harness serves (OpenCode's) has no process of its own: it is
-// read in the TUI showing it (with that TUI's session count) and in the
-// server, which runs all its sessions and their commands; a background one in
-// the server alone. A Claude job with no pid (parked or background) has no
-// TUI or server to name, so its process has ended.
-func (m Model) processLines(a model.Agent, w int) []string {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	lines := []string{m.sectionTitle("PROCESS")}
-	p, h := m.open.process, m.harnessWords(a)
-	switch served := live(a) && h.Served && a.PID == 0; {
-	case served && h.Facts.Unplaced && m.open.gone:
-		return append(lines, faint.Render("none: "+m.harnessName(a.Harness)+"'s server, which runs it, isn't there now"))
-	case served && m.open.gone:
-		return append(lines, wrapped(faint, "none: neither a TUI that shows it nor "+m.harnessName(a.Harness)+"'s server runs", w)...)
-	case !live(a), m.open.gone:
-		return append(lines, faint.Render("none: its process has ended"))
-	case m.open.processErr != "":
-		return append(lines, faint.Render(ansi.Truncate("can't read its processes: "+m.open.processErr, w, "…")))
-	case p == nil:
-		return append(lines, faint.Render("reading what its processes use…"))
-	case p.Shows == 0 && p.Server == nil:
-		return append(lines, m.treeLines("pid", strconv.Itoa(p.PID)+" · up "+model.FormatSince(m.now.Sub(p.StartedAt)), "the agent", *p, w)...)
-	}
-	switch {
-	case p.PID == 0 && h.Facts.Unplaced:
-		lines = append(lines, m.row("its TUI", "– (attn can't tell which shows it)", w))
-	case p.PID == 0:
-		lines = append(lines, m.row("its TUI", "– (none shows it: its turn runs on in the server)", w))
-	default:
-		lines = append(lines, m.treeLines("its TUI", m.upText(*p)+fmt.Sprintf(" · shows %d %s", p.Shows, plural(p.Shows, "session", "sessions")), "its TUI", *p, w)...)
-	}
-	if s := p.Server; s != nil {
-		lines = append(lines, m.treeLines("server", m.upText(*s)+" · shared by every "+m.harnessName(a.Harness)+" session", "the server", *s, w)...)
-	}
-	return lines
-}
-
-// treeLines is p and its descendants' use, with first as the first row's
-// label and head its value; the process is named what.
-func (m Model) treeLines(first, head, what string, p model.Process, w int) []string {
-	lines := []string{m.row(first, head, w), m.row("processes", p.Breakdown(what), w)}
-	if p.Unreadable > 0 {
-		lines = append(lines, m.row("can't read", fmt.Sprintf("%d, another user's: left out below", p.Unreadable), w))
-	}
-	counted := p.Counted()
-	return append(lines,
-		m.row("CPU", fmt.Sprintf("%.0f%% of one core, %s, over the last %s", p.CPUPercent, counted, model.FormatSince(p.ReadAt.Sub(p.CPUSince))), w),
-		m.row("memory", model.FormatBytes(p.MemoryBytes)+", "+counted, w),
-	)
-}
-
-func (m Model) upText(p model.Process) string {
-	return "pid " + strconv.Itoa(p.PID) + " · up " + model.FormatSince(m.now.Sub(p.StartedAt))
-}
-
-// session is the open agent's session id and which of its conversations it
-// is in.
-func (m Model) session(w int) []string {
-	a, _ := m.openAgentNow()
-	conversation := "…"
-	if d := m.open.detail; m.open.have {
-		conversation = fmt.Sprintf("%d of %d", d.Conversation, d.Conversations)
-		if d.Conversation == 0 {
-			conversation = fmt.Sprintf("– (%d seen)", d.Conversations)
-		}
-		if next := startsNext(a); next != "" {
-			conversation += " · " + next + " starts the next"
-		}
-	}
-	lines := []string{
-		m.sectionTitle("SESSION"),
-		m.row("session", orDash(a.SessionID), w),
-		m.row("conversation", conversation, w),
-	}
-	if t := m.open.detail.Transcript; t != nil {
-		lines = append(lines, m.row("transcript", t.Words(m.now.Local()), w))
-	}
-	if a.Version != "" {
-		lines = append(lines, m.row("harness", m.harnessName(a.Harness)+" "+versionText(a, m.installed(a.Harness)), w))
-	}
-	if mv := a.Move; mv != nil {
-		lines = append(lines, m.row("move", mv.Words(a.Harness), w))
-	}
-	if r := a.Restart; r != nil {
-		lines = append(lines, m.row("restart", r.Words(a.Harness), w))
-	}
-	return lines
 }
 
 func (m Model) sectionTitle(t string) string {

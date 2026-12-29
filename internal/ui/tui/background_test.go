@@ -126,9 +126,8 @@ func TestNeedsYouOfABackgroundSession(t *testing.T) {
 		f := backgroundFixture(t, func(a *model.Agent) { a.Job, a.TTY, a.Terminal = tt.job, "/dev/ttys012", "" })
 		m, _, _ := enterModel(t, f, 120, 32)
 		a, _ := onAgent(t, m, nightlyID).current()
-		lines := m.needsYou(a, 120)
-		if got := ansi.Strip(lines[len(lines)-1]); !strings.HasSuffix(got, tt.want) {
-			t.Errorf("job %q: the needs-you line %q, want it to end %q", tt.job, got, tt.want)
+		if _, _, got := m.needsYou(a); got != tt.want {
+			t.Errorf("job %q: the needs-you line %q, want %q", tt.job, got, tt.want)
 		}
 	}
 }

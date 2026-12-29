@@ -282,6 +282,9 @@ func TestFacts(t *testing.T) {
 	if f.Prompt.Text != "second\nprompt" || f.Words.Text != "done" || !f.Words.At.Equal(at(s.ordinal-1)) {
 		t.Errorf("prompt %+v, words %+v", f.Prompt, f.Words)
 	}
+	if f.First == nil || f.First.Text != "first" || f.First.At.IsZero() || !f.First.At.Before(since) {
+		t.Errorf("the first prompt: %+v", f.First)
+	}
 	if f.ToolCalls.Count != 5 || f.Files.Count != 2 || !slices.Equal(f.Files.Items, []string{"a.go", "b.go"}) || f.Commits.Count != 1 || !slices.Equal(f.Commits.Items, []string{"fix: it"}) {
 		t.Errorf("calls %+v, files %+v, commits %+v", f.ToolCalls, f.Files, f.Commits)
 	}
@@ -296,6 +299,17 @@ func TestFacts(t *testing.T) {
 	}
 }
 
+// An answer longer than a fact holds is cut, and keeps its last paragraph
+// beside.
+func TestFactsOfALongAnswer(t *testing.T) {
+	h := newHome(t)
+	h.rollout(threadN(1), begin(threadN(1), "").prompt("first").words(strings.Repeat("what I did ", 800)+"\n\nShall I push it?").String())
+	f, err := h.read.Facts(t.Context(), node.FactsQuery{SessionID: threadN(1)})
+	if err != nil || f.Words == nil || !f.Words.Cut || f.Words.End != "Shall I push it?" || strings.Contains(f.Words.Text, "push") {
+		t.Errorf("words %+v, %v", f.Words, err)
+	}
+}
+
 // Facts are bounded as every read is, and say so.
 func TestFactsPartial(t *testing.T) {
 	h := newHome(t)
@@ -305,7 +319,7 @@ func TestFactsPartial(t *testing.T) {
 	}
 	h.rollout(threadN(1), s.words("last").String())
 	f, err := h.read.Facts(t.Context(), node.FactsQuery{SessionID: threadN(1), Since: time.Time{}})
-	if err != nil || !f.Partial || f.Words == nil || f.Prompt != nil {
+	if err != nil || !f.Partial || f.Words == nil || f.Prompt != nil || f.First == nil || f.First.Text != "first" {
 		t.Errorf("facts = %+v, %v", f, err)
 	}
 	if w := h.work(node.WorkQuery{SessionID: threadN(1)}); !w.Partial {

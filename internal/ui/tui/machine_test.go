@@ -60,8 +60,8 @@ func TestAnAgentOnASleepingHost(t *testing.T) {
 			golden(t, "card_box_"+c.name+"_120x32", board)
 			m, _ := openModel(t, f, 120, 32, 0, 1)
 			a, _ := m.openAgentNow()
-			if first := ansi.Strip(m.agentHeader(a, 120)[0]); !strings.HasPrefix(first, c.lead) {
-				t.Errorf("the view's first line: %q, want it to begin %q", first, c.lead)
+			if got := overviewText(m, a, 120, 30); !strings.Contains(got, " state      "+c.lead) {
+				t.Errorf("the view's state: %q, want it to begin %q", got, c.lead)
 			}
 			golden(t, "agent_box_"+c.name+"_120x32", m)
 		})

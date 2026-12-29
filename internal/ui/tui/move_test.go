@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/model"
@@ -70,9 +69,9 @@ func TestPaletteOffersMove(t *testing.T) {
 }
 
 // boxWords is the words of m's move confirmation, single-spaced, without the
-// panel's edge.
+// popup's edges.
 func boxWords(m Model) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.moveBox(*m.moving)), "▌", "")), " ")
+	return wordsIn(m.moveBox(*m.moving))
 }
 
 // iTermTab is the tab of the fixture's first agent, in iTerm2, with its shell
@@ -94,11 +93,12 @@ func TestPaletteMovesIntoAttn(t *testing.T) {
 	}
 	box := boxWords(m)
 	for _, words := range []string{
-		"Move “M5 weekly digest” into attn's tmux?",
-		"Its tab gets its shell back, then runs attn attach, showing it there again.",
-		"Don't run the resume command Claude prints there as it ends: attn hosts the conversation then.",
-		"Left behind: AWS_PROFILE, VIRTUAL_ENV.",
-		"y/enter move", "n/esc cancel",
+		"Move “M5 weekly digest” into attn?",
+		"its Claude ends in its tab once its turn is done, then resumes in attn's tmux, the same agent with its arguments",
+		"its tab gets its shell back, then shows the agent again with attn attach",
+		"Don't run the resume command Claude prints there as it ends: attn has the conversation then.",
+		"left behind AWS_PROFILE, VIRTUAL_ENV it resumes in your login shell, which lacks them or sets them otherwise",
+		"enter move", "esc cancel",
 	} {
 		if !strings.Contains(box, words) {
 			t.Errorf("the confirmation lacks %q:\n%s", words, box)
@@ -142,8 +142,8 @@ func TestPaletteMoveElsewhere(t *testing.T) {
 	openerOf(m).tab = ghostty
 	openerOf(m).reattachErr = terminal.ErrCantOpen
 	m = runPalette(t, m, "move into attn")
-	if box := boxWords(m); !strings.Contains(box, "Its tab gets its shell back; Enter on the board, or attn attach there, opens it.") ||
-		strings.Contains(box, "Left behind") {
+	if box := boxWords(m); !strings.Contains(box, "its tab gets its shell back; enter on the board, or attn attach there, opens it") ||
+		strings.Contains(box, "left behind") {
 		t.Errorf("in Ghostty, nothing left behind:\n%s", box)
 	}
 	api.moved = model.Operation{ID: "o-2", Kind: model.OperationMove, Agent: digest.ID, State: model.OperationWaiting}
@@ -255,8 +255,8 @@ func TestPaletteMovesNow(t *testing.T) {
 	m = runPalette(t, m, "move into attn")
 	box := boxWords(m)
 	for _, words := range []string{
-		"Its Claude ends in its tab, and its conversation resumes in attn's tmux",
-		"Left behind: unknown. attn can't read the environment your tab's Claude began with; it resumes in your login shell's.",
+		"its Claude ends in its tab, then resumes in attn's tmux",
+		"left behind unknown: attn can't read its environment, and it resumes in your login shell's",
 	} {
 		if !strings.Contains(box, words) {
 			t.Errorf("the confirmation lacks %q:\n%s", words, box)

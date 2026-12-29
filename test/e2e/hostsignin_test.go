@@ -131,7 +131,7 @@ func TestSignInFromHosts(t *testing.T) {
 	b.send(t, "N")
 	b.waitFor(t, "the sign-in again", asks)
 	b.send(t, loginCode+"\r")
-	b.waitFor(t, "the picker on sb1", showsAll("New agent on sb1"))
+	b.waitFor(t, "the picker on sb1", showsAll("New agent", "Claude on sb1"))
 	signedIn(true)
 	b.send(t, "\x1b")
 	b.waitRow(t, "sb1", "connected", "ok")
@@ -142,7 +142,7 @@ func TestSignInFromHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.send(t, "N")
-	b.waitFor(t, "the picker on sb1, nothing signed in", showsAll("New agent on sb1", "Claude on sb1 says it needs no sign-in now"))
+	b.waitFor(t, "the picker on sb1, nothing signed in", showsAll("New agent", "Claude on sb1 says it needs no sign-in now"))
 	b.send(t, "\x1b")
 	b.waitRow(t, "sb1", "connected", "ok")
 
@@ -155,7 +155,7 @@ func TestSignInFromHosts(t *testing.T) {
 	b.waitFor(t, "the palette's sign-in", asks)
 	b.send(t, loginCode+"\r")
 	b.waitFor(t, "signed in, and nothing more", func(s string) bool {
-		return showsAll("Claude is signed in on sb1", "▌ sb1 connected")(s) && !strings.Contains(s, "New agent on")
+		return showsAll("Claude is signed in on sb1", "▌ sb1 connected")(s) && !strings.Contains(s, "New agent")
 	})
 
 	signOut()
@@ -163,9 +163,9 @@ func TestSignInFromHosts(t *testing.T) {
 	b.send(t, "\x1b")
 	b.waitFor(t, "the board", func(s string) bool { return !strings.Contains(s, "hosts (2)") })
 	b.send(t, "N")
-	b.waitFor(t, "the picker on this machine", showsAll("New agent on this machine"))
-	b.send(t, "\t")
-	b.waitFor(t, "the picker on sb1", showsAll("New agent on sb1"))
+	b.waitFor(t, "the picker on this machine", showsAll("New agent", "Claude on this machine"))
+	b.send(t, "\t\x1b[C")
+	b.waitFor(t, "the picker on sb1", showsAll("New agent", "Claude on sb1"))
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

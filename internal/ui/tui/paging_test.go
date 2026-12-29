@@ -337,7 +337,7 @@ func TestEventsPageLoadsOlder(t *testing.T) {
 // The Overview pages by lines: the last line above ▼ becomes the first under
 // ▲, and back; to its end and back.
 func TestOverviewPages(t *testing.T) {
-	m, _ := openModel(t, cardFixture(t), 80, 16, 0, 1)
+	m, _ := finishedModel(t, 80, 16, finishedFacts())
 	_, h := m.tabContentSize()
 	end := m.maxScroll()
 	if end <= h {
@@ -442,17 +442,20 @@ func keysPageThrough(t *testing.T, w, h int, pressed ...string) {
 		if all, _ := tabsModel(t, w, h, "?"); len(m.selectable()) >= len(all.selectable()) {
 			t.Fatalf("%q kept every row", pressed)
 		}
-		if lines, _ := m.keyLines(m.helpWidth() - 3); len(lines) <= m.helpRoom() {
+		if lines, _ := m.keyLines(m.helpInner()); len(lines) <= m.helpRoom() {
 			t.Fatalf("%q kept %d lines, which fit the room of %d", pressed, len(lines), m.helpRoom())
 		}
 	}
-	lines, at := m.keyLines(m.helpWidth() - 3)
-	// When two lines or fewer show between ▲ and ▼, a run of row-less lines (a
-	// section's blank line and title, the reserved keys) can be taller than the
-	// window, so a page skips some of them, as j and k do. With one line, it is
-	// the selected row's alone, and a page can't keep its edge line.
-	least := m.helpRoom()
-	small, one := least <= 4, least <= 3
+	lines, at := m.keyLines(m.helpInner())
+	// When few lines show between ▲ and ▼, a run of row-less lines (a section's
+	// blank line and title, the reserved keys) can be taller than the window,
+	// so a page skips some of them, as j and k do. With one line, it is the
+	// selected row's alone, and a page can't keep its edge line.
+	shows, run, was := m.helpRoom()-2, 0, -1
+	for _, a := range at {
+		run, was = max(run, a.line-was-1), a.line
+	}
+	small, one := shows < run, shows <= 1
 	for _, k := range []string{"ctrl+f", "ctrl+b", "pgdown", "pgup"} {
 		d := 1
 		if k == "ctrl+b" || k == "pgup" {
@@ -527,7 +530,7 @@ func keysPageThrough(t *testing.T, w, h int, pressed ...string) {
 // to the row's own.
 func TestKeysPageFromUnderANote(t *testing.T) {
 	m, _ := tabsModel(t, 80, 16, "?")
-	lines, at := m.keyLines(m.helpWidth() - 3)
+	lines, at := m.keyLines(m.helpInner())
 	m.help.note = strings.Repeat("a refusal long enough to wrap under the keys ", 6)
 	start, end := rowStack.window(len(lines), m.helpRoom(), m.helpLine(at), m.help.start)
 	m = press(t, m, "ctrl+f")
@@ -545,7 +548,7 @@ func TestKeysShowASectionsTitleWithItsFirstRow(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {60, 20}, {120, 24}} {
 		m, _ := tabsModel(t, size[0], size[1], "?")
 		what := fmt.Sprintf("%dx%d", size[0], size[1])
-		_, at := m.keyLines(m.helpWidth() - 3)
+		_, at := m.keyLines(m.helpInner())
 		for range at {
 			m = press(t, m, "j")
 		}

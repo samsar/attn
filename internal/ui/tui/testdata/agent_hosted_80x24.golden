@@ -5,20 +5,20 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background         
                                                                                 
- ◆ needs you · approval                              in this state 32m · age 2d 
- token refresh, safely  yours · 2h ago, in place of Claude's “fix token refres… 
- atlas · attn's tmux ttys010 · claude-opus-5-5 · ctx ━━━━ 41%                   
+  goal       Refresh tokens without the race between two tabs that both see an  
+             expired one.                                                       
+  state      ◆ needs you · approval · 32m                                       
                                                                                 
- NEEDS YOU                                                                      
- ▌ approve Bash: git push origin feat/auth                                      
- ▌ answer it in its session: b opens it beside the board ↗                      
+  approve  ▌ Bash: git push origin feat/auth                                    
+           ▌ b opens it beside the board ↗                                      
+  you      ▌ the race test still flakes: run it 100 times and fix      40m ago  
+           ▌ what fails                                                         
+  claude   ▌ It passes 100 times now; pushing needs your approval.     15m ago  
                                                                                 
- CARD  version 1                                                                
- goal            Refresh tokens without the race between two tabs that both see 
-                 an expired one.  you · 2h ago                                  
- done when       CI green on feat/auth, and the race test passes 100 times in a 
-                 row.  you · 2h ago                                             
- where it stands –                                                              
- ▼ 28 more lines · j or ↓ scrolls down                                          
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────╮ 
+ │ model     opus-5-5                   folder    …sers/test/projects/atlas   │ 
+ │ context   ━━━━━━━━ 41% of 1M         terminal  attn's tmux ttys010         │ 
+ │ process   4002 · up 3h               host      this machine                │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────── 
   ⏎  open here   o  open in a tab ↗   esc  board ←            ctrl+z  show less 

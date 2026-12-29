@@ -27,10 +27,11 @@ import (
 // starts where nothing is there. Enter starts Claude in the
 // selected folder in attn's tmux, through the same daemon request as attn
 // new, then shows it as Enter does, one at a time with Enter, o, b and s.
-// Where the daemon holds hosts, tab picks the host it starts on, listing
-// the folders agents ran in there, ~ its home. Where the host selected may
-// have more than one harness, shift+tab picks it, starting at config.yaml's
-// default each time; one the host lacks is named, and Enter says how it gets
+// Where the daemon holds hosts, or one of them may have more than one harness,
+// each is a field too: tab goes between them and ←/→ change the one in use, the
+// folders those agents ran in on that host, ~ its home. The picker opens on the
+// host and harness you last started from it, this Mac and config.yaml's default
+// before that; a harness the host lacks is named, and Enter says how it gets
 // there. One there without attn's hooks has them put in as its agent starts,
 // which the picker says before you press Enter. N in Hosts opens the picker
 // on the host selected, or says why no agent can start there now. Where the
@@ -38,7 +39,6 @@ import (
 // terminal (signin.go); so does N where none there is.
 
 const (
-	maxPickerWidth = 76
 	// maxPickerRows is the most folders listed at once (fewer on a short
 	// screen); the list keeps its height as you type so the box doesn't move.
 	maxPickerRows = 8
@@ -61,8 +61,20 @@ type folder struct {
 	typed   bool
 }
 
+// pickField is one of the picker's fields.
+type pickField int
+
+const (
+	atFolder pickField = iota
+	atHost
+	atHarness
+)
+
 type folderPicker struct {
 	text field
+	// at is the field ←/→ act on; what you type goes to the text whichever it is,
+	// and ↑/↓ move in its folders.
+	at pickField
 	// harness is the id of the harness the agent starts on, harnesses those of
 	// host (startHarnesses), in the daemon's order.
 	harness   string
@@ -100,17 +112,36 @@ func newFolderPicker(board model.Board, hosts []model.Host, home string) *folder
 	return p
 }
 
-// switchHarness moves the picker to the next harness, wrapping around.
-func (p *folderPicker) switchHarness() {
-	i := slices.Index(p.harnesses, p.harness)
-	p.harness = p.harnesses[(i+1)%len(p.harnesses)]
+// stops are the picker's fields with something to choose, in the order tab goes
+// through them.
+func (p folderPicker) stops() []pickField {
+	var out []pickField
+	if len(p.hosts) > 1 {
+		out = append(out, atHost)
+	}
+	if len(p.harnesses) > 1 {
+		out = append(out, atHarness)
+	}
+	return append(out, atFolder)
 }
 
-// switchHost moves the picker to the next host, wrapping around, as
-// pickHost does; homeDir is this Mac's home.
-func (p *folderPicker) switchHost(board model.Board, homeDir string) {
-	i := slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == p.host })
-	p.pickHost(p.hosts[(i+1)%len(p.hosts)].Name, board, homeDir)
+// step moves d fields on, wrapping around.
+func (p *folderPicker) step(d int) {
+	stops := p.stops()
+	p.at = stops[(max(slices.Index(stops, p.at), 0)+d+len(stops))%len(stops)]
+}
+
+// switchHarness moves the picker d harnesses on, wrapping around.
+func (p *folderPicker) switchHarness(d int) {
+	i, n := slices.Index(p.harnesses, p.harness), len(p.harnesses)
+	p.harness, p.note = p.harnesses[(i+d+n)%n], ""
+}
+
+// switchHost moves the picker d hosts on, wrapping around, as atHost does;
+// homeDir is this Mac's home.
+func (p *folderPicker) switchHost(d int, board model.Board, homeDir string) {
+	i, n := slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == p.host }), len(p.hosts)
+	p.pickHost(p.hosts[(i+d+n)%n].Name, board, homeDir)
 }
 
 // pickHost moves the picker to host, one of its hosts (this Mac where it
@@ -286,7 +317,7 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 		return m.stillOpening()
 	}
 	if !m.onHosts() {
-		return m.newAgentOn(model.HostLocal)
+		return m.newAgentOn(m.lastHost())
 	}
 	r := m.hostRowSelected()
 	if l, needs := m.hostToLogIn(); needs {
@@ -310,14 +341,76 @@ func (m Model) onNew() (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
-// newAgentOn opens the folder picker on host, on the default harness.
+// Start is where an agent started from the board's picker, and on which
+// harness: this Mac, and the daemon's default, where "". The next picker opens
+// on them.
+type Start struct{ Host, Harness string }
+
+// startKeptMsg is how keeping the last start went.
+type startKeptMsg struct{ err error }
+
+// lastHost is the host an agent last started on from the picker, or this Mac
+// where none can start there now.
+func (m Model) lastHost() string {
+	r, ok := m.hostNamed(m.started.Host)
+	if m.started.Host == "" || !ok || m.cantStartOn(r.Host) != "" {
+		return model.HostLocal
+	}
+	return m.started.Host
+}
+
+// firstHarness is the harness the picker opens on, of ids on host: the one an
+// agent last started on where host has it, else the default.
+func (m Model) firstHarness(host string, ids []string) string {
+	if there, _ := m.harnessThere(host, m.started.Harness); slices.Contains(ids, m.started.Harness) && !there.Missing {
+		return m.started.Harness
+	}
+	return m.defaultHarness(host, ids)
+}
+
+// keepStart keeps that an agent starts on host and harness. The default
+// harness is kept as none, so that a default you change later is taken.
+func (m *Model) keepStart(host, harness string) tea.Cmd {
+	now := Start{Host: host, Harness: harness}
+	if host == model.HostLocal {
+		now.Host = ""
+	}
+	if harness == m.defaultHarness(host, m.startHarnesses(host)) {
+		now.Harness = ""
+	}
+	if now == m.started {
+		return nil
+	}
+	m.started = now
+	if m.keepsStart == nil {
+		return nil
+	}
+	keeps := m.keepsStart
+	return func() tea.Msg { return startKeptMsg{keeps(now)} }
+}
+
+// startPicked starts an agent as p has it, in dir.
+func (m Model) startPicked(p folderPicker, dir string, create bool) (tea.Model, tea.Cmd) {
+	started := m
+	started.picker = nil
+	keep := started.keepStart(p.host, p.harness)
+	words := "Starting an agent in " + textutil.Tilde(dir, p.home)
+	if p.host != model.HostLocal {
+		words += " on " + p.host
+	}
+	next, cmd := started.begin(words, m.startCmd(p.host, p.harness, dir, create))
+	return next, tea.Batch(cmd, keep)
+}
+
+// newAgentOn opens the folder picker on host, on the harness last started, or
+// the default.
 func (m Model) newAgentOn(host string) (tea.Model, tea.Cmd) {
 	m.picker = newFolderPicker(m.board, m.startHosts(), m.homeDir)
 	if host != model.HostLocal {
 		m.picker.pickHost(host, m.board, m.homeDir)
 	}
 	m.picker.harnesses = m.startHarnesses(m.picker.host)
-	m.picker.harness = m.defaultHarness(m.picker.host, m.picker.harnesses)
+	m.picker.harness = m.firstHarness(m.picker.host, m.picker.harnesses)
 	ctx, api := m.ctx, m.api
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -438,6 +531,7 @@ func (m Model) onPickerFolders(msg pickerFoldersMsg) (tea.Model, tea.Cmd) {
 // the harness signed in, only Esc acts.
 func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	p := *m.picker
+	turn := map[string]int{"left": -1, "right": 1}
 	switch k := msg.String(); {
 	case k == keys.Esc:
 		m.picker = nil
@@ -446,21 +540,25 @@ func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case k == "enter":
 		return m.pickFolder(p)
-	case k == "tab" && len(p.hosts) > 1:
-		p.switchHost(m.board, m.homeDir)
+	case k == "tab":
+		p.step(1)
+	case k == "shift+tab":
+		p.step(-1)
+	case p.at == atHost && turn[k] != 0:
+		p.switchHost(turn[k], m.board, m.homeDir)
 		p.harnesses = m.startHarnesses(p.host)
 		if there, _ := m.harnessThere(p.host, p.harness); there.Missing || !slices.Contains(p.harnesses, p.harness) {
 			p.harness = m.defaultHarness(p.host, p.harnesses)
 		}
-	case k == "shift+tab" && len(p.harnesses) > 1:
-		p.switchHarness()
-		p.note = ""
+	case p.at == atHarness && turn[k] != 0:
+		p.switchHarness(turn[k])
 	case k == "up", k == "ctrl+p":
 		p.move(-1, m.pickerRows())
 	case k == "down", k == "ctrl+n":
 		p.move(1, m.pickerRows())
 	default:
 		if p.text.key(msg) {
+			p.at = atFolder
 			p.narrow()
 		}
 	}
@@ -472,6 +570,7 @@ func (m Model) onPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m Model) onPickerPaste(text string) (tea.Model, tea.Cmd) {
 	p := *m.picker
 	if !p.looking && !p.signing && p.text.paste(text) {
+		p.at = atFolder
 		p.narrow()
 	}
 	m.picker = &p
@@ -493,9 +592,8 @@ func (m Model) pickFolder(p folderPicker) (tea.Model, tea.Cmd) {
 	case p.row < len(p.rows) && there.NoModel() && r.State == model.HostConnected:
 		return m.signInThenStart(p)
 	case p.row < len(p.rows) && p.host != model.HostLocal:
-		m.picker = nil
 		dir := p.rows[p.row].path
-		return m.begin("Starting an agent in "+textutil.Tilde(dir, p.home)+" on "+p.host, m.startCmd(p.host, p.harness, dir, p.named(dir)))
+		return m.startPicked(p, dir, p.named(dir))
 	case p.row < len(p.rows):
 	case strings.HasPrefix(typed, "~") && p.home == "":
 		p.note = "attn doesn't know " + p.host + "'s home yet: type the whole path"
@@ -585,8 +683,7 @@ func (m Model) onLooked(msg lookedMsg) (tea.Model, tea.Cmd) {
 		m.picker = &p
 		return m, nil
 	}
-	m.picker = nil
-	return m.begin("Starting an agent in "+textutil.Tilde(msg.dir, m.homeDir), m.startCmd(model.HostLocal, p.harness, msg.dir, create))
+	return m.startPicked(p, msg.dir, create)
 }
 
 // startCmd has the daemon start harness (the daemon's default where "") on
@@ -651,69 +748,114 @@ func startRefused(err error) string {
 	return cleanErr(err)
 }
 
+// pickerRows is how many folders the list shows, whatever the picker's fields:
+// what a screen this tall leaves beside them and a note of two lines.
 func (m Model) pickerRows() int {
 	return max(min(maxPickerRows, m.h-16), 1)
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────
 
-// pickerBox draws the picker: its title, the text field, the folders, any
-// note, and its keys.
+// pickerBox draws the picker: where the agent starts and on which harness,
+// where there is a choice, the text, the folders, and a note. The harness has
+// its row on every host once one of them has a choice of it.
 func (m Model) pickerBox(p folderPicker) string {
-	w := min(maxPickerWidth, m.w-4)
-	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	name := model.HarnessWord(p.harness)
-	does := name + " in attn's tmux, opened here"
-	if !m.here.InPlace() {
-		does = name + " in attn's tmux"
-	}
-	title := "New agent"
+	k := m.kit(popMid, 9)
+	out := pop{width: popMid, title: "New agent", leave: "cancel", note: m.pickerNote(k, p), noteRows: m.pickerNoteRows(k, p)}
 	if len(p.hosts) > 1 {
-		title += " on " + m.hostWords(p.host)
-	}
-	title = ansi.Truncate(title, w-4, "…")
-	lines := []string{accent.Render(title) + "  " + subtle.Render(ansi.Truncate(does, max(w-6-lipgloss.Width(title), 0), "…"))}
-	say := func(words string, style lipgloss.Style) {
-		for l := range strings.SplitSeq(ansi.Wrap(words, w-4, ""), "\n") {
-			lines = append(lines, style.Render(l))
+		names := make([]string, len(p.hosts))
+		for i, h := range p.hosts {
+			names[i] = m.hostWords(h.Name)
 		}
+		at := slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == p.host })
+		out.body = append(out.body, k.choice("where", names, max(at, 0), p.at == atHost))
 	}
-	if there, known := m.harnessThere(p.host, p.harness); known && there.LacksHooks() {
-		say("puts attn's "+model.HarnessFactsOf(p.harness).HooksWord()+" in "+name+" on "+p.host+", which attn host remove takes out", subtle)
+	if slices.ContainsFunc(p.hosts, func(h model.Host) bool { return len(m.startHarnesses(h.Name)) > 1 }) {
+		names := make([]string, len(p.harnesses))
+		for i, id := range p.harnesses {
+			names[i] = model.HarnessWord(id)
+		}
+		out.body = append(out.body, k.choice("agent", names, max(slices.Index(p.harnesses, p.harness), 0), p.at == atHarness))
 	}
-	if waiting := m.hooksWaiting(p.host, p.harness); waiting != "" {
-		say(model.HooksWaitingWords(p.harness, waiting), lipgloss.NewStyle().Foreground(m.pal.waiting))
+	if len(out.body) > 0 {
+		out.body = append(out.body, "")
+	} else {
+		out.meta = model.HarnessWord(p.harness)
 	}
-	if r, ok := m.replacing(p.host, p.harness); ok {
-		say(name+" "+r.To+" replaces its running server, "+r.From+", for every session", lipgloss.NewStyle().Foreground(m.pal.waiting))
+	out.body = append(out.body, k.field("folder", p.text, "a path, or words to narrow the list", p.at == atFolder, 1)...)
+	out.body = append(append(out.body, ""), m.folderLines(k, p)...)
+	there, _ := m.harnessThere(p.host, p.harness)
+	out.primary = popKey{cap: "enter", label: "start", off: len(p.rows) == 0 || p.looking || p.signing || there.Missing}
+	out.keys = []string{"↑↓", "folder"}
+	if p.at != atFolder {
+		out.keys = []string{"←→", "change"}
 	}
-	lines = append(lines, "")
-	field := p.text.line(w-6, m.pal.fieldStyle(m.pal.text))
-	if p.text.empty() {
-		field = p.text.line(1, m.pal.fieldStyle(m.pal.text)) + faint.Render(" a path, or words to narrow the folders")
+	if len(p.stops()) > 1 {
+		out.keys = append(out.keys, "tab", "next field")
 	}
-	lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.accent).Render("› ")+field, "")
-	lines = append(lines, m.folderLines(p, w-4)...)
+	return m.popup(out)
+}
+
+// pickerNote is what the picker says under its folders: what it is doing, why
+// the last Enter started nothing, or what to know of the start it would make.
+func (m Model) pickerNote(k kit, p folderPicker) []string {
 	switch {
 	case p.looking:
-		lines = append(lines, "", subtle.Render("Looking at the folder…"))
+		return k.busy("Looking at the folder…")
 	case p.signing:
-		lines = append(lines, "", subtle.Render(signIn{host: p.host, harness: p.harness}.doing()+"…"))
+		return k.busy(signIn{host: p.host, harness: p.harness}.doing() + "…")
 	case p.note != "":
-		lines = append(lines, "")
-		say(p.note, lipgloss.NewStyle().Foreground(m.pal.errored))
+		return k.wrong(p.note)
 	}
-	hints := []string{"enter", "start it there", "↑/↓", "pick"}
-	if len(p.hosts) > 1 {
-		hints = append(hints, "tab", "host")
+	if know := m.startNote(k, p.host, p.harness); know != nil {
+		return know
 	}
-	if len(p.harnesses) > 1 {
-		hints = append(hints, "shift+tab", "harness")
+	typed := p.row < len(p.rows) && p.rows[p.row].typed
+	starts := "Starts " + model.HarnessWord(p.harness) + " on " + m.hostWords(p.host)
+	switch {
+	case len(p.stops()) > 1 && typed:
+		return k.help(starts + ", in the folder typed, made if it isn't there.")
+	case len(p.stops()) > 1 && len(p.rows) == 0:
+		return k.help(starts + ", in the folder you type.")
+	case len(p.stops()) > 1:
+		return k.help(starts + ".")
+	case typed:
+		return k.help("A folder that isn't there yet is made.")
 	}
-	lines = append(lines, "", m.pal.keyHints(append(hints, "esc", "close")...))
-	return m.panel(lines, w, m.pal.accent)
+	return nil
+}
+
+// startNote is all there is to know before harness starts on host, nil for
+// nothing.
+func (m Model) startNote(k kit, host, harness string) []string {
+	name := model.HarnessWord(harness)
+	there, known := m.harnessThere(host, harness)
+	if there.Missing {
+		return k.wrong(there.MissingWords(host))
+	}
+	var out []string
+	if known && there.LacksHooks() {
+		out = append(out, k.help("Puts attn's "+model.HarnessFactsOf(harness).HooksWord()+" in "+name+" on "+host+", which attn host remove takes out.")...)
+	}
+	if waiting := m.hooksWaiting(host, harness); waiting != "" {
+		out = append(out, k.warn(model.HooksWaitingWords(harness, waiting))...)
+	}
+	if r, ok := m.replacing(host, harness); ok {
+		out = append(out, k.warn(name+" "+r.To+" replaces its running server, "+r.From+", for every session.")...)
+	}
+	return out
+}
+
+// pickerNoteRows is the rows the note takes on whichever host and harness has
+// the most to say, two at least for why a folder won't do.
+func (m Model) pickerNoteRows(k kit, p folderPicker) int {
+	n := 2
+	for _, h := range p.hosts {
+		for _, id := range m.startHarnesses(h.Name) {
+			n = k.tallest(n, m.startNote(k, h.Name, id))
+		}
+	}
+	return n
 }
 
 // replacing says whether a start of harness on host replaces its running
@@ -739,37 +881,26 @@ func (Model) hostWords(host string) string {
 	return host
 }
 
-// folderLines are the picker's listed folders in w cells: each as you'd type
-// it, home as ~, cut from the start; on the right, faint, whether an agent
-// there is on the board or when one last was; the selected one in the
-// accent. Below, how many are out of sight, or why none are listed.
-func (m Model) folderLines(p folderPicker, w int) []string {
+// folderLines are the picker's listed folders: each as you'd type it, home as
+// ~, cut from the start, and at the right whether an agent there is on the
+// board or when one last was; then how many are out of sight, or why none are
+// listed. They are as many lines whatever is listed.
+func (m Model) folderLines(k kit, p folderPicker) []string {
 	rows := m.pickerRows()
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	var out []string
+	out := make([]string, 0, rows+1)
 	for i := p.start; i < min(p.start+rows, len(p.rows)); i++ {
-		f := p.rows[i]
-		note := m.folderNote(f)
-		path := cutStart(textutil.Tilde(f.path, p.home), max(w-4-lipgloss.Width(note)-2, 8))
-		line := " " + path
-		gap := max(w-lipgloss.Width(line)-lipgloss.Width(note)-1, 1)
-		if i == p.row {
-			out = append(out, lipgloss.NewStyle().Foreground(m.pal.ink).Background(m.pal.accent).Bold(true).Render(fit(line+strings.Repeat(" ", gap)+note+" ", w)))
-			continue
-		}
-		out = append(out, text.Render(line)+strings.Repeat(" ", gap)+faint.Render(note))
+		note := m.folderNote(p.rows[i])
+		path := cutStart(textutil.Tilde(p.rows[i].path, p.home), max(k.w-4-lipgloss.Width(note), 8))
+		out = append(out, k.row(popRow{label: path, right: k.subtle(note)}, i == p.row))
 	}
 	if len(p.rows) == 0 {
-		why := "no folders yet: type a folder's path, from / or ~"
+		why := "No folders yet. Type a path, from / or ~."
 		if !p.text.empty() {
-			why = "no folder an agent ran in matches: a path begins with / or ~"
+			why = "No folder an agent ran in matches. A path begins with / or ~."
 		}
-		out = append(out, faint.Render(" "+why))
+		out = append(out, "  "+k.subtle(ansi.Truncate(why, k.w-2, "…")))
 	}
-	for len(out) < rows {
-		out = append(out, "")
-	}
+	out = padded(out, rows)
 	var more []string
 	if p.start > 0 {
 		more = append(more, fmt.Sprintf("▲ %d more", p.start))
@@ -777,7 +908,7 @@ func (m Model) folderLines(p folderPicker, w int) []string {
 	if below := len(p.rows) - p.start - rows; below > 0 {
 		more = append(more, fmt.Sprintf("▼ %d more", below))
 	}
-	return append(out, faint.Render(" "+strings.Join(more, " · ")))
+	return append(out, "  "+k.faint(strings.Join(more, " · ")))
 }
 
 // folderNote is the faint note at the right of f: typed, on the board, or how
@@ -785,7 +916,7 @@ func (m Model) folderLines(p folderPicker, w int) []string {
 func (m Model) folderNote(f folder) string {
 	switch {
 	case f.typed:
-		return "the folder you typed"
+		return "as typed"
 	case f.onBoard:
 		return "on the board"
 	}

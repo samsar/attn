@@ -63,9 +63,9 @@ func TestPalette(t *testing.T) {
 	b.waitFor(t, "views, actions, agents, themes, settings")
 	row := b.paletteWords()
 	b.typeInPalette(t, row, "betazz")
-	b.waitFor(t, "nothing matches")
+	b.waitFor(t, "Nothing matches “betazz”.")
 	b.send(t, "\x7f\x7f")
-	b.waitFor(t, "agent     ● "+beta.name)
+	b.waitFor(t, "› ● "+beta.name)
 	if got := b.paletteWords(); got != row {
 		t.Errorf("the palette's words on row %d with the words cut back, not %d", got, row)
 	}
@@ -116,8 +116,8 @@ func TestPalette(t *testing.T) {
 	since = len(b.written())
 	b.send(t, "\x0b")
 	b.waitFor(t, "views, actions, agents, themes, settings")
-	b.waitFor(t, "› agent     ● "+beta.name) // what was run lately, first
-	if n := b.downTo(t, "theme     Dark"); n < 10 {
+	b.waitFor(t, "› ● "+beta.name) // what was run lately, first
+	if n := b.downTo(t, "Dark  attn's own dark background"); n < 10 {
 		t.Errorf("Dark after %d presses of ↓, not past the actions, the views and the agents", n)
 	}
 	b.waitForWritten(t, "the dark background, previewed", since, "\x1b]11;#0d1014")
@@ -191,13 +191,16 @@ type selection struct {
 func (b *board) paletteSelection() selection {
 	s := selection{line: -1}
 	for i, line := range strings.Split(b.screen(), "\n") {
-		if _, row, ok := strings.Cut(line, "▌ › "); ok {
+		if _, row, ok := strings.Cut(line, "│  › "); ok {
+			row, _, _ = strings.Cut(row, "│")
 			s.row, s.line = strings.TrimSpace(row), i
 		}
-		if _, count, ok := strings.Cut(line, "▌ ▲ "); ok {
+		if _, count, ok := strings.Cut(line, "│    ▲ "); ok {
+			count, _, _ = strings.Cut(count, "│")
 			s.above = strings.TrimSpace(count)
 		}
-		if _, count, ok := strings.Cut(line, "▌ ▼ "); ok {
+		if _, count, ok := strings.Cut(line, "│    ▼ "); ok {
+			count, _, _ = strings.Cut(count, "│")
 			s.below = strings.TrimSpace(count)
 		}
 	}
@@ -208,7 +211,7 @@ func (b *board) paletteSelection() selection {
 // palette.
 func (b *board) paletteWords() int {
 	for i, line := range strings.Split(b.screen(), "\n") {
-		if strings.Contains(line, "▌ : ") {
+		if strings.Contains(line, "│   : ") {
 			return i
 		}
 	}
@@ -221,7 +224,7 @@ func (b *board) typeInPalette(t *testing.T, row int, words string) {
 	t.Helper()
 	for i := range words {
 		b.send(t, words[i:i+1])
-		b.waitFor(t, "▌ : "+words[:i+1])
+		b.waitFor(t, "│   : "+words[:i+1])
 		if got := b.paletteWords(); got != row {
 			t.Errorf("the palette's words on row %d after %q, not %d", got, words[:i+1], row)
 		}

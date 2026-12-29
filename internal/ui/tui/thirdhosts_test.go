@@ -98,7 +98,7 @@ func TestSignsAThirdHarnessIn(t *testing.T) {
 
 	t.Run("the picker", func(t *testing.T) {
 		m, api, here := thirdModel(t, thirdOn(in, out))
-		m = press(t, pickerOnFresh(t, m), "shift+tab")
+		m = nextHarness(t, pickerOnFresh(t, m))
 		if m.picker.harness != adaptertest.ID {
 			t.Fatalf("picks %s", m.picker.harness)
 		}

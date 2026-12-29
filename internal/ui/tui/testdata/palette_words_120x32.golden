@@ -1,31 +1,31 @@
  ┌┐┼┼┌┐                                                                                                                 
  └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────────────────────────────────────────────── 
-                  ▌                                                                                   ived →    ?  keys 
-                  ▌ : re                                              ↑ ↓  move   ⏎  run   esc  close 
-  ◆ NEEDS YOU     ▌                                                                                                 2   
- ━━━━━━━━━━━━━━━━━▌   agent     ◆ token refresh, safely  atlas                              needs you ━━━━━━━━━━━━━━━━━ 
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌ › agent     ◆ git-repos-q6  git-repos                                   needs you ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ M5 weekly dig▌   agent     ● bump protos in 4 repos  atlas                               running iew notes    3d ▏ 
- ▕   curio        ▌   agent     ◌ curio M5 review  curio                                      waiting                 ▏ 
- ▕   input needed ▌   agent     ‖ SRE review notes  attn                                       paused until Mon…  54% ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌   archived  ✓ fix token refresh race  atlas                                  done ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌   archived  · bump protos in every downstream repo  protos                dropped ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ token refresh▌   archived  · why does the token refresh flake on CI  atlas-platform-servi… ended est hunt     2d ▏ 
- ▕   atlas        ▌   action    Resume                                         not while it needs you                 ▏ 
- ▕   approve Bash:▌   action    Waiting on…                                                        w  · ended         ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌   action    Drop  asks first                                                   X  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌   action    Edit card                                                          e                    
- ▕ ✖ nightly impor▌   action    What's new in attn                                                                      
- ▕   curio        ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                     
- ▕   failed       ▌ ▼ 9 more                                                                                            
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌                                                                                                     
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌ actions act on “M5 weekly digest”                                                                   
- ▕ ◆ design attn  ▌                                                                                                     
- ▕   attn                   ▏                                                                                           
- ▕   turn done     ━━━━ 61% ▏                                                                                           
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                                                                                            
-           ▼ 1 more                                                                                                     
+                      ╭─ Commands ─────────────────────────────────────── on “M5 weekly digest” ─╮  chived →    ?  keys 
+                      │                                                                          │
+  ◆ NEEDS YOU         │   : re                                                                   │                  2   
+ ━━━━━━━━━━━━━━━━━━━  │                                                                          │  ━━━━━━━━━━━━━━━━━━━ 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │    ◆ token refresh, safely  atlas                             needs you  │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ M5 weekly diges  │  › ◆ git-repos-q6  git-repos                                  needs you  │  eview notes    3d ▏ 
+ ▕   curio            │    ● bump protos in 4 repos  atlas                              running  │                    ▏ 
+ ▕   input needed  ━  │    ◌ curio M5 review  curio                                     waiting  │  d until Mon…  54% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │    ‖ SRE review notes  attn                                      paused  │  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │    ✓ fix token refresh race  atlas                      archived · done  │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ token refresh,   │    · bump protos in every downstream repo  protos    archived · dropped  │   test hunt     2d ▏ 
+ ▕   atlas            │    · why does the token refresh flake on CI  atlas-pl… archived · ended  │                    ▏ 
+ ▕   approve Bash: g  │    Resume                                        not while it needs you  │  d · ended         ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │    Waiting on…                                                       w   │  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │    Drop  asks first                                                  X   │                      
+ ▕ ✖ nightly import   │    Edit card                                                         e   │                      
+ ▕   curio            │    What's new in attn                                                    │                      
+ ▕   failed           │    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser   │                      
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │    ▼ 9 more                                                              │                      
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │                                                                          │                      
+ ▕ ◆ design attn      │                                                                          │                      
+ ▕   attn             │                                                                          │                      
+ ▕   turn done     ━  ├──────────────────────────────────────────────────────────────────────────┤                      
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │   enter  run    ↑↓  move                                     esc  close  │                      
+           ▼ 1 more   ╰──────────────────────────────────────────────────────────────────────────╯                      
                                                                                                                         
                                                                                                                         
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 

@@ -48,9 +48,9 @@ func TestArchivingAHostedAgentAtItsPrompt(t *testing.T) {
 	if m.form == nil || m.form.busy != "" || !m.form.ends {
 		t.Fatalf("X: form %+v, want the confirmation saying its Claude ends", m.form)
 	}
-	box := ansi.Strip(m.formBox(*m.form))
-	if !strings.Contains(box, "Drop “token refresh, safely”?") || !strings.Contains(box, "attn ends its Claude; u resumes it later") ||
-		!strings.Contains(box, "y/enter  drop") {
+	box := wordsIn(m.formBox(*m.form))
+	if !strings.Contains(box, "Drop “token refresh, safely”?") || !strings.Contains(box, "Its Claude ends, and it moves to Archived. u resumes it later.") ||
+		!strings.Contains(box, " enter drop ") {
 		t.Errorf("X's confirmation:\n%s", box)
 	}
 
@@ -128,7 +128,7 @@ func TestArchivingAHostedOpenCodeAgent(t *testing.T) {
 	race.Harness, race.PID = model.HarnessOpenCode, 0
 	m, _ := apiModel(t, f, 120, 32)
 	m = press(t, m, "j", "X")
-	if box := ansi.Strip(m.formBox(*m.form)); !strings.Contains(box, "attn ends its OpenCode; u resumes it later") {
+	if box := wordsIn(m.formBox(*m.form)); !strings.Contains(box, "Its OpenCode ends, and it moves to Archived. u resumes it later.") {
 		t.Errorf("X's confirmation:\n%s", box)
 	}
 	for answer, toast := range map[string]string{keyEndIt: "“token refresh, safely” → done; attn is ending its OpenCode", keyLeaveRunning: "“token refresh, safely” → done; its OpenCode runs on"} {

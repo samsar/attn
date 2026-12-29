@@ -1046,7 +1046,7 @@ func TestArchivedSaysWhatItDidNotSearch(t *testing.T) {
 // at once with k; the keys follow their selection
 // (TestHelpScrollsWithTheSelection).
 func TestScrollsClampOnResize(t *testing.T) {
-	m, _ := openModel(t, cardFixture(t), 80, 24, 0, 1)
+	m, _ := openModel(t, cardFixture(t), 80, 16, 0, 1)
 	for range m.maxScroll() + 3 {
 		m = press(t, m, "j")
 	}

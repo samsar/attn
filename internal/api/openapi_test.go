@@ -958,8 +958,9 @@ func (specFacts) Facts(_ context.Context, q node.FactsQuery) (model.Facts, error
 	}
 	return model.Facts{
 		SessionID: q.SessionID, Since: q.Since, Partial: true,
+		First:     &model.Fact{Text: "look at the parser", At: testNow, From: model.FromTranscript},
 		Prompt:    &model.Fact{Text: "fix the parser", At: testNow, From: model.FromTranscript},
-		Words:     &model.Fact{Text: "Done.", At: testNow, From: model.FromTranscript},
+		Words:     &model.Fact{Text: "Done…", Cut: true, End: "Shall I push it?", At: testNow, From: model.FromTranscript},
 		Recap:     &model.Fact{Text: "The parser fix is done.", At: testNow, From: model.FromRecap},
 		ToolCalls: model.Fact{Count: 3, At: testNow, From: model.FromTranscript},
 		Files:     model.Fact{Count: 1, Items: []string{"parser.go"}, At: testNow, From: model.FromTranscript},

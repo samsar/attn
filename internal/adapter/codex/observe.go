@@ -600,7 +600,7 @@ func (all rollouts) introduce(thread string, c *card) (err error) {
 	m := h.own().meta
 	c.kind, c.root, c.cwd, c.version = kindOf(m.Thread, m.Source), m.Session, m.Cwd, versionOf(m.Version)
 	if c.kind.root || c.kind.subagent {
-		c.prompt, err = h.firstPrompt()
+		c.prompt, _, err = h.firstPrompt()
 	}
 	return pathless(err)
 }

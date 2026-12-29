@@ -5555,7 +5555,7 @@ components:
           description: "The chief's alone: why it would change each field you wrote, which its write proposes instead. Refused from you, 400."
     Facts:
       type: object
-      description: What an agent's current conversation says since you last looked, read with no model. `prs` is the pull requests it linked first since, as Claude Code's own records say, absent for a harness that records none (OpenCode, Codex).
+      description: What an agent's current conversation says since you last looked, read with no model. `first` is its first prompt, absent when attn didn't find it near the beginning. `prs` is the pull requests it linked first since, as Claude Code's own records say, absent for a harness that records none (OpenCode, Codex).
       required: [agent, session_id, tool_calls, files, commits]
       properties:
         agent:
@@ -5566,6 +5566,8 @@ components:
           type: string
           format: date-time
           description: When you last looked, or the time asked for; absent for the conversation's beginning.
+        first:
+          $ref: "#/components/schemas/Fact"
         prompt:
           $ref: "#/components/schemas/Fact"
         words:
@@ -5593,6 +5595,12 @@ components:
       properties:
         text:
           type: string
+        cut:
+          type: boolean
+          description: The text is only how it begins.
+        end:
+          type: string
+          description: The last paragraph of an answer whose text is cut, unless that is too long as well.
         count:
           type: integer
         items:

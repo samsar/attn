@@ -513,7 +513,7 @@ func (m Model) savedText(msg keysSavedMsg) string {
 // trackHelp scrolls the selected row into view, with its section title
 // when it is the section's first (titledHelp).
 func (m *Model) trackHelp() {
-	lines, at := m.keyLines(m.helpWidth() - 3)
+	lines, at := m.keyLines(m.helpInner())
 	m.help.start, _ = m.titledHelp(len(lines), at, m.help.start)
 }
 
@@ -538,7 +538,7 @@ func (m Model) titledHelp(n int, at []keyAt, start int) (int, int) {
 // window already shows that end, it stays and the selection goes to the
 // furthest row shown (furthestRow).
 func (m *Model) pageHelp(d int) {
-	lines, at := m.keyLines(m.helpWidth() - 3)
+	lines, at := m.keyLines(m.helpInner())
 	if len(at) == 0 {
 		return
 	}
@@ -620,98 +620,89 @@ func (m Model) helpLine(at []keyAt) int {
 	return 0
 }
 
-// helpBox is the keys, in two columns when they fit, under a fixed title and
-// the search, with a line about the selected binding or the rebinding in
-// progress. Keys taller than the screen scroll with the selection, the first
-// and last rows counting those above and below. The list and the note each
-// keep their height for the screen's size (helpHeight, noteRoom), so nothing
-// moves as the selection, the search or the rebinding changes them.
+// helpBox is the keys: the search, the rows, a note on the one selected or on
+// its rebinding, and the box's own keys. It is as tall whatever the search
+// keeps and the note says.
 func (m Model) helpBox() string {
-	w := m.helpWidth()
-	inner := w - 3
-	lines, at := m.keyLines(inner)
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	var shown []string
+	out := m.helpPop()
+	k := m.kit(out.width, 0)
+	lines, at := m.keyLines(k.w)
 	if len(lines) == 0 {
-		shown = append(shown, faint.Render(ansi.Truncate("no key matches “"+strings.TrimSpace(m.help.search.words())+"”", inner, "…")))
+		out.body = append(out.body, k.subtle(ansi.Truncate("No key matches “"+strings.TrimSpace(m.help.search.words())+"”.", k.w, "…")))
 	} else {
 		start, end := rowStack.window(len(lines), m.helpRoom(), m.helpLine(at), m.help.start)
-		shown = slices.Clone(lines[start:end])
 		if start > 0 {
-			shown = append([]string{faint.Render(fmt.Sprintf("▲ %d more lines", start))}, shown...)
+			out.body = append(out.body, k.faint(fmt.Sprintf("▲ %d more lines", start)))
 		}
+		out.body = append(out.body, lines[start:end]...)
 		if end < len(lines) {
-			shown = append(shown, faint.Render(fmt.Sprintf("▼ %d more lines", len(lines)-end)))
+			out.body = append(out.body, k.faint(fmt.Sprintf("▼ %d more lines", len(lines)-end)))
 		}
 	}
-	for len(shown) < m.helpHeight(inner) {
-		shown = append(shown, "")
-	}
-	note := m.helpNote(inner)
-	for len(note) < m.noteRoom() {
-		note = append(note, "")
-	}
-	title := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("Keys")
-	out := append([]string{spread(title, m.helpHints(inner-lipgloss.Width(title)-2), inner), m.helpSearch(inner), ""}, shown...)
-	out = append(out, "")
-	out = append(out, note...)
-	return m.panel(out, w, m.pal.accent)
+	out.body = padded(out.body, m.helpHeight(k.w))
+	out.query, out.note = m.helpSearch(k), m.helpNote(k.w)
+	m.helpKeys(&out)
+	return m.popup(out)
 }
 
-// helpSearch is the line under the title: / and the words searched for,
-// with the cursor while you type them; without words, faintly, what the
-// search reads.
-func (m Model) helpSearch(w int) string {
-	const reads = "keys, what they do, where they act"
-	s := m.help.search
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	if !s.typing && s.box.empty() {
-		return faint.Render(ansi.Truncate(helpSearchKey+" search "+reads, w, "…"))
-	}
-	line := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render(helpSearchKey) + " "
+// helpPop is the keys without what they list, which their room is told by.
+func (m Model) helpPop() pop {
+	return pop{width: m.helpWidth(), title: "Keys", query: helpSearchKey, noteRows: m.noteRoom()}
+}
+
+// helpSearch is the line over the keys: / and the words searched for, in a well
+// with the cursor while you type them; without words, what the search reads.
+func (m Model) helpSearch(k kit) string {
+	const reads = " a key, what it does, or where it acts"
+	s, st := m.help.search, m.pal.fieldStyle(m.pal.strong)
+	slash := " " + k.accent(helpSearchKey) + " "
 	switch {
-	case !s.typing:
-		return line + lipgloss.NewStyle().Foreground(m.pal.strong).Render(ansi.Truncate(strings.TrimSpace(s.words()), w-2, "…"))
+	case s.typing && s.box.empty():
+		return k.well(slash + s.box.line(1, st) + k.subtle(ansi.Truncate(reads, max(k.w-5, 0), "…")))
+	case s.typing:
+		return k.well(slash + s.box.line(max(k.w-4, 1), st))
 	case s.box.empty():
-		return line + s.box.line(w-2, m.pal.fieldStyle(m.pal.strong)) + faint.Render(ansi.Truncate(" "+reads, w-3, "…"))
+		return " " + k.subtle(ansi.Truncate(helpSearchKey+reads, k.w-1, "…"))
 	}
-	return line + s.box.line(w-2, m.pal.fieldStyle(m.pal.strong))
+	return slash + k.strong(ansi.Truncate(strings.TrimSpace(s.words()), k.w-4, "…"))
 }
 
-// helpHints are the keys view's own hints, as many as fit in w: search
-// drops first (the line under them shows it), then reset and select, then
-// rebind; close stays, or clear while a search is kept. While you type the
-// search, its own keys.
-func (m Model) helpHints(w int) string {
-	forms := [][]string{{"↑ ↓", "select", "⏎", "keep", keys.Esc, "clear"}, {"⏎", "keep", keys.Esc, "clear"}, {keys.Esc, "clear"}}
-	if !m.help.search.typing {
-		selecting := m.keys.pairOf(keys.MoveDown, keys.MoveUp, " ", "select")
-		rebinding, resetting := m.keys.pair(keys.Rebind, "rebind"), m.keys.pair(keys.Reset, "default")
-		searching, closing := []string{helpSearchKey, "search"}, []string{keys.Esc, "close"}
-		if m.help.search.on() {
-			searching[1], closing[1] = "edit", "clear"
-		}
-		if m.keys.in(model.KeyViewKeys, helpSearchKey) != "" {
-			searching = nil
-		}
-		forms = [][]string{
-			slices.Concat(selecting, searching, rebinding, resetting, closing),
-			slices.Concat(selecting, rebinding, resetting, closing),
-			slices.Concat(selecting, rebinding, closing),
-			slices.Concat(rebinding, closing),
-			closing,
-		}
+// helpKeys gives p the keys' own: rebinding first; while you type a search or
+// a rebinding asks for something, that one's.
+func (m Model) helpKeys(p *pop) {
+	p.leave = "close"
+	if m.help.search.on() {
+		p.leave = "clear"
 	}
-	var hints string
-	for _, form := range forms {
-		if hints = m.pal.keyHints(form...); lipgloss.Width(hints) <= w {
-			break
+	switch {
+	case m.help.search.typing:
+		p.primary, p.keys = popKey{cap: "enter", label: "keep"}, []string{"↑↓", "move"}
+		return
+	case m.help.stage == asking:
+		yes := "swap"
+		if len(m.help.change.Reset) > 0 {
+			yes = "put both back"
 		}
+		p.primary, p.keys, p.leave = popKey{cap: "y", label: yes}, nil, "keep them"
+		return
+	case m.help.stage == recording:
+		p.leave = "give up"
+		return
+	case m.help.stage == saving:
+		return
 	}
-	return hints
+	if c := m.keys.cap(keys.Rebind); c != "" {
+		_, found := m.selectedBinding()
+		p.primary = popKey{cap: c, label: "rebind", off: !found}
+	}
+	p.keys = m.keys.pairOf(keys.MoveDown, keys.MoveUp, " ", "move")
+	if m.keys.in(model.KeyViewKeys, helpSearchKey) == "" {
+		p.keys = append(p.keys, helpSearchKey, "search")
+	}
+	p.keys = append(p.keys, m.keys.pair(keys.Reset, "back to default")...)
 }
 
-// helpWidth is the keys panel's width, bar and margins included.
+// helpWidth is the keys panel's width, its edges included.
 func (m Model) helpWidth() int {
 	if m.w-4 >= wideHelpWidth {
 		return wideHelpWidth
@@ -719,14 +710,14 @@ func (m Model) helpWidth() int {
 	return min(maxHelpWidth, m.w-4)
 }
 
+// helpInner is the cells the keys and the note have in the panel.
+func (m Model) helpInner() int { return m.popWidth(m.helpWidth()) - popEdges }
+
 const (
 	// maxNoteLines is the most lines the note under the keys wraps to, which
-	// it always has room for where the screen allows (noteRoom).
+	// it always has room for where the screen allows (noteRoom); in the wide
+	// panel, two hold as much.
 	maxNoteLines = 3
-	// helpChrome is the keys box's lines besides the list and the note: the
-	// padding above and below, the title, the search, and the blank lines over
-	// and under the list.
-	helpChrome = 6
 	// minHelpRoom is the least room the list keeps before the note gives up a
 	// line: a row and the counts above and below it.
 	minHelpRoom = 3
@@ -735,16 +726,41 @@ const (
 // noteRoom is the lines the note under the keys takes whatever it says, so
 // a refusal or a question never moves the list: maxNoteLines, fewer only on
 // a screen too short to leave the list minHelpRoom.
-func (m Model) noteRoom() int { return min(maxNoteLines, max(m.h-helpChrome-minHelpRoom, 1)) }
+func (m Model) noteRoom() int {
+	most := maxNoteLines
+	if m.helpWidth() == wideHelpWidth {
+		most = 2
+	}
+	return min(most, max(m.h-pop{query: helpSearchKey}.chrome(popTight)-minHelpRoom, 1))
+}
 
-// helpRoom is the lines of keys that fit between the search and the note.
-func (m Model) helpRoom() int { return max(m.h-helpChrome-m.noteRoom(), 1) }
+// helpRoom is the lines of keys that fit between the search and the note, with
+// as many of the blank lines about them as the whole list leaves room for. A
+// list that scrolls goes without those inside the edges.
+func (m Model) helpRoom() int {
+	p := m.helpPop()
+	want := m.helpLines(m.helpInner())
+	for s := range popBare {
+		if room := m.h - p.chrome(s); room >= want {
+			return room
+		}
+	}
+	for s := popClose; s < popBare; s++ {
+		if room := m.h - p.chrome(s); room >= minHelpRoom*4 {
+			return room
+		}
+	}
+	return max(m.h-p.chrome(popBare), 1)
+}
 
 // helpHeight is the list's height in the box: its room, or the whole list's
 // lines where fewer, as if unsearched, so a search that narrows the list
-// leaves blank lines under it rather than shrink the box. Computed purely from
-// section/row counts without rendering the full help panel a second time.
-func (m Model) helpHeight(inner int) int {
+// leaves blank lines under it rather than shrink the box.
+func (m Model) helpHeight(inner int) int { return min(m.helpLines(inner), m.helpRoom()) }
+
+// helpLines is the lines the whole list takes, unsearched, from its sections'
+// counts alone.
+func (m Model) helpLines(inner int) int {
 	sections := m.keySections()
 	colLines := func(secs []keySection) int {
 		n := 0
@@ -767,7 +783,7 @@ func (m Model) helpHeight(inner int) int {
 		for _, col := range helpColumns(sections, n) {
 			tallest = max(tallest, colLines(col))
 		}
-		return min(tallest, m.helpRoom())
+		return tallest
 	}
 	total := 0
 	for i, col := range helpColumns(sections, 1) {
@@ -776,7 +792,7 @@ func (m Model) helpHeight(inner int) int {
 		}
 		total += colLines(col)
 	}
-	return min(total, m.helpRoom())
+	return total
 }
 
 // helpNote is the text under the keys, wrapped to w and cut to its room
@@ -792,16 +808,11 @@ func (m Model) helpNote(w int) []string {
 	var line string
 	switch {
 	case m.help.stage == asking:
-		yes := "swap"
-		if len(m.help.change.Reset) > 0 {
-			yes = "put both back"
-		}
-		lines := append(wrapNote(warn.Render(m.help.note), w, max(n-1, 1)), m.pal.keyHints("y", yes, "n", "keep them"))
-		return lines[:min(len(lines), n)]
+		line = warn.Render(m.help.note)
 	case m.help.stage == recording && m.help.note != "":
 		line = errored.Render(m.help.note + "; press another key, or esc")
 	case m.help.stage == recording:
-		line = accent.Render("press the new key for " + b.Label + " · esc gives up · esc and ctrl+c are reserved")
+		line = accent.Render("Press the new key for " + b.Label + ". esc and ctrl+c are reserved.")
 	case m.help.stage == saving:
 		line = lipgloss.NewStyle().Foreground(m.pal.faint).Render("saving in config.yaml…")
 	case m.help.note != "":
@@ -891,7 +902,7 @@ func (m Model) keyLines(inner int) (lines []string, at []keyAt) {
 				out = append(out, "")
 			}
 			title := len(out)
-			out = append(out, m.sectionTitle(s.title))
+			out = append(out, m.pal.styles().strongBold.Render(s.title))
 			first := true
 			for _, r := range kept {
 				selected := r.reserved == "" && row == m.help.row
@@ -973,12 +984,16 @@ func (m Model) keyRowLine(r keyRow, kw, w int, selected bool) string {
 		capStyle = st.keyCapAccent
 	}
 	capped := capStyle.Render(m.rowCaps(r))
-	does := st.text.Render(r.does)
+	words := r.does
+	if b.Yours {
+		words = ansi.Truncate(words, max(w-1-kw-len(" yours"), 1), "…")
+	}
+	does := st.text.Render(words)
 	if r.reserved != "" {
 		does = st.subtle.Render(r.does)
 	}
 	if b.Yours {
-		does += st.accent.Render("  yours")
+		does += st.accent.Render(" yours")
 	}
 	if !selected {
 		return " " + fit(capped, kw) + does

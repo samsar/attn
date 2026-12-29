@@ -76,11 +76,11 @@ func TestPauseResumeAndDestroyFromHosts(t *testing.T) {
 	b.send(t, "p")
 	b.waitFor(t, "sb1 asleep again", showsAll("▌ sb1 asleep "))
 	b.send(t, "X")
-	asks := showsAll("Destroy a host sb1", "Destroy sb1, fake's machine "+sb1+"?", "Its agent ends, and everything on it goes", "y destroy")
+	asks := showsAll("Destroy sb1?", "machine "+sb1+" at fake", "agents 1 ends with it", "files all deleted, transcripts too", "y destroy it")
 	b.waitFor(t, "the question", asks)
 	b.send(t, "\r")
 	b.send(t, "n")
-	b.waitFor(t, "the question closed", func(s string) bool { return !strings.Contains(s, "Destroy a host") })
+	b.waitFor(t, "the question closed", func(s string) bool { return !strings.Contains(s, "Destroy sb1?") })
 	if got := state(); got != model.MachineAsleep {
 		t.Errorf("fake has sb1 %s after Enter, then n", got)
 	}

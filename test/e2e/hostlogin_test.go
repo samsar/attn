@@ -181,7 +181,7 @@ func addAsks(t *testing.T, b *attached, why, fix string) {
 	b.send(t, "A")
 	b.waitFor(t, "the form", showsAll("Add a host"))
 	b.send(t, "box\t\x1b[C\tbox")
-	b.waitFor(t, "the form by ssh", showsAll("‹ one you reach by ssh ›", "destination box"))
+	b.waitFor(t, "the form by ssh", showsAll("one you reach by ssh", "destination box"))
 	b.send(t, "\r")
 	b.waitRow(t, "box", "failed", why)
 	b.waitFor(t, "the status bar", showsAll("A log in"))

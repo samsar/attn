@@ -21,7 +21,7 @@ import (
 // Claude is: attn host add puts Claude's hooks in where OpenCode isn't
 // installed yet; attn new says how it gets there; installed since, the node
 // finds it, asking which accounts it has connected without starting its
-// server or making it a database. N in Hosts then picks it with shift+tab,
+// server or making it a database. N in Hosts then picks it with shift+tab, then right,
 // saying before Enter that attn's plugin goes in; the agent starts in the
 // login shell's environment there, works and is done on the board as its
 // plugin says; done stops the turn in OpenCode's server there and ends it, and
@@ -69,7 +69,7 @@ func TestOpenCodeOnAnSSHHost(t *testing.T) {
 		t.Errorf("asking left %q", got)
 	}
 
-	// 3. N on box: the picker, shift+tab, and Enter puts attn's plugin in and
+	// 3. N on box: the picker, shift+tab and right, and Enter puts attn's plugin in and
 	// opens the agent.
 	b := runOn(t, exec.Command(s.bin), withTerm(s.env, "xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
@@ -78,9 +78,9 @@ func TestOpenCodeOnAnSSHHost(t *testing.T) {
 	b.send(t, "j")
 	b.waitFor(t, "box selected", showsAll("▌ box connected"))
 	b.send(t, "N")
-	b.waitFor(t, "the picker on box", showsAll("New agent on box Claude in attn's tmux"))
-	b.send(t, "\x1b[Z")
-	b.waitFor(t, "OpenCode picked", showsAll("New agent on box OpenCode in attn's tmux, opened here", "puts attn's plugin in OpenCode on box, which attn host remove takes out"))
+	b.waitFor(t, "the picker on box", showsAll("New agent", "Claude on box"))
+	b.send(t, "\x1b[Z\x1b[C")
+	b.waitFor(t, "OpenCode picked", showsAll("Puts attn's plugin in OpenCode on box, which attn host remove takes"))
 	b.send(t, "~/projects/work\r")
 	b.waitFor(t, "the agent's screen over ssh", showsAll("fake OpenCode on ses_"))
 	if got := s.home(t, "cat ~/.config/opencode/plugins/attn/server.js"); !strings.Contains(got, `const attn = "/home/dev/.attn/bin/attn"`) {

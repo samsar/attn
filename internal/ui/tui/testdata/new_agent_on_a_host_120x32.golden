@@ -3,28 +3,28 @@
  ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────────────────────────────────────────────── 
                                                                                    ~  chief    a  archived →    ?  keys 
 
-  ◆ NEEDS YOU         ▌                                                                           ED                2   
- ━━━━━━━━━━━━━━━━━━━━━▌ New agent on box  Claude in attn's tmux, opened here                      ━━━━━━━━━━━━━━━━━━━━━ 
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌                                                                           ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ M5 weekly digest ▌ ›   a path, or words to narrow the folders                                 review notes    3d ▏ 
- ▕   curio            ▌                                                                           n                   ▏ 
- ▕   input needed  ━━━▌  ~/projects/keep                                           on the board   sed until Mon…  54% ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌                                                                           ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌                                                                           ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ token refresh, sa▌                                                                           ky test hunt     2d ▏ 
- ▕   atlas            ▌                                                                           as                  ▏ 
- ▕   approve Bash: gi…▌                                                                           sed · ended         ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌                                                                           ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌                                                                                                 
- ▕ ✖ nightly import   ▌                                                                                                 
- ▕   curio            ▌                                                                                                 
- ▕   failed         ━━▌  enter  start it there   ↑/↓  pick   tab  host   esc  close                                     
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌                                                                                                 
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁                                                                                            
- ▕ ◆ design attn         5m ▏                                                                                           
- ▕   attn                   ▏                                                                                           
- ▕   turn done     ━━━━ 61% ▏                                                                                           
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                                                                                            
+  ◆ NEEDS YOU         ╭─ New agent ──────────────────────────────────────────────────────────────╮                  2   
+ ━━━━━━━━━━━━━━━━━━━  │                                                                          │  ━━━━━━━━━━━━━━━━━━━ 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │  › where     this machine   box                                          │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ M5 weekly diges  │                                                                          │  eview notes    3d ▏ 
+ ▕   curio            │    folder    a path, or words to narrow the list                         │                    ▏ 
+ ▕   input needed  ━  │                                                                          │  d until Mon…  54% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │  › ~/projects/keep                                         on the board  │  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │                                                                          │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ token refresh,   │                                                                          │   test hunt     2d ▏ 
+ ▕   atlas            │                                                                          │                    ▏ 
+ ▕   approve Bash: g  │                                                                          │  d · ended         ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │                                                                          │  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │                                                                          │                      
+ ▕ ✖ nightly import   │                                                                          │                      
+ ▕   curio            │                                                                          │                      
+ ▕   failed           │                                                                          │                      
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │  Starts Claude on box.                                                   │                      
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │                                                                          │                      
+ ▕ ◆ design attn      │                                                                          │                      
+ ▕   attn             ├──────────────────────────────────────────────────────────────────────────┤                      
+ ▕   turn done     ━  │   enter  start    ←→  change    tab  next field             esc  cancel  │                      
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  ╰──────────────────────────────────────────────────────────────────────────╯                      
            ▼ 1 more                                                                                                     
                                                                                                                         
                                                                                                                         

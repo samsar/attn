@@ -371,51 +371,128 @@ func (m Model) addHostItem() paletteItem {
 
 // ── Drawing ─────────────────────────────────────────────────────────────
 
-// hostFormBox draws the form: its title, its rows, what Enter does, and its
-// keys. It is as tall whatever is typed or chosen, so nothing moves: a line
-// is kept under each text for what is wrong with it, and as many as the
-// machine with the most rows of its own and the longest words take.
+// hostFormBox draws the form: its rows, then a note on the one in use, or on
+// what is wrong. It is as tall whatever is typed, chosen or in use: it keeps
+// the rows of the machine with the most of its own, and the longest note's.
 func (m Model) hostFormBox(f hostForm) string {
-	w := min(maxPickerWidth, m.w-4)
-	makers, ssh := m.makers(), m.viaSSH(f)
-	p := f.maker(makers)
-	label := hostFormLabel
+	k := m.kit(popMid, hostFormLabel)
+	makers := m.makers()
 	for _, p := range makers {
 		for _, o := range flagsOf(p) {
-			label = max(label, lipgloss.Width(o.Name)+2)
+			k.label = max(k.label, lipgloss.Width(o.Name)+2)
 		}
 	}
-	d := hostFormDraw{Model: m, form: f, label: label, room: max(w-4-label, 1)}
-	what := "a new machine, with attn put on it"
-	if ssh {
-		what = "a machine you reach by ssh, with attn put on it"
-	} else {
-		d.goesOn = m.goesOn(f.name.value(), p.Name)
-	}
-	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	lines := []string{accent.Render("Add a host") + "  " + lipgloss.NewStyle().Foreground(m.pal.subtle).Render(what), ""}
-	lines = append(lines, d.textLines(formField{kind: nameField}, "name", f.name, nameRule, m.nameWhy(f.name.value()))...)
-	lines = append(lines, d.row(formField{kind: machineField}, "machine", d.machineWords(makers, p, ssh)))
-	// The machine's own rows: the destination, or the provider's flags.
-	own := d.textLines(formField{kind: destField}, destLabel, f.dest, destHint, destWhy(f.dest.value()))
-	most := len(own)
-	for _, p := range makers {
-		most = max(most, len(d.flagLines(p)))
-	}
+	p, ssh := f.maker(makers), m.viaSSH(f)
+	goesOn := ""
 	if !ssh {
-		own = d.flagLines(p)
+		goesOn = m.goesOn(f.name.value(), p.Name)
 	}
-	lines = append(lines, own...)
-	lines = append(lines, d.toggle(formField{kind: hooksField}, "hooks", m.hooksWords(), f.hooks)...)
-	does := wrapped(faint, d.doesWords(p, ssh), w-4)
-	tall := max(len(does), len(wrapped(faint, sshWords(strings.Repeat("x", shownDest), strings.Repeat("x", longestName)), w-4)))
+	out := pop{width: popMid, title: "Add a host", leave: "cancel", note: m.hostNote(k, f, goesOn), noteRows: m.hostNoteRows(k, makers)}
+	out.body = append(k.field("name", f.name, nameRule, f.at.kind == nameField, 1), m.machineRow(k, f, makers, p, ssh))
+	most := 1
 	for _, p := range makers {
-		tall = max(tall, len(wrapped(faint, makesWords(p, strings.Repeat("x", longestName)), w-4)))
+		most = max(most, len(flagsOf(p)))
 	}
-	does = append(does, slices.Repeat([]string{""}, most-len(own)+tall-len(does))...)
-	lines = append(append(lines, ""), does...)
-	return m.panel(append(lines, m.pal.keyHints("enter", "add", "tab", "next", "space", "toggle", "esc", "close")), w, m.pal.accent)
+	own := make([]string, 0, most) // the machine's own rows: the destination, or the provider's flags
+	switch {
+	case ssh:
+		own = k.field(destLabel, f.dest, "user@host, or an ssh alias", f.at.kind == destField, 1)
+	case goesOn != "":
+		own = append(own, k.name("", false)+" "+k.faint(ansi.Truncate("made before, so nothing to choose", max(k.room()-1, 0), "…")))
+	default:
+		for _, o := range flagsOf(p) {
+			at := formField{flagField, o.Name}
+			own = append(own, k.tick(o.Name, clause(o.Words), slices.Contains(f.flags, o.Name), f.at == at))
+		}
+	}
+	out.body = append(out.body, padded(own, most)...)
+	out.body = append(out.body, k.tick("hooks", "each turn reaches the board at once", f.hooks, f.at.kind == hooksField))
+	_, ready := m.toAdd(f)
+	out.primary = popKey{cap: "enter", label: "add host", off: !ready}
+	switch f.at.kind {
+	case machineField:
+		out.keys = []string{"←→", "change"}
+	case flagField, hooksField:
+		out.keys = []string{"space", "tick"}
+	case nameField, destField:
+	}
+	out.keys = append(out.keys, "tab", "next field")
+	return m.popup(out)
+}
+
+// clause is the first clause of words: enough for an option's row, the rest
+// said under the form while the row is in use.
+func clause(words string) string {
+	if i := strings.IndexAny(words, ",;"); i > 0 {
+		return words[:i]
+	}
+	return words
+}
+
+// machineRow is the machine asked for among those there are, or that the
+// providers aren't read yet.
+func (m Model) machineRow(k kit, f hostForm, makers []model.Provider, p model.Provider, ssh bool) string {
+	on := f.at.kind == machineField
+	switch {
+	case !ssh && p.Name == "" && m.providersErr != "":
+		return k.name("machine", on) + " " + fg(m.pal.errored).Render(ansi.Truncate("attn couldn't read the providers: "+m.providersErr, max(k.room()-1, 0), "…"))
+	case !ssh && p.Name == "":
+		return k.name("machine", on) + " " + k.subtle("looking at the providers…")
+	}
+	options := make([]string, 0, len(makers)+1)
+	at := len(makers)
+	for i, mk := range makers {
+		options = append(options, "new at "+mk.Name)
+		if !ssh && mk.Name == p.Name {
+			at = i
+		}
+	}
+	return k.choice("machine", append(options, bySSH), at, on)
+}
+
+// hostNote is what the form says under its rows: what is wrong, or about the
+// row in use.
+func (m Model) hostNote(k kit, f hostForm, goesOn string) []string {
+	p, ssh := f.maker(m.makers()), m.viaSSH(f)
+	if why := m.nameWhy(f.name.value()); why != "" {
+		return k.wrong("name: " + why)
+	}
+	if why := destWhy(f.dest.value()); ssh && why != "" {
+		return k.wrong(destLabel + ": " + why)
+	}
+	switch f.at.kind {
+	case hooksField:
+		return k.help(m.hooksWords() + ".")
+	case flagField:
+		for _, o := range flagsOf(p) {
+			if o.Name == f.at.flag {
+				return k.help(capitalize(o.Words) + ".")
+			}
+		}
+	case destField:
+		if f.dest.empty() {
+			return k.help(capitalize(destHint) + ".")
+		}
+	case nameField, machineField:
+	}
+	if does := m.doesWords(f, p, ssh, goesOn); does != "" {
+		return k.help(does + ".")
+	}
+	return nil
+}
+
+// hostNoteRows is the rows the form's longest note takes, whichever row is in
+// use, for a name and a destination as long as they are shown.
+func (m Model) hostNoteRows(k kit, makers []model.Provider) int {
+	name, dest := strings.Repeat("x", longestName), strings.Repeat("x", shownDest)
+	n := k.tallest(2, k.help(m.hooksWords()+"."), k.help(destHint+"."), k.wrong(destLabel+": "+destRule), k.help(sshWords(dest, name)+"."))
+	for _, p := range makers {
+		n = k.tallest(n, k.help(makesWords(p, name)+"."))
+		for _, o := range flagsOf(p) {
+			n = k.tallest(n, k.help(o.Words+"."))
+		}
+	}
+	return n
 }
 
 // hooksWords says what an add's yes to hooks puts in there: attn's plugin or hooks in
@@ -452,14 +529,15 @@ func rightDest(f hostForm) string {
 }
 
 // doesWords is what Enter does, as the form stands: puts attn on a machine
-// reached by ssh, goes on with one p made before, or has p make one.
-func (d hostFormDraw) doesWords(p model.Provider, ssh bool) string {
-	name := cmp.Or(d.rightName(d.form), "<name>")
+// reached by ssh, goes on with the one p made before (goesOn), or has p make
+// one.
+func (m Model) doesWords(f hostForm, p model.Provider, ssh bool, goesOn string) string {
+	name := cmp.Or(m.rightName(f), "<name>")
 	switch {
 	case ssh:
-		return sshWords(cmp.Or(rightDest(d.form), "<destination>"), name)
-	case d.goesOn != "":
-		return p.Name + "'s " + d.goesOn + ", which attn made before, goes on: nothing new is made"
+		return sshWords(cmp.Or(rightDest(f), "<destination>"), name)
+	case goesOn != "":
+		return p.Name + "'s " + goesOn + ", which attn made before, goes on: nothing new is made"
 	}
 	return makesWords(p, name)
 }
@@ -480,97 +558,4 @@ func makesWords(p model.Provider, name string) string {
 		most = fmt.Sprintf(" (%d at most)", p.MaxCreated)
 	}
 	return p.Name + " makes " + name + "-<6 hex>, tagged as attn's" + most + ", and attn puts itself there"
-}
-
-// hostFormDraw draws the form's rows: each a label in label cells, then
-// room cells.
-type hostFormDraw struct {
-	Model
-	form        hostForm
-	goesOn      string
-	label, room int
-}
-
-// row is field at's row: its label, in the accent while the keys act on it,
-// then value.
-func (d hostFormDraw) row(at formField, label, value string) string {
-	style := lipgloss.NewStyle().Foreground(d.pal.faint)
-	if d.form.at == at {
-		style = lipgloss.NewStyle().Foreground(d.pal.accent).Bold(true)
-	}
-	return style.Render(fit(label, d.label)) + value
-}
-
-// textLines are text's row, the hint in it while it is empty, and under it
-// why, what is wrong with it, if anything.
-func (d hostFormDraw) textLines(at formField, label string, text field, hint, why string) []string {
-	style := d.pal.fieldStyle(d.pal.text)
-	typing := d.form.at == at
-	faint := lipgloss.NewStyle().Foreground(d.pal.faint)
-	var value string
-	switch {
-	case typing && text.empty():
-		value = text.line(1, style) + " " + faint.Render(ansi.Truncate(hint, d.room-2, "…"))
-	case typing:
-		value = text.line(d.room, style)
-	case text.empty():
-		value = faint.Render(ansi.Truncate(hint, d.room, "…"))
-	default:
-		value = style.text.Render(ansi.Truncate(text.value(), d.room, "…"))
-	}
-	wrong := lipgloss.NewStyle().Foreground(d.pal.errored).Render(fit(why, d.room))
-	return []string{d.row(at, label, value), strings.Repeat(" ", d.label) + wrong}
-}
-
-// machineWords is the machine asked for, a new one at p or one reached by
-// ssh, between ‹ › where there are others to choose; or that the providers
-// aren't read yet.
-func (d hostFormDraw) machineWords(makers []model.Provider, p model.Provider, ssh bool) string {
-	words := "a new one at " + p.Name
-	switch {
-	case ssh:
-		words = bySSH
-	case p.Name == "" && d.providersErr != "":
-		return lipgloss.NewStyle().Foreground(d.pal.errored).Render(fit("attn couldn't read the providers: "+d.providersErr, d.room))
-	case p.Name == "":
-		return lipgloss.NewStyle().Foreground(d.pal.subtle).Render("looking at the providers…")
-	}
-	text := lipgloss.NewStyle().Foreground(d.pal.text)
-	if len(makers) == 0 {
-		return text.Render(words)
-	}
-	turn := lipgloss.NewStyle().Foreground(d.pal.accent)
-	return turn.Render("‹ ") + text.Render(words) + turn.Render(" ›")
-}
-
-// flagLines are p's flags, a toggle each, faint where the add goes on with
-// a machine made before.
-func (d hostFormDraw) flagLines(p model.Provider) []string {
-	flags := flagsOf(p)
-	out := make([]string, 0, len(flags))
-	for _, o := range flags {
-		out = append(out, d.toggle(formField{flagField, o.Name}, o.Name, o.Words, slices.Contains(d.form.flags, o.Name))...)
-	}
-	return out
-}
-
-// toggle is a row that is on (◼) or off (◻), and what it means, wrapped
-// under itself.
-func (d hostFormDraw) toggle(at formField, label, words string, on bool) []string {
-	text := lipgloss.NewStyle().Foreground(d.pal.text)
-	if at.kind == flagField && d.goesOn != "" {
-		text = lipgloss.NewStyle().Foreground(d.pal.faint)
-	}
-	box := "◻ "
-	if on {
-		box = "◼ "
-	}
-	lines := wrapped(text, words, max(d.room-2, 1))
-	for i, l := range lines {
-		lines[i] = strings.Repeat(" ", d.label+2) + l
-		if i == 0 {
-			lines[i] = d.row(at, label, text.Render(box)+l)
-		}
-	}
-	return lines
 }

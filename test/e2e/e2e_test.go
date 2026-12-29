@@ -435,7 +435,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("its process: %+v", p)
 	}
 	out, code = attn(t, bin, env, "--snapshot", "120x30", "--snapshot-agent", gamma)
-	if code != 0 || !strings.Contains(out, " ── board › agent  "+yours+" ─") || !strings.Contains(out, "e2e goal") || !strings.Contains(out, "pid          "+strconv.Itoa(busy.pid)) {
+	if code != 0 || !strings.Contains(out, " ── board › agent  "+yours+" ─") || !strings.Contains(out, "e2e goal") || !strings.Contains(out, "process   "+strconv.Itoa(busy.pid)) {
 		t.Errorf("the agent's view: exit %d\n%s", code, out)
 	}
 

@@ -6,36 +6,36 @@
   ◆ NEEDS YOU                                 5     ● RUNNING                                   3     ◌ WAITING                                   2     ‖ PARKED                                    2   
  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● ing▌                                                                                      2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
- ▕   curio                                      ▏  ▕   cur▌ : re                                              ↑ ↓  move   ⏎  run   esc  close       ▏  ▕   attn                                       ▏ 
- ▕   input needed                  ctx ━━━━ 63% ▏  ▕   bus▌                                                                                   ━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   agent     ◆ token refresh, safely  atlas                              needs you ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▌ › agent     ◆ git-repos-q6  git-repos                                   needs you ▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bum▌   agent     ● bump protos in 4 repos  atlas                               running   20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
- ▕   atlas                                      ▏  ▕   atl▌   agent     ◌ curio M5 review  curio                                      waiting       ▏  ▕   atlas                                      ▏ 
- ▕   approve Bash: git push origin feat/a…  41% ▏  ▕   bus▌   agent     ‖ SRE review notes  attn                                       paused ━━ 5% ▏  ▕   paused · ended                             ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   archived  ✓ fix token refresh race  atlas                                  done ▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▌   archived  · bump protos in every downstream repo  protos                dropped                                                           
- ▕ ✖ nightly import                          3h ▏  ▕ ● ~  ▌   archived  · why does the token refresh flake on CI  atlas-platform-servi… ended                                                           
- ▕   curio                                      ▏  ▕   ~  ▌   action    Resume                                         not while it needs you                                                           
- ▕   failed                         ctx ━━━━ 3% ▏  ▕   bus▌   action    Waiting on…                                                        w                                                            
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▌   action    Drop  asks first                                                   X                                                            
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   action    Edit card                                                          e                                                            
- ▕ ◆ design attn                             5m ▏         ▌   action    What's new in attn                                                                                                              
- ▕   attn                                       ▏         ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser                                                             
- ▕   turn done                     ctx ━━━━ 61% ▏         ▌   view      Hosts  every host attn holds: its state, its agents and what is …  3                                                            
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌   view      Memory  the chief's notes, newest first: / searches, x forgets o…  5                                                            
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁          ▌   view      Conversations  M5 weekly digest                                                                                                 
- ▕ ◆ git-repos-q6                            2h ▏         ▌   view      Keys                                                               ?                                                            
- ▕   git-repos                                  ▏         ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
- ▕   turn done                            ctx – ▏         ▌ ▼ 4 more                                                                                                                                    
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔          ▌                                                                                                                                             
-                                                          ▌ actions act on “M5 weekly digest”                                                                                                           
-                                                          ▌                                                                                                                                             
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
+ ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● inges  ╭─ Commands ─────────────────────────────────────── on “M5 weekly digest” ─╮       2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
+ ▕   curio                                      ▏  ▕   curio  │                                                                          │          ▏  ▕   attn                                       ▏ 
+ ▕   input needed                  ctx ━━━━ 63% ▏  ▕   busy   │   : re                                                                   │  ━━━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │                                                                          │  ▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁  │    ◆ token refresh, safely  atlas                             needs you  │  ▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bump   │  › ◆ git-repos-q6  git-repos                                  needs you  │      20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
+ ▕   atlas                                      ▏  ▕   atlas  │    ● bump protos in 4 repos  atlas                              running  │          ▏  ▕   atlas                                      ▏ 
+ ▕   approve Bash: git push origin feat/a…  41% ▏  ▕   busy   │    ◌ curio M5 review  curio                                     waiting  │  ━━━━ 5% ▏  ▕   paused · ended                             ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │    ‖ SRE review notes  attn                                      paused  │  ▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁  │    ✓ fix token refresh race  atlas                      archived · done  │                                                              
+ ▕ ✖ nightly import                          3h ▏  ▕ ● ~      │    · bump protos in every downstream repo  protos    archived · dropped  │                                                              
+ ▕   curio                                      ▏  ▕   ~      │    · why does the token refresh flake on CI  atlas-pl… archived · ended  │                                                              
+ ▕   failed                         ctx ━━━━ 3% ▏  ▕   busy   │    Resume                                        not while it needs you  │                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │    Waiting on…                                                       w   │                                                              
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              │    Drop  asks first                                                  X   │                                                              
+ ▕ ◆ design attn                             5m ▏             │    Edit card                                                         e   │                                                              
+ ▕   attn                                       ▏             │    What's new in attn                                                    │                                                              
+ ▕   turn done                     ctx ━━━━ 61% ▏             │    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser   │                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔              │    Hosts  every host attn holds: its state, its agents and what is…  3   │                                                              
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              │    Memory  the chief's notes, newest first: / searches, x forgets …  5   │                                                              
+ ▕ ◆ git-repos-q6                            2h ▏             │    Conversations  M5 weekly digest                                 view  │                                                              
+ ▕   git-repos                                  ▏             │    Keys                                                              ?   │                                                              
+ ▕   turn done                            ctx – ▏             │    New chief desk  a new conversation, as attn chief --new               │                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔              │    ▼ 4 more                                                              │                                                              
+                                                              │                                                                          │                                                              
+                                                              │                                                                          │                                                              
+                                                              │                                                                          │                                                              
+                                                              ├──────────────────────────────────────────────────────────────────────────┤                                                              
+                                                              │   enter  run    ↑↓  move                                     esc  close  │                                                              
+                                                              ╰──────────────────────────────────────────────────────────────────────────╯                                                              
                                                                                                                                                                                                         
                                                                                                                                                                                                         
                                                                                                                                                                                                         

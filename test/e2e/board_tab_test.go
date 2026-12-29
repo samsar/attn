@@ -211,9 +211,9 @@ func TestEnterInTheBoardsTab(t *testing.T) {
 	b.send(t, "\x1b")
 	b.waitFor(t, "the search cleared", func(s string) bool { _, ok := boardTotal(s); return ok })
 	b.send(t, "N")
-	b.waitFor(t, "the picker", shows("Claude in attn's tmux, opened here"))
+	b.waitFor(t, "the picker", shows("New agent"))
 	b.send(t, work4)
-	b.waitFor(t, "the folder typed", shows("the folder you typed"))
+	b.waitFor(t, "the folder typed", shows("as typed"))
 	b.send(t, "\r")
 	b.waitFor(t, "the new agent in the board's terminal", func(s string) bool {
 		return strings.Contains(s, hostedMark) && strings.Contains(s, tmux.DetachKey+" back to the board")

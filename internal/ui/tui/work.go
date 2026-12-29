@@ -18,8 +18,8 @@ import (
 // The agent view's Background tab (docs/ui.md): the current conversation's
 // background work, newest first, each workflow's agents under it. Enter opens
 // a piece's transcript or output one level further in. Work ends without the
-// board changing, so the tab re-reads it every workEvery while it or a piece
-// of it is shown.
+// board changing, so it is re-read every workEvery while the tab, a piece of
+// it or the Overview, which lists what still runs, is shown.
 
 const (
 	workEvery = 2 * time.Second
@@ -112,10 +112,10 @@ func (m *Model) onWorkDue(msg workDueMsg) tea.Cmd {
 	return m.fetchWork()
 }
 
-// workShown reports whether the Background tab, or a piece of work opened
-// from it, is on screen.
+// workShown reports whether the Background tab, a piece of work opened from it,
+// or the Overview, which says what is running, is on screen.
 func (m Model) workShown() bool {
-	return m.open.id != "" && m.open.tab == tabBackground && (!m.open.drilled() || m.open.drill.item != "")
+	return m.overview() || m.open.id != "" && m.open.tab == tabBackground && (!m.open.drilled() || m.open.drill.item != "")
 }
 
 func (m *Model) trackWork() {

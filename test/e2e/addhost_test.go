@@ -48,13 +48,13 @@ func TestAddAHostFromHosts(t *testing.T) {
 	}
 
 	b.send(t, "A")
-	b.waitFor(t, "the form", showsAll("Add a host", "a new one at exe", "standalone"))
+	b.waitFor(t, "the form", showsAll("Add a host", "new at exe", "standalone"))
 	pid := daemonPID(t, r.daemon)
 	b.send(t, "Box")
 	b.waitFor(t, "what is wrong with Box", showsAll("lower-case letters, digits and -, at most 32"))
 	b.send(t, "\r\x15") // Enter does nothing; ctrl+u clears the name
 	b.send(t, "sb1\t\x1b[C")
-	b.waitFor(t, "sb1 at fake", showsAll("Add a host", "‹ a new one at fake ›", "fake makes sb1-<6 hex>, tagged as attn's (3 at most)"))
+	b.waitFor(t, "sb1 at fake", showsAll("Add a host", "new at fake", "fake makes sb1-<6 hex>, tagged as attn's (3 at most)"))
 	b.send(t, "\r")
 	b.waitRow(t, "sb1", "adding", "waiting for sb1-")
 	b.waitRow(t, "a-000000", "kept", "fake", "attn made it, no host holds it")
@@ -122,7 +122,7 @@ func TestAddAHostFromHosts(t *testing.T) {
 	b.send(t, "G")
 	b.waitFor(t, sb3+" selected", showsAll("▌ "+sb3))
 	b.send(t, "A")
-	b.waitFor(t, "the form for "+sb3, showsAll("Add a host", "fake's "+sb3+", which attn made before, goes on: nothing new is made"))
+	b.waitFor(t, "the form for "+sb3, showsAll("Add a host", "fake's "+sb3+", which attn made before, goes on: "))
 	b.send(t, "\r")
 	b.waitRow(t, "sb3", "adding", "waiting for "+sb3+" to run")
 	b.send(t, "d")

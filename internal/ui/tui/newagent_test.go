@@ -61,6 +61,34 @@ func shownFolders(m Model) []string {
 	return out
 }
 
+// inField is m with the picker's keys on field at, tab pressed to get there.
+func inField(t *testing.T, m Model, at pickField) Model {
+	t.Helper()
+	for range 3 {
+		if m.picker.at == at {
+			return m
+		}
+		m = press(t, m, "tab")
+	}
+	t.Fatalf("tab never came to field %d of %v", at, m.picker.stops())
+	return m
+}
+
+// nextHost and nextHarness are m with the picker's next one chosen, by → on
+// its field.
+func nextHost(t *testing.T, m Model) Model {
+	t.Helper()
+	return press(t, inField(t, m, atHost), "right")
+}
+
+func nextHarness(t *testing.T, m Model) Model {
+	t.Helper()
+	return press(t, inField(t, m, atHarness), "right")
+}
+
+// pickerWords is what the picker says, one space apart.
+func pickerWords(m Model) string { return wordsIn(m.pickerBox(*m.picker)) }
+
 func typePicker(t *testing.T, m Model, text string) Model {
 	t.Helper()
 	for _, r := range text {
@@ -103,12 +131,12 @@ func TestNewAgentPicker(t *testing.T) {
 	}{
 		{"atl", []string{"~/projects/atlas (on the board)"}},
 		{"PRO cur", []string{"~/projects/curio (on the board)"}},
-		{"~/projects/c", []string{"~/projects/c (the folder you typed)"}},
-		{"~/projects", []string{"~/projects (the folder you typed)", "~/projects/~ (on the board)", "~/projects/attn (on the board)", "~/projects/atlas (on the board)",
+		{"~/projects/c", []string{"~/projects/c (as typed)"}},
+		{"~/projects", []string{"~/projects (as typed)", "~/projects/~ (on the board)", "~/projects/attn (on the board)", "~/projects/atlas (on the board)",
 			"~/projects/curio (on the board)", "~/projects/git-repos (on the board)", "~/projects/protos (left 3h ago)"}},
 		{"~/projects/attn/", []string{"~/projects/attn (on the board)"}},
-		{"/tmp/new place", []string{"/tmp/new place (the folder you typed)"}},
-		{"~", []string{"~ (the folder you typed)", "~/projects/~ (on the board)", "~/projects/attn (on the board)", "~/projects/atlas (on the board)",
+		{"/tmp/new place", []string{"/tmp/new place (as typed)"}},
+		{"~", []string{"~ (as typed)", "~/projects/~ (on the board)", "~/projects/attn (on the board)", "~/projects/atlas (on the board)",
 			"~/projects/curio (on the board)", "~/projects/git-repos (on the board)", "~/projects/protos (left 3h ago)",
 			"~/work/a-folder-with-a-name-long-enough-to-be-cut-in-a-narrow-picker (left 6d ago)"}},
 		{"nothing like it", nil},
@@ -420,8 +448,8 @@ func TestNewAgentGolden(t *testing.T) {
 	golden(t, "new_agent_gone_120x32", run(t, m, cmd))
 }
 
-// With hosts, tab moves the picker from this Mac to each host and back,
-// its first line saying which; each lists the folders agents ran in there,
+// With hosts, → on where moves the picker from this Mac to each host and
+// back, its note saying which; each lists the folders agents ran in there,
 // ~ its home. On a host, Enter starts the agent there at once, the folder
 // left for its node to check, with no environment of the board's, and the
 // board hands its terminal to it without holding the frame.
@@ -437,17 +465,23 @@ func TestNewAgentOnAHost(t *testing.T) {
 	m.environ = func() []string { return []string{"HOME=" + pickerHome} }
 	m, cmd := pressCmd(t, m, "N")
 	m = settle(t, m, cmd)
-	if first := ansi.Strip(m.View().Content); !strings.Contains(first, "New agent on this machine  Claude in attn's tmux") || strings.Contains(first, "~/projects/keep") {
+	if first := pickerWords(m); !strings.Contains(first, " where this machine box › folder ") || !strings.Contains(first, " Starts Claude on this machine. ") ||
+		strings.Contains(first, "~/projects/keep") {
 		t.Errorf("on this machine:\n%s", first)
 	}
 	golden(t, "new_agent_hosts_120x32", m)
-	m = press(t, m, "tab")
-	if m.picker.host != "box" || len(m.picker.rows) != 1 || m.picker.rows[0].path != "/home/dev/projects/keep" {
-		t.Fatalf("after tab: host %q, rows %+v", m.picker.host, m.picker.rows)
+	if at := press(t, m, "tab"); at.picker.host != model.HostLocal || at.picker.at != atHost {
+		t.Errorf("tab alone: host %q, on field %d", at.picker.host, at.picker.at)
+	}
+	m = nextHost(t, m)
+	if m.picker.host != "box" || len(m.picker.rows) != 1 || m.picker.rows[0].path != "/home/dev/projects/keep" || !strings.Contains(pickerWords(m), " Starts Claude on box. ") {
+		t.Fatalf("on the next host: %q, rows %+v", m.picker.host, m.picker.rows)
 	}
 	golden(t, "new_agent_on_a_host_120x32", m)
-	if again := press(t, m, "tab"); again.picker.host != model.HostLocal {
-		t.Errorf("tab again: host %q, want this machine", again.picker.host)
+	for _, k := range []string{"right", "left"} {
+		if again := press(t, m, k); again.picker.host != model.HostLocal {
+			t.Errorf("%s from the last of two: host %q, want this machine", k, again.picker.host)
+		}
 	}
 	typed := typePicker(t, m, "~/x")
 	if len(typed.picker.rows) == 0 || typed.picker.rows[0].path != "/home/dev/x" {
@@ -475,11 +509,11 @@ func withOpenCode(f fixture, version, server string) fixture {
 	return f
 }
 
-// Where OpenCode can start agents too, shift+tab picks the harness, from
-// the daemon's default, wrapping; the first line names it, and says when
-// its start replaces OpenCode's running server, of another version. Enter
-// starts that harness. With Claude alone, shift+tab does nothing and the
-// keys don't offer it. tab to a host whose node runs Claude alone puts the
+// Where OpenCode can start agents too, → on agent picks the harness, from
+// the daemon's default, wrapping; the note names it, or says when its start
+// replaces OpenCode's running server, of another version. Enter starts that
+// harness. With Claude alone there is nothing to pick: its name is in the top
+// edge, and tab does nothing. A host whose node runs Claude alone puts the
 // picker back on Claude.
 func TestNewAgentPicksItsHarness(t *testing.T) {
 	m, api := apiModel(t, withOpenCode(cardFixture(t), "2.5.1", "2.5.0"), 160, 40)
@@ -494,26 +528,25 @@ func TestNewAgentPicksItsHarness(t *testing.T) {
 	if m.picker.harness != model.HarnessClaude || !slices.Equal(m.picker.harnesses, []string{model.HarnessClaude, model.HarnessOpenCode}) {
 		t.Fatalf("opened on %q of %q", m.picker.harness, m.picker.harnesses)
 	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "shift+tab  harness") {
-		t.Errorf("no harness key:\n%s", plain)
+	if says := pickerWords(m); !strings.Contains(says, " agent Claude OpenCode ") || !strings.Contains(says, " tab next field ") {
+		t.Errorf("no harness to pick:\n%s", says)
 	}
-	m = press(t, m, "shift+tab")
-	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessOpenCode ||
-		!strings.Contains(plain, "New agent on this machine  OpenCode in attn's tmux, opened here") ||
-		!strings.Contains(plain, "OpenCode 2.5.1 replaces its running server, 2.5.0, for every session") {
-		t.Errorf("shift+tab: on %q\n%s", m.picker.harness, plain)
+	m = nextHarness(t, m)
+	if says := pickerWords(m); m.picker.harness != model.HarnessOpenCode ||
+		!strings.Contains(says, "OpenCode 2.5.1 replaces its running server, 2.5.0, for every session") {
+		t.Errorf("the next harness: on %q\n%s", m.picker.harness, says)
 	}
 	golden(t, "new_agent_opencode_160x40", m)
 	m80, _ := apiModel(t, withOpenCode(cardFixture(t), "2.5.1", "2.5.0"), 80, 24)
 	m80.homeDir = pickerHome
 	m80, cmd = pressCmd(t, m80, "N")
-	golden(t, "new_agent_opencode_80x24", press(t, settle(t, m80, cmd), "shift+tab"))
-	if again := press(t, m, "shift+tab"); again.picker.harness != model.HarnessClaude {
-		t.Errorf("shift+tab again: %q", again.picker.harness)
+	golden(t, "new_agent_opencode_80x24", nextHarness(t, settle(t, m80, cmd)))
+	if again := nextHarness(t, m); again.picker.harness != model.HarnessClaude {
+		t.Errorf("the next again: %q", again.picker.harness)
 	}
-	if onBox := press(t, m, "tab"); onBox.picker.host != "box" || onBox.picker.harness != model.HarnessClaude || len(onBox.picker.harnesses) != 1 ||
-		strings.Contains(ansi.Strip(onBox.View().Content), "shift+tab") {
-		t.Errorf("tab to box: on %q of %q", onBox.picker.harness, onBox.picker.harnesses)
+	if onBox := nextHost(t, m); onBox.picker.host != "box" || onBox.picker.harness != model.HarnessClaude || len(onBox.picker.harnesses) != 1 ||
+		slices.Contains(onBox.picker.stops(), atHarness) {
+		t.Errorf("on box: on %q of %q", onBox.picker.harness, onBox.picker.harnesses)
 	}
 
 	dir := t.TempDir()
@@ -528,13 +561,14 @@ func TestNewAgentPicksItsHarness(t *testing.T) {
 	// harness to pick.
 	same, _ := apiModel(t, withOpenCode(cardFixture(t), "2.5.1", "2.5.1"), 160, 40)
 	same, cmd = pressCmd(t, same, "N")
-	same = press(t, settle(t, same, cmd), "shift+tab")
-	if plain := ansi.Strip(same.View().Content); !strings.Contains(plain, "OpenCode in attn's tmux") || strings.Contains(plain, "replaces") {
+	same = nextHarness(t, settle(t, same, cmd))
+	if plain := pickerWords(same); !strings.Contains(plain, " Starts OpenCode on this machine. ") || strings.Contains(plain, "replaces") {
 		t.Errorf("same version:\n%s", plain)
 	}
 	alone, _ := pickerModel(t, 160, 40)
-	if alone = press(t, alone, "shift+tab"); alone.picker.harness != model.HarnessClaude || strings.Contains(ansi.Strip(alone.View().Content), "shift+tab") {
-		t.Errorf("Claude alone: on %q", alone.picker.harness)
+	if alone = press(t, alone, "tab", "right"); alone.picker.harness != model.HarnessClaude || alone.picker.at != atFolder ||
+		!strings.HasPrefix(pickerWords(alone), "New agent Claude › folder ") || strings.Contains(pickerWords(alone), "next field") {
+		t.Errorf("Claude alone: on %q\n%s", alone.picker.harness, pickerWords(alone))
 	}
 }
 
@@ -562,4 +596,133 @@ func TestTheCardsHost(t *testing.T) {
 		t.Errorf("no host on the wide card:\n%s", card)
 	}
 	golden(t, "card_on_a_host_200x50", m)
+}
+
+// rememberingPicker is hostsPicker's board, no picker open yet, that keeps
+// what a start says in kept, or fails with err.
+func rememberingPicker(t *testing.T, started Start, err error) (Model, *fakeAPI, *[]Start) {
+	t.Helper()
+	m, api := hostsPickerAPI(t, 120, 32)
+	m = press(t, m, "esc")
+	kept := new([]Start)
+	m.started, m.keepsStart = started, func(at Start) error {
+		*kept = append(*kept, at)
+		return err
+	}
+	return m, api, kept
+}
+
+// pickerBy is m with key's picker open.
+func pickerBy(t *testing.T, m Model, key string) Model {
+	t.Helper()
+	m, cmd := pressCmd(t, m, key)
+	if m = settle(t, m, cmd); m.picker == nil {
+		t.Fatalf("%s opened no picker: %q", key, toastTexts(m))
+	}
+	return m
+}
+
+// The picker opens on the host and harness an agent last started on, which an
+// Enter that starts one keeps for the next board, and nothing else does. This
+// Mac and the default harness are kept as none, so a default you change later
+// is the one taken.
+func TestPickerRemembersWhereYouStarted(t *testing.T) {
+	m, api, kept := rememberingPicker(t, Start{}, nil)
+	m = pickerBy(t, m, "N")
+	if m.picker.host != model.HostLocal || m.picker.harness != model.HarnessClaude {
+		t.Fatalf("the first opens on %s, %s", m.picker.host, m.picker.harness)
+	}
+	// Looking around and leaving keeps nothing.
+	if m = pickerBy(t, press(t, nextHarness(t, nextHost(t, m)), "esc"), "N"); m.picker.host != model.HostLocal || m.picker.harness != model.HarnessClaude || len(*kept) != 0 {
+		t.Errorf("after esc: on %s, %s, kept %+v", m.picker.host, m.picker.harness, *kept)
+	}
+	start := func(m Model) Model {
+		t.Helper()
+		m, cmd := pressCmd(t, m, "enter")
+		m = settle(t, m, cmd)
+		m.opening = nil // it opened, and you came back
+		return m
+	}
+	m = start(nextHarness(t, nextHost(t, m)))
+	want := Start{Host: "box", Harness: model.HarnessOpenCode}
+	if len(api.starts) != 1 || !slices.Equal(*kept, []Start{want}) {
+		t.Fatalf("started %+v, kept %+v", api.starts, *kept)
+	}
+	m = pickerBy(t, m, "N")
+	if m.picker.host != "box" || m.picker.harness != model.HarnessOpenCode || m.picker.at != atFolder || len(m.picker.rows) == 0 || m.picker.rows[0].path != "/home/dev/projects/keep" {
+		t.Errorf("the next opens on %s, %s, field %d, folders %+v", m.picker.host, m.picker.harness, m.picker.at, m.picker.rows)
+	}
+	if !strings.Contains(pickerWords(m), "OpenCode on box") {
+		t.Errorf("and says %s", pickerWords(m))
+	}
+	// The same again keeps nothing more; the default harness is kept as none.
+	m = start(m)
+	if len(api.starts) != 2 || len(*kept) != 1 {
+		t.Errorf("the same again: started %d, kept %+v", len(api.starts), *kept)
+	}
+	m = start(nextHarness(t, pickerBy(t, m, "N")))
+	if len(*kept) != 2 || (*kept)[1] != (Start{Host: "box"}) {
+		t.Errorf("the default harness kept as %+v", *kept)
+	}
+	// Back on this Mac, none is kept at all.
+	m = pickerBy(t, m, "N")
+	for m.picker.host != model.HostLocal {
+		m = nextHost(t, m)
+	}
+	m = typePicker(t, m, t.TempDir())
+	if start(m); len(*kept) != 3 || (*kept)[2] != (Start{}) {
+		t.Errorf("this Mac kept as %+v", *kept)
+	}
+}
+
+// A host remembered that can't start an agent now, or has gone, leaves the
+// picker on this Mac, and a harness it lacks on the default, without
+// forgetting either.
+func TestPickerFallsBackFromWhatItRemembers(t *testing.T) {
+	there := Start{Host: "box", Harness: model.HarnessOpenCode}
+	for name, c := range map[string]struct {
+		change        func(*fakeAPI)
+		host, harness string
+	}{
+		"as it was":    {func(*fakeAPI) {}, "box", model.HarnessOpenCode},
+		"offline":      {func(api *fakeAPI) { api.hosts[0].State = model.HostOffline }, model.HostLocal, model.HarnessOpenCode},
+		"gone":         {func(api *fakeAPI) { api.hosts = api.hosts[1:] }, model.HostLocal, model.HarnessOpenCode},
+		"without it":   {func(api *fakeAPI) { api.hosts[0].Harnesses = api.hosts[0].Harnesses[:1] }, "box", model.HarnessClaude},
+		"with it lost": {func(api *fakeAPI) { missing(&api.hosts[0].Harnesses[1]) }, "box", model.HarnessClaude},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, api, kept := rememberingPicker(t, there, nil)
+			m = pickerBy(t, serve(t, m, api, func() {
+				api.hosts = slices.Clone(api.hosts)
+				api.hosts[0].Harnesses = slices.Clone(api.hosts[0].Harnesses)
+				c.change(api)
+			}), "N")
+			if m.picker.host != c.host || m.picker.harness != c.harness || m.started != there || len(*kept) != 0 {
+				t.Errorf("on %s, %s, remembering %+v, kept %+v", m.picker.host, m.picker.harness, m.started, *kept)
+			}
+		})
+	}
+}
+
+// N in Hosts opens on the host selected, whatever was last started on.
+func TestHostsNewAgentOverridesTheLast(t *testing.T) {
+	m, _, _ := rememberingPicker(t, Start{Host: "box"}, nil)
+	m = switchBy(t, m, "3")
+	for _, host := range []string{"gpu", "box", model.HostLocal} {
+		m = press(t, m, "g")
+		if at := pickerBy(t, onHost(t, m, host), "N"); at.picker.host != host {
+			t.Errorf("N on %s opened on %s", host, at.picker.host)
+		}
+	}
+}
+
+// Where the last start can't be kept a toast says so; the agent starts all the
+// same.
+func TestPickerSaysWhatItCantKeep(t *testing.T) {
+	m, api, _ := rememberingPicker(t, Start{}, errors.New("setup.json: no space left on device"))
+	m, cmd := pressCmd(t, nextHost(t, pickerBy(t, m, "N")), "enter")
+	m = settle(t, m, cmd)
+	if len(api.starts) != 1 || !slices.Contains(toastTexts(m), "Couldn't keep where that agent started: setup.json: no space left on device") {
+		t.Errorf("started %+v, toasts %q", api.starts, toastTexts(m))
+	}
 }

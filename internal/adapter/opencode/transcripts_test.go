@@ -557,6 +557,9 @@ func TestFacts(t *testing.T) {
 		all.Recap != nil || all.PRs != nil {
 		t.Errorf("your prompt, its words: %+v, %+v; recap %v, PRs %v", all.Prompt, all.Words, all.Recap, all.PRs)
 	}
+	if all.First == nil || all.First.Text != "fake prompt one: fix the parser" || !all.First.At.Before(all.Prompt.At) {
+		t.Errorf("the first prompt: %+v", all.First)
+	}
 	if want := []string{"internal/ast.go", "internal/lexer.go", "internal/token.go", "internal/parser_test.go", "internal/parser.go"}; all.ToolCalls.Count != 20 ||
 		all.Files.Count != 5 || !slices.Equal(all.Files.Items, want) {
 		t.Errorf("calls %+v, files %+v", all.ToolCalls, all.Files)
@@ -581,6 +584,21 @@ func TestFacts(t *testing.T) {
 	}
 	if missing, err := a.Facts(t.Context(), node.FactsQuery{SessionID: "ses_nosuch"}); err != nil || !missing.Missing {
 		t.Errorf("a session there isn't: %+v, %v", missing, err)
+	}
+}
+
+// An answer longer than a fact holds is cut, and keeps its last paragraph
+// beside.
+func TestFactsOfALongAnswer(t *testing.T) {
+	path, db := messagesDB(t)
+	a, _ := testAdapter(t, path, nil)
+	if _, err := db.Exec(`UPDATE session_message SET data = json_set(data, '$.content', json_array(json_object('type', 'text', 'text', ?)))
+		WHERE session_id = ? AND seq = 22`, strings.Repeat("what I did ", 800)+"\n\nShall I push it?", msgsSession); err != nil {
+		t.Fatal(err)
+	}
+	f, err := a.Facts(t.Context(), node.FactsQuery{SessionID: msgsSession})
+	if err != nil || f.Words == nil || !f.Words.Cut || f.Words.End != "Shall I push it?" || strings.Contains(f.Words.Text, "push") {
+		t.Errorf("words %+v, %v", f.Words, err)
 	}
 }
 

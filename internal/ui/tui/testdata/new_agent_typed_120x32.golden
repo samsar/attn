@@ -3,26 +3,26 @@
  ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────────────────────────────────────────────── 
                                                                                    ~  chief    a  archived →    ?  keys 
 
-  ◆ NEEDS YOU         ▌                                                                           ED                2   
- ━━━━━━━━━━━━━━━━━━━━━▌ New agent  Claude in attn's tmux, opened here                             ━━━━━━━━━━━━━━━━━━━━━ 
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌                                                                           ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ M5 weekly digest ▌ › ~/projects/                                                              review notes    3d ▏ 
- ▕   curio            ▌                                                                           n                   ▏ 
- ▕   input needed  ━━━▌  ~/projects                                        the folder you typed   sed until Mon…  54% ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌  ~/projects/~                                              on the board   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌  ~/projects/attn                                           on the board   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ token refresh, sa▌  ~/projects/atlas                                          on the board   ky test hunt     2d ▏ 
- ▕   atlas            ▌  ~/projects/curio                                          on the board   as                  ▏ 
- ▕   approve Bash: gi…▌  ~/projects/git-repos                                      on the board   sed · ended         ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌  ~/projects/protos                                          left 3h ago   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▌                                                                                                 
- ▕ ✖ nightly import   ▌                                                                                                 
- ▕   curio            ▌                                                                                                 
- ▕   failed         ━━▌  enter  start it there   ↑/↓  pick   esc  close                                                 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▌                                                                                                 
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁                                                                                            
- ▕ ◆ design attn         5m ▏                                                                                           
- ▕   attn                   ▏                                                                                           
+  ◆ NEEDS YOU         ╭─ New agent ───────────────────────────────────────────────────── Claude ─╮                  2   
+ ━━━━━━━━━━━━━━━━━━━  │                                                                          │  ━━━━━━━━━━━━━━━━━━━ 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │  › folder    ~/projects/                                                 │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ M5 weekly diges  │                                                                          │  eview notes    3d ▏ 
+ ▕   curio            │  › ~/projects                                                  as typed  │                    ▏ 
+ ▕   input needed  ━  │    ~/projects/~                                            on the board  │  d until Mon…  54% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │    ~/projects/attn                                         on the board  │  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │    ~/projects/atlas                                        on the board  │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ token refresh,   │    ~/projects/curio                                        on the board  │   test hunt     2d ▏ 
+ ▕   atlas            │    ~/projects/git-repos                                    on the board  │                    ▏ 
+ ▕   approve Bash: g  │    ~/projects/protos                                        left 3h ago  │  d · ended         ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │                                                                          │  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  │                                                                          │                      
+ ▕ ✖ nightly import   │                                                                          │                      
+ ▕   curio            │  A folder that isn't there yet is made.                                  │                      
+ ▕   failed           │                                                                          │                      
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  │                                                                          │                      
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  ├──────────────────────────────────────────────────────────────────────────┤                      
+ ▕ ◆ design attn      │   enter  start    ↑↓  folder                                esc  cancel  │                      
+ ▕   attn             ╰──────────────────────────────────────────────────────────────────────────╯                      
  ▕   turn done     ━━━━ 61% ▏                                                                                           
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                                                                                            
            ▼ 1 more                                                                                                     

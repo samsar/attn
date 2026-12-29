@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/gitcommit"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 )
@@ -16,15 +17,15 @@ import (
 const (
 	// factItems caps the names a fact lists, keeping the newest.
 	factItems = 5
-	// factRunes caps the prompt's text, and agy's words, in a fact.
-	factRunes = 1000
+	// firstBytes is how far into a transcript its first prompt is looked for.
+	firstBytes = 1 << 20
 )
 
 // editTools are the tools that change a file (agy 1.6.4), whose Path names it.
 var editTools = []string{"write_file", "edit_file"}
 
-// Facts returns what conversation q.SessionID says since q.Since: the last
-// prompt and agy's last words, whenever they came, and since then its tool
+// Facts returns what conversation q.SessionID says since q.Since: the first
+// prompt, the last one and agy's last words, whenever they came, and since then its tool
 // calls, the files they changed and the commits they made. Nothing in a
 // transcript names a pull request.
 func (t *transcripts) Facts(ctx context.Context, q node.FactsQuery) (model.Facts, error) {
@@ -79,13 +80,20 @@ func (s *source) facts(ctx context.Context, out model.Facts, o *recorder) (model
 	for _, l := range slices.Backward(lines) {
 		o.take(l)
 	}
+	if out.First, err = s.firstPrompt(ctx, begun, o); err != nil {
+		return out, err
+	}
 	var files []string // each counted once
 	for i, r := range slices.Backward(o.records) {
 		switch {
 		case r.Kind == model.RecordPrompt && out.Prompt == nil:
-			out.Prompt = &model.Fact{Text: cutRunes(r.Text, factRunes), At: r.At, From: model.FromTranscript}
+			out.Prompt = harness.PromptFact(r.Text, r.At)
 		case r.Kind == model.RecordText && out.Words == nil:
-			out.Words = &model.Fact{Text: cutRunes(r.Text, factRunes), At: r.At, From: model.FromTranscript}
+			text := r.Text
+			if at := slices.IndexFunc(lines, func(l entry) bool { return recordID(l.start, 1) == r.ID }); r.Cut && at >= 0 {
+				_, _, text = o.says(lines[at]) // the record holds only how it begins
+			}
+			out.Words = harness.WordsFact(text, r.At)
 		}
 		if r.Kind != model.RecordTool {
 			continue
@@ -116,6 +124,31 @@ func (s *source) facts(ctx context.Context, out model.Facts, o *recorder) (model
 		}
 	}
 	return out, nil
+}
+
+// firstPrompt is the conversation's first prompt: of o's records where they
+// begin with it (begun), so that one a rewind took back isn't, else the first in
+// the transcript; nil when it isn't within firstBytes of the beginning.
+func (s *source) firstPrompt(ctx context.Context, begun bool, o *recorder) (*model.Fact, error) {
+	if begun {
+		if i := slices.IndexFunc(o.records, func(r model.Record) bool { return r.Kind == model.RecordPrompt }); i >= 0 {
+			return harness.PromptFact(o.records[i].Text, o.records[i].At), nil
+		}
+		return nil, nil //nolint:nilnil // there is none yet
+	}
+	var first *model.Fact
+	err := s.forward(ctx, 0, func(sp span) (bool, error) {
+		l, ok, err := s.line(sp)
+		if err != nil {
+			return false, err
+		}
+		if ok && !l.long && o.asks(l) {
+			_, _, text := o.says(l)
+			first = harness.PromptFact(text, l.at)
+		}
+		return first == nil && sp.stop < firstBytes, nil
+	})
+	return first, err
 }
 
 // add counts one more thing at at, naming it while there is room: the newest

@@ -2,16 +2,16 @@
  └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────── 
                                            ~  chief    a  archived →    ?  keys 
-
-  ◆ NEEDS YO▌                                                       ED      2   
- ━━━━━━━━━━━▌ Done  token refresh, safely                           ━━━━━━━━━━━ 
-  ▁▁▁▁▁▁▁▁▁▁▌                                                       ▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ M5 week▌ “token refresh, safely” has 2 subagents · 1 shell      revi… 3d ▏ 
- ▕   curio  ▌ running: end it?                                      n         ▏ 
- ▕   input n▌ it's done either way                                  sed unti… ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▌                                                       ▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▌  e  end it   l  leave it running   n/esc  cancel      ▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ token r▌                                                       ky te… 2d ▏ 
+          ╭─ Mark “token refresh, safely” done? ─────────────────────╮
+  ◆ NEED  │                                                          │      2   
+ ━━━━━━━  │  It has 2 subagents · 1 shell running.                   │  ━━━━━━━ 
+  ▁▁▁▁▁▁  │                                                          │  ▁▁▁▁▁▁  
+ ▕ ◆ M5   │     e  End it      its Claude stops; u resumes it later  │  i… 3d ▏ 
+ ▕   cur  │     l  Leave it running     X in Archived ends it later  │        ▏ 
+ ▕   inp  │                                                          │  unti… ▏ 
+  ▔▔▔▔▔▔  ├──────────────────────────────────────────────────────────┤  ▔▔▔▔▔▔  
+  ▁▁▁▁▁▁  │                                             esc  cancel  │  ▁▁▁▁▁▁  
+ ▕ ◆ tok  ╰──────────────────────────────────────────────────────────╯  e… 2d ▏ 
  ▕   atlas        ▏  ▕   atlas        ▏  ▕   atlas        ▏  ▕   atlas        ▏ 
  ▕   approve Bas… ▏  ▕   busy         ▏  ▕   waiting unt… ▏  ▕   paused · en… ▏ 
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  

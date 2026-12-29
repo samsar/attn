@@ -35,9 +35,8 @@ func TestAntigravityOffered(t *testing.T) {
 func TestNewAgentOfAntigravityOnAHost(t *testing.T) {
 	there := model.HostHarness{ID: model.HarnessAntigravity, Name: "Antigravity", Version: "1.1.10", SignedIn: new(true)}
 	m, api := boxPicker(t, 120, 32, there)
-	m = press(t, m, "shift+tab")
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "New agent on box  Antigravity in attn's tmux, opened here") ||
-		!strings.Contains(plain, "puts attn's plugin in Antigravity on box, which attn host remove takes") {
+	m = nextHarness(t, m)
+	if plain := pickerWords(m); !strings.Contains(plain, " Puts attn's plugin in Antigravity on box, which attn host remove takes out. ") {
 		t.Errorf("the picker\n%s", plain)
 	}
 	m, cmd := pressCmd(t, m, "enter")
@@ -47,7 +46,7 @@ func TestNewAgentOfAntigravityOnAHost(t *testing.T) {
 	}
 	there.Missing, there.SignedIn = true, nil
 	m, api = boxPicker(t, 120, 32, there)
-	m, _ = pressCmd(t, press(t, m, "shift+tab"), "enter")
+	m, _ = pressCmd(t, nextHarness(t, m), "enter")
 	if m.picker == nil || !strings.HasPrefix(m.picker.note, "Antigravity isn't on box's login PATH: install it there (https://") || len(api.starts) != 0 {
 		t.Errorf("Enter where it is missing: %+v, started %+v", m.picker, api.starts)
 	}

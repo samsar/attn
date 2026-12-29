@@ -23,6 +23,9 @@ func words(m Model) string {
 	return strings.Join(strings.Fields(ansi.Strip(m.View().Content)), " ")
 }
 
+// keyWords is the words of the keys' own panel, one space apart.
+func keyWords(m Model) string { return wordsIn(m.helpBox()) }
+
 // yourKeys is the defaults with set's keys replacing theirs, as a daemon
 // serves them from a config.yaml that sets them.
 func yourKeys(set map[string][]string) *model.KeyMap {
@@ -60,12 +63,12 @@ func TestHelp(t *testing.T) {
 	if !m.help.open {
 		t.Fatal("? showed nothing")
 	}
-	got := words(m)
+	got := keyWords(m)
 	for _, want := range []string{"ON THE BOARD", "IN THE ARCHIVED VIEW", "IN THE AGENT VIEW", "ON THE AGENT, IN ALL FOUR VIEWS", "ANYWHERE",
 		"h ← column left", "j ↓ move down", "g home first", "d details →", "a archived →", "/ search as you type", "u bring it back",
 		"[ previous agent", "] next agent", "j ↓ scroll down", "ctrl+f ⇟ page down", "ctrl+b ⇞ page up", "N new agent", "⏎ open here, zoom, go to ↗",
 		"o open in a tab ↗", "? these keys", "esc back ←, always", "ctrl+c quit, always",
-		"j k select", "/ search", "r rebind", "⌫ default", "esc close", "/ search keys, what they do, where they act",
+		"j k move", "/ search", "r rebind", "⌫ back to default", "esc close", "/ a key, what it does, or where it acts",
 		"Column left · on the board · default"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the keys lack %q:\n%s", want, got)
@@ -182,7 +185,7 @@ func TestKeysKeepOneSize(t *testing.T) {
 			wraps := map[int]bool{}
 			m = base
 			for _, r := range m.selectable() {
-				wraps[len(m.helpNote(m.helpWidth()-3))] = true
+				wraps[len(m.helpNote(m.helpInner()))] = true
 				same(r.section+" "+r.name, m)
 				m = press(t, m, "j")
 			}
@@ -269,10 +272,10 @@ func TestKeysSearch(t *testing.T) {
 func TestKeysSearchKeepsNone(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 80, 24)
 	m = keysSearched(t, press(t, m, "?"), "zzz")
-	if got := words(m); !strings.Contains(got, "no key matches “zzz”") || strings.Contains(got, "ON THE BOARD") {
+	if got := words(m); !strings.Contains(got, "No key matches “zzz”.") || strings.Contains(got, "ON THE BOARD") {
 		t.Errorf("no match:\n%s", got)
 	}
-	if note := m.helpNote(m.helpWidth() - 3); len(m.selectable()) != 0 || len(note) != 0 {
+	if note := m.helpNote(m.helpInner()); len(m.selectable()) != 0 || len(note) != 0 {
 		t.Errorf("rows %v, note %q", m.selectable(), note)
 	}
 	golden(t, "help_no_match_80x24", m)
@@ -326,11 +329,11 @@ func TestKeysSearchSelection(t *testing.T) {
 // what each key does meanwhile.
 func TestKeysSearchEsc(t *testing.T) {
 	base := press(t, boardModel(t, cardFixture(t), 120, 32), "?")
-	if got := words(base); !strings.Contains(got, "/ search r rebind") || !strings.Contains(got, "esc close") {
+	if got := words(base); !strings.Contains(got, "r rebind j k move / search") || !strings.Contains(got, "esc close") {
 		t.Errorf("the hints before a search:\n%s", got)
 	}
 	m := press(t, keysSearched(t, base, "page"), "down")
-	if got := words(m); !strings.Contains(got, "↑ ↓ select ⏎ keep esc clear") || !strings.Contains(got, "/ page") {
+	if got := words(m); !strings.Contains(got, "enter keep ↑↓ move esc clear") || !strings.Contains(got, "/ page") {
 		t.Errorf("the hints while typing:\n%s", got)
 	}
 	if m = press(t, m, "esc"); m.help.search.typing || m.help.search.on() || !m.help.open ||
@@ -341,7 +344,7 @@ func TestKeysSearchEsc(t *testing.T) {
 	if !m.help.open || m.help.search.typing || m.help.search.words() != "page" || len(m.selectable()) != 4 {
 		t.Fatalf("enter: open %v, typing %v, search %q, rows %d", m.help.open, m.help.search.typing, m.help.search.words(), len(m.selectable()))
 	}
-	if got := words(m); !strings.Contains(got, "/ edit") || !strings.Contains(got, "esc clear") || strings.Contains(got, "esc close") {
+	if got := words(m); !strings.Contains(got, "/ search") || !strings.Contains(got, "esc clear") || strings.Contains(got, "esc close") {
 		t.Errorf("the hints with a search kept:\n%s", got)
 	}
 	if m = press(t, m, "j", "esc"); !m.help.open || m.help.search.on() || m.selectedRef() != (keyRef{"IN THE ARCHIVED VIEW", keys.PageUp}) {
@@ -360,7 +363,7 @@ func TestKeysSearchEsc(t *testing.T) {
 func TestKeysSearchRebind(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 120, 32)
 	m = press(t, keysSearched(t, press(t, m, "?"), "page"), "enter", "j", "r")
-	if !strings.Contains(words(m), "press the new key for Page up") {
+	if !strings.Contains(words(m), "Press the new key for Page up.") {
 		t.Fatalf("r on a found row:\n%s", words(m))
 	}
 	m, cmd := pressCmd(t, m, "K")
@@ -542,7 +545,7 @@ func TestRebindToAFreeKey(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 120, 32)
 	m = selectRow(t, press(t, m, "?"), keys.Archived)
 	m = press(t, m, "r")
-	if m.help.stage != recording || !strings.Contains(words(m), "press the new key for Archived · esc gives up") {
+	if m.help.stage != recording || !strings.Contains(words(m), "Press the new key for Archived.") || !strings.Contains(words(m), "esc give up") {
 		t.Fatalf("r: stage %d\n%s", m.help.stage, words(m))
 	}
 	m, cmd := pressCmd(t, m, "A")
@@ -578,7 +581,7 @@ func TestRebindToATakenKeySwaps(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 120, 32)
 	m = selectRow(t, press(t, m, "?"), model.ActionPark)
 	m = press(t, m, "r", "s")
-	if m.help.stage != asking || !strings.Contains(words(m), "s is already Shell beside the board on the board, in Agents, in Archived and in an agent's view: swap them?") || !strings.Contains(words(m), "y swap n keep them") {
+	if m.help.stage != asking || !strings.Contains(words(m), "s is already Shell beside the board on the board, in Agents, in Archived and in an agent's view: swap them?") || !strings.Contains(words(m), "y swap esc keep them") {
 		t.Fatalf("stage %d:\n%s", m.help.stage, words(m))
 	}
 	golden(t, "help_swap_120x32", m)
@@ -635,7 +638,7 @@ func TestRebindRefusals(t *testing.T) {
 func TestRebindRefusesTheReservedKeys(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 80, 24)
 	m = press(t, selectRow(t, press(t, m, "?"), keys.Archived), "r")
-	if got := ansi.Strip(strings.Join(m.helpNote(200), " ")); got != "press the new key for Archived · esc gives up · esc and ctrl+c are reserved" {
+	if got := ansi.Strip(strings.Join(m.helpNote(200), " ")); got != "Press the new key for Archived. esc and ctrl+c are reserved." {
 		t.Errorf("the prompt: %q", got)
 	}
 	m, cmd := pressCmd(t, m, "ctrl+c")
@@ -705,7 +708,7 @@ func TestResetASwap(t *testing.T) {
 	m, api := apiModel(t, cardFixture(t), 120, 32)
 	m = withKeys(t, m, yourKeys(map[string][]string{model.ActionPark: {"s"}, keys.Shell: {"p"}}))
 	m = press(t, selectRow(t, press(t, m, "?"), model.ActionPark), "backspace")
-	if m.help.stage != asking || len(api.changes) != 0 || !strings.Contains(words(m), "p is Shell beside the board now: put both back to default?") || !strings.Contains(words(m), "y put both back n keep them") {
+	if m.help.stage != asking || len(api.changes) != 0 || !strings.Contains(words(m), "p is Shell beside the board now: put both back to default?") || !strings.Contains(words(m), "y put both back esc keep them") {
 		t.Fatalf("stage %d, changes %d:\n%s", m.help.stage, len(api.changes), words(m))
 	}
 	golden(t, "help_reset_swap_120x32", m)
@@ -809,9 +812,10 @@ func TestTextNamesYourKeys(t *testing.T) {
 		t.Errorf("empty Archived: %q", got)
 	}
 	a, _ := m.selected()
-	m.open.card = &model.Card{}
-	if got := strings.Join(m.cardLines(a, 80), " "); !strings.Contains(got, "E writes it") {
-		t.Errorf("an empty card: %q", got)
+	long := model.Facts{Words: &model.Fact{Text: strings.Repeat("done\n", 60)}, Prompt: &model.Fact{Text: "go"}}
+	m.open.facts = &long
+	if got := overviewText(withKeys(t, m, yourKeys(map[string][]string{keys.TranscriptTab: {"T"}})), a, 120, 30); !strings.Contains(got, "more lines in T Transcript") {
+		t.Errorf("a long answer: %q", got)
 	}
 	none := withKeys(t, m, yourKeys(map[string][]string{model.ActionDone: {}, model.ActionDrop: {}}))
 	if got := none.nothingArchived(); got != "nothing archived" {

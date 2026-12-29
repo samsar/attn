@@ -1,20 +1,20 @@
- ┌▌                                                         
- └▌ Keys             j k  select   r  rebind   esc  close % 
-  ▌ / search keys, what they do, where they act           s 
-  ▌                                                         
- ━▌ ON THE BOARD                                          ━ 
-  ▌ › h ←        column left                                
- ▕▌   l →        column right                             ▏ 
- ▕▌   j ↓        move down                                ▏ 
- ▕▌   k ↑        move up                                  ▏ 
-  ▌   g home     first                                      
-  ▌   G end      last                                       
- ▕▌   !          next that needs you                      ▏ 
- ▕▌   d          details →                                ▏ 
- ▕▌   t          its transcript →                         ▏ 
-  ▌ ▼ 96 more lines                                         
-  ▌                                                         
-  ▌ Column left · on the board · default                    
-  ▌                                                         
-  ▌                                                         
-  ▌                                                       s 
+  ╭─ Keys ───────────────────────────────────────────────╮
+  │   / a key, what it does, or where it acts            │
+  │  ON THE BOARD                                        │
+  │  › h ←        column left                            │
+  │    l →        column right                           │
+  │    j ↓        move down                              │
+  │    k ↑        move up                                │
+  │    g home     first                                  │
+  │    G end      last                                   │
+  │    !          next that needs you                    │
+  │    d          details →                              │
+  │    t          its transcript →                       │
+  │    a          archived →                             │
+  │  ▼ 95 more lines                                     │
+  │  Column left · on the board · default                │
+  │                                                      │
+  │                                                      │
+  ├──────────────────────────────────────────────────────┤
+  │   r  rebind    j k  move    /  search    esc  close  │
+  ╰──────────────────────────────────────────────────────╯

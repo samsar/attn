@@ -59,11 +59,12 @@ func TestEnterOnACodexThreadNoTerminalIsKnownOf(t *testing.T) {
 	if got := toastTexts(m); !slices.Equal(got, []string{want}) || len(term.refs) != 0 {
 		t.Errorf("toasts %q, the terminal asked %+v\nwant %q", got, term.refs, want)
 	}
-	if got := ansi.Strip(strings.Join(m.where(a, 120), "\n")); !strings.Contains(got, "attn can't tell") {
+	if got := cellsText(m.runsWhere(a)); !strings.Contains(got, "terminal – attn can't tell") {
 		t.Errorf("its view says:\n%s", got)
 	}
-	for _, line := range append(m.needsYou(a, 160), m.session(160)...) {
-		if s := ansi.Strip(line); strings.Contains(s, "claude") || strings.Contains(s, "opencode") || strings.Contains(s, "/clear") {
+	_, what, where := m.needsYou(a)
+	for _, s := range []string{what, where, cellsText(m.runsOn(a))} {
+		if strings.Contains(s, "claude") || strings.Contains(s, "opencode") || strings.Contains(s, "/clear") {
 			t.Errorf("another harness's words: %q", s)
 		}
 	}
@@ -86,8 +87,8 @@ func TestPickUpACodexAgent(t *testing.T) {
 	if got := ansi.Strip(m.pickUpBox(*m.pickUp)); !strings.Contains(got, "codex resume "+codexThread) {
 		t.Errorf("the panel:\n%s", got)
 	}
-	if lines := m.needsYou(*ended, 160); !strings.Contains(ansi.Strip(lines[len(lines)-1]), "resume it in its folder (codex resume)") {
-		t.Errorf("the needs-you line %q", ansi.Strip(lines[len(lines)-1]))
+	if label, _, where := m.needsYou(*ended); label != "ended" || !strings.Contains(where, "resume it in its folder (codex resume)") {
+		t.Errorf("under %q: %q", label, where)
 	}
 }
 
@@ -110,14 +111,14 @@ func TestACodexAgentsProcesses(t *testing.T) {
 		gone bool
 		want []string
 	}{
-		{"its terminal unknown", thread, &model.Process{Server: server}, false, []string{"its TUI", "– (attn can't tell which shows it)", "shared by every Codex session"}},
-		{"placed", thread, &tui, false, []string{"pid 901", "shows 1 session", "shared by every Codex session"}},
-		{"its server gone", thread, nil, true, []string{"none: Codex's server, which runs it, isn't there now"}},
-		{"its own process", own, &model.Process{PID: 901, StartedAt: testNow.Add(-time.Hour), ReadAt: testNow}, false, []string{"901"}},
-		{"which ended", own, nil, true, []string{"none: its process has ended"}},
+		{"its terminal unknown", thread, &model.Process{Server: server}, false, []string{"its TUI – attn can't tell", "server 801"}},
+		{"placed", thread, &tui, false, []string{"its TUI 901", "server 801"}},
+		{"its server gone", thread, nil, true, []string{"its TUI – attn can't tell", "server – not running"}},
+		{"its own process", own, &model.Process{PID: 901, StartedAt: testNow.Add(-time.Hour), ReadAt: testNow}, false, []string{"process 901 · up 1h"}},
+		{"which ended", own, nil, true, []string{"process – ended"}},
 	} {
 		m.open.process, m.open.gone = tt.p, tt.gone
-		got := ansi.Strip(strings.Join(m.processLines(tt.a, 160), "\n"))
+		got := cellsText(m.uses(tt.a))
 		for _, want := range tt.want {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s: no %q in\n%s", tt.name, want, got)
@@ -201,9 +202,9 @@ func TestNewAgentOfCodex(t *testing.T) {
 	codexStatus(&f)
 	m, api := apiModel(t, f, 120, 32)
 	m, cmd := pressCmd(t, m, "N")
-	m = press(t, settle(t, m, cmd), "shift+tab")
-	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessCodex || !strings.Contains(plain, "New agent  Codex in attn's tmux, opened here") {
-		t.Errorf("shift+tab: on %q of %q\n%s", m.picker.harness, m.picker.harnesses, plain)
+	m = nextHarness(t, settle(t, m, cmd))
+	if plain := pickerWords(m); m.picker.harness != model.HarnessCodex || !strings.Contains(plain, " Starts Codex on this machine. ") {
+		t.Errorf("the next harness: on %q of %q\n%s", m.picker.harness, m.picker.harnesses, plain)
 	}
 	dir := t.TempDir()
 	m, look := pressCmd(t, typePicker(t, m, dir), "enter")
@@ -229,7 +230,7 @@ func codexThere(changes ...func(*model.HostHarness)) model.HostHarness {
 // them, or where nothing tells that it does. One that is missing says where to
 // get it.
 func TestNewAgentOfCodexOnAHost(t *testing.T) {
-	const puts = "puts attn's hooks in Codex on box, which attn host remove takes out"
+	const puts = "Puts attn's hooks in Codex on box, which attn host remove takes out"
 	const waits = "attn's hooks in it wait for you: trust them there"
 	for _, c := range []struct {
 		name  string
@@ -238,14 +239,14 @@ func TestNewAgentOfCodexOnAHost(t *testing.T) {
 		hooks bool
 	}{
 		{"no hooks yet", codexThere(), puts, true},
-		{"its hooks trusted", codexThere(plugged), "", false},
+		{"its hooks trusted", codexThere(plugged), " Starts Codex on box. ", false},
 		{"its hooks not trusted", codexThere(func(hh *model.HostHarness) { hh.HooksWaiting = "trust them there" }), waits, false},
-		{"nothing tells", codexThere(func(hh *model.HostHarness) { hh.HooksUnsure = "Codex didn't say" }), "", false},
+		{"nothing tells", codexThere(func(hh *model.HostHarness) { hh.HooksUnsure = "Codex didn't say" }), " Starts Codex on box. ", false},
 	} {
 		m, api := boxPicker(t, 120, 32, c.hh)
-		m = press(t, m, "shift+tab")
-		plain := ansi.Strip(m.View().Content)
-		if !strings.Contains(plain, "New agent on box  Codex in attn's tmux, opened here") || !strings.Contains(plain, c.says) ||
+		m = nextHarness(t, m)
+		plain := pickerWords(m)
+		if !strings.Contains(plain, c.says) ||
 			strings.Contains(plain, puts) != (c.says == puts) || strings.Contains(plain, waits) != (c.says == waits) {
 			t.Errorf("%s: want %q in\n%s", c.name, c.says, plain)
 		}
@@ -256,7 +257,7 @@ func TestNewAgentOfCodexOnAHost(t *testing.T) {
 		}
 	}
 	m, api := boxPicker(t, 120, 32, codexThere(missing))
-	m, _ = pressCmd(t, press(t, m, "shift+tab"), "enter")
+	m, _ = pressCmd(t, nextHarness(t, m), "enter")
 	if m.picker == nil || !strings.HasPrefix(m.picker.note, "Codex isn't on box's login PATH: install it there (https://") || len(api.starts) != 0 {
 		t.Errorf("Enter where it is missing: %+v, started %+v", m.picker, api.starts)
 	}
@@ -301,7 +302,7 @@ func TestSignsCodexIn(t *testing.T) {
 	if _, offers := m.signInsHere(); !slices.Equal(offers, []string{model.HarnessCodex}) {
 		t.Errorf("the palette signs in %q", offers)
 	}
-	picking := press(t, pickerOnFresh(t, m), "shift+tab")
+	picking := nextHarness(t, pickerOnFresh(t, m))
 	picking, cmd := pressCmd(t, picking, "enter")
 	signsIn(t, picking, cmd, here)
 
@@ -419,7 +420,7 @@ func TestACodexOnAnotherHostEnds(t *testing.T) {
 
 	m, _ := apiModel(t, f, 120, 32)
 	m = press(t, m, "j", "X")
-	if m.form == nil || !strings.Contains(ansi.Strip(m.formBox(*m.form)), "attn ends its Codex; u resumes it later") {
+	if m.form == nil || !strings.Contains(wordsIn(m.formBox(*m.form)), "Its Codex ends, and it moves to Archived. u resumes it later.") {
 		t.Errorf("X on one at its prompt: %+v", m.form)
 	}
 	for _, busy := range []string{"has 1 other session running", "may be working"} {

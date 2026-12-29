@@ -70,13 +70,13 @@ func (m Model) showTab(t agentTab) (Model, tea.Cmd) {
 }
 
 // tabCmd reads what the shown tab needs. The Overview's facts and the
-// background work are re-read only while shown; the transcript is followed.
+// background work, which it shows too, are re-read only while shown; the transcript is followed.
 func (m *Model) tabCmd() tea.Cmd {
 	switch {
 	case m.open.id == "":
 		return nil
 	case m.overview():
-		return m.factsCmd()
+		return tea.Batch(m.factsCmd(), m.fetchWork())
 	case m.open.drilled() || m.open.tab == tabTranscript:
 		if tv := m.shownTranscript(); tv != nil {
 			m.placeTranscript(tv)
@@ -334,7 +334,7 @@ func (m Model) moveInTab(name string) (tea.Model, tea.Cmd) {
 	case tabOverview:
 		// The overview scrolls as a selection would over its scrollable lines, a
 		// page leaving the last line shown at the top.
-		m.open.scroll = movedRow(name, m.open.scroll, m.maxScroll()+1, rowStack.page(h))
+		m.open.scroll = movedRow(name, m.open.scroll, m.maxScroll()+1, rowStack.page(m.overviewRoom()))
 	case tabConversations:
 		m.open.conversations.move(name, h)
 		m.trackConversations()

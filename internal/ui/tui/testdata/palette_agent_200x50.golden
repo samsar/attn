@@ -5,46 +5,46 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                                                                                 
                                                                                                                                                                                                         
- ◆ needs you · approval                                                                                                                                                      in this state 32m · age 2d 
- token refresh, safely  yours · 2h ago, in place of Claude▌                                                                                                                                             
- atlas · Ghostty ttys002 · claude-opus-5-5 · ctx ━━━━ 41% ▌ :   views, actions, agents, themes, settings      ↑ ↓  move   ⏎  run   esc  close                                                           
-                                                          ▌                                                                                                                                             
- NEEDS YOU                                                ▌   ACTIONS                                                                                                                                   
- ▌ approve Bash: git push origin feat/auth                ▌ › action    Go to its Ghostty tab ↗                                            ⏎                                                            
- ▌ answer it in its session: ⏎ goes to its Ghostty tab ↗  ▌   action    Shell beside the board                                             s                                                            
-                                                          ▌   action    Park                                                               p                                                            
- CARD  version 1                                          ▌   action    Waiting on…                                                        w                                                            
- goal            Refresh tokens without the race between t▌   action    Done                                                               D  s: run it 100 times  · transcript · 40m ago               
-                 you · 2h ago                             ▌   action    Drop  asks first                                                   X  pushing needs your approval.  · transcript · 15m ago      
- done when       CI green on feat/auth, and the race test ▌   action    Edit card                                                          e                                                            
- where it stands –                                        ▌   action    Move into attn  its tab gets its shell back                           .go, internal/auth/refresh_test.go  · transcript          
- next step       –                                        ▌   action    New agent                                                             der a lock  · transcript                                  
- needs from you  –                                        ▌   action    Add a host                                                            ink                                                       
- decisions       –                                        ▌   action    Chief of staff                                                                                                                  
- links           –                                        ▌   action    New chief desk  a new conversation, as attn chief --new                                                                         
-                                                          ▌   action    Show less  show the least                                     ctrl+z                                                            
- WHERE                                                    ▌   action    Set up attn                                                                                                                     
- folder       /Users/test/projects/atlas                  ▌   action    What's new in attn                                                                                                              
- terminal     Ghostty, on /dev/ttys002                    ▌   action    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser   sh ×2, curio-mcp                                          
- host         mbp                                         ▌   action    Open it beside the board                 only for agents attn started  the last 2s                                              
-                                                          ▌   action    Resume                                         not while it needs you                                                           
-                                                          ▌ ▼ 32 more                                                                                                                                   
- SESSION                                                  ▌                                                                                                                                             
- session      00000000-0000-4000-8000-000000000002        ▌ actions act on “token refresh, safely”                                                                                                      
- conversation 2 of 2 · /clear, a resume or a rollover star▌                                                                                                                                             
+  goal       Refresh tokens without the race between two tabs that both see an expired one.                                                                                                             
+  state      ◆ needs you · approval · 32m                     ╭─ Commands ────────────────────────────────── on “token refresh, safely” ─╮                                                              
+                                                              │                                                                          │                                                              
+  approve  ▌ Bash: git push origin feat/auth                  │   :   views, actions, agents, themes, settings                           │                                                              
+           ▌ ⏎ goes to its Ghostty tab ↗                      │                                                                          │                                                              
+                                                              │  ACTIONS                                                                 │                                                              
+  you      ▌ the race test still flakes: run it 100 times an  │  › Go to its Ghostty tab ↗                                           ⏎   │                                                     40m ago  
+                                                              │    Shell beside the board                                            s   │                                                              
+  claude   ▌ It passes 100 times now; pushing needs your app  │    Park                                                              p   │                                                     15m ago  
+                                                              │    Waiting on…                                                       w   │                                                              
+                                                              │    Done                                                              D   │                                                              
+                                                              │    Drop  asks first                                                  X   │                                                              
+                                                              │    Edit card                                                         e   │                                                              
+                                                              │    Move into attn  its tab gets its shell back                           │                                                              
+                                                              │    New agent                                                             │                                                              
+                                                              │    Add a host                                                            │                                                              
+                                                              │    Chief of staff                                                        │                                                              
+                                                              │    New chief desk  a new conversation, as attn chief --new               │                                                              
+                                                              │    Show less  show the least                                    ctrl+z   │                                                              
+                                                              │    Set up attn                                                           │                                                              
+                                                              │    What's new in attn                                                    │                                                              
+                                                              │    Star attn on GitHub ↗  opens github.com/samsar/attn in your browser   │                                                              
+                                                              │    Open it beside the board                only for agents attn started  │                                                              
+                                                              │    Resume                                        not while it needs you  │                                                              
+                                                              │    ▼ 32 more                                                             │                                                              
+                                                              │                                                                          │                                                              
+                                                              │                                                                          │                                                              
+                                                              │                                                                          │                                                              
+                                                              ├──────────────────────────────────────────────────────────────────────────┤                                                              
+                                                              │   enter  run    ↑↓  move                                     esc  close  │                                                              
+                                                              ╰──────────────────────────────────────────────────────────────────────────╯                                                              
                                                                                                                                                                                                         
                                                                                                                                                                                                         
                                                                                                                                                                                                         
                                                                                                                                                                                                         
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
-                                                                                                                                                                                                        
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ model     opus-5-5                                              folder    /Users/test/projects/atlas                            process   4002 · up 3h                                             │ 
+ │ context   ━━━━━━━━ 41% of 1M                                    terminal  Ghostty ttys002                                       cpu       12% of one core                                          │ 
+ │ harness   Claude Code                                           host      this machine                                          memory    858 MB · 4 processes                                     │ 
+ │ chat      2 of 2 · 00000000                                     started   2d ago                                                                                                                   │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
   ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop                                                      ctrl+z  show less 

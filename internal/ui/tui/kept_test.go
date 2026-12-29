@@ -63,27 +63,25 @@ func TestKeptGolden(t *testing.T) {
 	})
 }
 
-// The agent view's transcript row in each form, and none for an agent whose
-// transcript there is nothing to say of.
+// The agent view says when Claude deletes a transcript attn has no copy of, once
+// that is near, and nothing of one with a copy, or longer to go.
 func TestTranscriptRow(t *testing.T) {
 	at := testNow
 	for _, tt := range []struct {
 		standing *model.AgentTranscript
 		want     string
 	}{
-		{&model.AgentTranscript{PeriodDays: 30, UnusedSince: at.AddDate(0, 0, -20), DeletesAt: at.AddDate(0, 0, 10)},
-			fmt.Sprintf("Claude deletes it %s · unused since %s (cleanupPeriodDays 30)", at.AddDate(0, 0, 10).Format("Jan 2"), at.AddDate(0, 0, -20).Format("Jan 2"))},
-		{&model.AgentTranscript{PeriodDays: 30, UnusedSince: at, DeletesAt: at, KeptAt: at, KeptBytes: 12_000_000}, "kept by attn since " + at.Format("Jan 2") + " · 12 MB"},
-		{&model.AgentTranscript{PeriodDays: 30, KeptAt: at.AddDate(0, 0, -3), DeletedAt: at},
-			fmt.Sprintf("Claude deleted it %s · attn's copy, kept %s", at.Format("Jan 2"), at.AddDate(0, 0, -3).Format("Jan 2"))},
-		{&model.AgentTranscript{PeriodDays: 30, Gone: true}, "gone: Claude deleted it; attn kept no copy"},
+		{&model.AgentTranscript{PeriodDays: 30, UnusedSince: at.AddDate(0, 0, -25), DeletesAt: at.AddDate(0, 0, 5)},
+			fmt.Sprintf("transcript Claude deletes it %s · unused since %s (cleanupPeriodDays 30)", at.AddDate(0, 0, 5).Format("Jan 2"), at.AddDate(0, 0, -25).Format("Jan 2"))},
+		{&model.AgentTranscript{PeriodDays: 30, UnusedSince: at.AddDate(0, 0, -20), DeletesAt: at.AddDate(0, 0, 10)}, ""},
+		{&model.AgentTranscript{PeriodDays: 30, UnusedSince: at, DeletesAt: at, KeptAt: at, KeptBytes: 12_000_000}, ""},
 		{nil, ""},
 	} {
 		m, api := keptModel(t, 160, 50)
 		api.standing = tt.standing
 		s := stripped(pressAll(t, m, "d"))
 		if tt.want == "" {
-			if strings.Contains(s, "deleted it") || strings.Contains(s, "kept by attn") {
+			if strings.Contains(s, "Claude deletes it") || strings.Contains(s, "kept by attn") {
 				t.Errorf("a row with nothing to say:\n%s", s)
 			}
 			continue

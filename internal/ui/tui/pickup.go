@@ -17,48 +17,34 @@ import (
 // shows the command to run. The agent rejoins the board by its conversation
 // when that session starts.
 
-// minPickUpWidth is the pick-up panel's minimum width; it grows to show the
-// commands whole where the screen allows.
-const minPickUpWidth = 56
-
-// pickUpBox is the panel that says how to pick a up. Each command stays on
-// one line, since a line break copied into a shell would run it in halves; a
-// command too wide is cut short, and the panel says where to read it whole.
+// pickUpBox is the popup that says how to pick a up, as wide as its commands
+// where the screen allows. Each command stays on one line, since a line break
+// copied into a shell would run it in halves; a command too wide is cut short,
+// and the note says where to read it whole.
 func (m Model) pickUpBox(a model.Agent) string {
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	accent := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true)
 	commands := a.PickUp()
-	w := minPickUpWidth
+	width := popMid
 	for _, c := range commands {
-		w = max(w, lipgloss.Width(c)+8)
+		width = max(width, lipgloss.Width(c)+4+popEdges)
 	}
-	w = min(w, m.w-4)
-	lines := []string{accent.Render("Pick up") + "  " + text.Render(ansi.Truncate(a.Title, w-14, "…")), ""}
-	addText := func(s string) {
-		for l := range strings.SplitSeq(ansi.Wrap(s, w-4, ""), "\n") {
-			lines = append(lines, text.Render(l))
-		}
-	}
-	addText(pickUpText(a, m.harnessWord(a), m.now))
-	lines = append(lines, "")
-	command := lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)
+	k := m.kit(width, 0)
+	out := pop{width: width, title: "Pick up", subject: a.Title, leave: "close"}
+	out.body = append(k.para(pickUpText(a, m.harnessWord(a), m.now)), "", k.well(""))
 	cut := false
 	for _, c := range commands {
-		if lipgloss.Width(c) > w-6 {
-			c, cut = ansi.Truncate(c, w-6, "…"), true
-		}
-		lines = append(lines, "  "+command.Render(c))
+		cut = cut || lipgloss.Width(c) > k.w-4
+		out.body = append(out.body, k.well("  "+k.strong(ansi.Truncate(c, k.w-4, "…"))))
 	}
+	out.body = append(out.body, k.well(""))
 	if cut {
 		whole := "its folder and session"
 		if a.SessionID == "" {
 			whole = "its folder"
 		}
-		lines = append(lines, "")
-		addText("Cut short to fit: attn agent show " + a.ID + " has " + whole + " whole.")
+		out.note = k.help("Cut short to fit: attn agent show " + a.ID + " has " + whole + " whole.")
 	}
-	lines = append(lines, "", m.pal.keyHints(keys.Esc, "close"))
-	return m.panel(lines, w, m.pal.accent)
+	out.noteRows = len(out.note)
+	return m.popup(out)
 }
 
 // pickUpText says why a needs picking up, and where, and what happens once

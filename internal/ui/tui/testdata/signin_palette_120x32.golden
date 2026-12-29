@@ -1,31 +1,31 @@
  ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────────────────────────────────────────────── 
-                  ▌                                                                                                     
- ╭─ hosts (8) ────▌ : sign in                                         ↑ ↓  move   ⏎  run   esc  close ────────────────╮ 
- │  NAME    STATE ▌                                                                                                   │ 
- │  local   connec▌ › action    Sign in Claude on fresh  here, as attn host signin fresh                              │ 
- │  box     connec▌   agent     ◆ design attn  attn                                         needs you g               │ 
- │  lab     offlin▌                                                                                    host lab.exam… │ 
- │  gpu     refuse▌                                                                                    the node exit… │ 
- │  edge    upgrad▌                                                                                   ld              │ 
- │▌ fresh   connec▌                                                                                   ed in           │ 
- │  ci      connec▌                                                                                                   │ 
- │  vm      connec▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                ▌                                                                                                   │ 
- │                                                                                                                    │ 
- │                                                                                                                    │ 
- │                                                                                                                    │ 
- │                                                                                                                    │ 
+                      ╭─ Commands ───────────────────────────────────────────────────────────────╮                      
+ ╭─ hosts (8) ──────  │                                                                          │  ──────────────────╮ 
+ │  NAME    STATE     │   : sign in                                                              │                    │ 
+ │  local   connecte  │                                                                          │                    │ 
+ │  box     connecte  │  › Sign in Claude on fresh  here, as attn host signin fresh              │  log               │ 
+ │  lab     offline   │    ◆ design attn  attn                                        needs you  │  to host lab.exam… │ 
+ │  gpu     refused   │                                                                          │  d: the node exit… │ 
+ │  edge    upgradin  │                                                                          │  uild              │ 
+ │▌ fresh   connecte  │                                                                          │  gned in           │ 
+ │  ci      connecte  │                                                                          │                    │ 
+ │  vm      connecte  │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    │                                                                          │                    │ 
+ │                    ├──────────────────────────────────────────────────────────────────────────┤                    │ 
+ │                    │   enter  run    ↑↓  move                                     esc  close  │                    │ 
+ │                    ╰──────────────────────────────────────────────────────────────────────────╯                    │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 

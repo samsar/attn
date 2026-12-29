@@ -94,8 +94,9 @@ type paletteItem struct {
 	hay     haystack
 	// found is the words the daemon found an Archived row for, "" for any
 	// other: it reads more than hay holds, like what was said, so the row
-	// matches those words whatever hay says.
-	found string
+	// matches those words whatever hay says. said is the line they were said
+	// in, if that is where.
+	found, said string
 }
 
 // paletteLine is a line of the palette list: a row, or, while browsing, a
@@ -719,6 +720,7 @@ func (m Model) agentItems() []paletteItem {
 		it := agentItem(kindArchived, a)
 		it.found = m.command.archived.Search
 		if said, ok := m.command.archived.Said[a.ID]; ok {
+			it.said = said.Line
 			it.detail += " · " + said.Line
 		}
 		items = append(items, it)

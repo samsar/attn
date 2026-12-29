@@ -23,7 +23,7 @@ import (
 // Codex on the agents container, taken there from this Mac alone, as Claude is:
 // installed after attn host add, the node finds it, and says that it isn't
 // signed in, which is nothing wrong with a host whose Claude can run. N in Hosts
-// picks it with shift+tab, saying before Enter that attn's hooks go in; Enter
+// picks it with shift+tab, then right, saying before Enter that attn's hooks go in; Enter
 // signs it in first, by a code typed in a browser, then opens the agent, which
 // needs you while Codex asks about the hooks, and is answered there. Trusted,
 // they have each turn on the board at once, and its command left running, its
@@ -93,7 +93,7 @@ func TestCodexOnAnSSHHost(t *testing.T) {
 		t.Errorf("attn new signed out: exit %d\n%s", code, out)
 	}
 
-	// 3. N on box: the picker, shift+tab, and Enter signs it in, then puts attn's
+	// 3. N on box: the picker, shift+tab and right, and Enter signs it in, then puts attn's
 	// hooks in and opens the agent, which asks about them first.
 	b := runOn(t, exec.Command(s.bin), withTerm(s.env, "xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	b.waitFor(t, "the board", showsAll("? keys"))
@@ -102,9 +102,9 @@ func TestCodexOnAnSSHHost(t *testing.T) {
 	b.send(t, "j")
 	b.waitFor(t, "box selected", showsAll("▌ box connected"))
 	b.send(t, "N")
-	b.waitFor(t, "the picker on box", showsAll("New agent on box Claude in attn's tmux"))
-	b.send(t, "\x1b[Z")
-	b.waitFor(t, "Codex picked", showsAll("New agent on box Codex in attn's tmux, opened here", "puts attn's hooks in Codex on box, which attn host remove takes out"))
+	b.waitFor(t, "the picker on box", showsAll("New agent", "Claude on box"))
+	b.send(t, "\x1b[Z\x1b[C")
+	b.waitFor(t, "Codex picked", showsAll("Puts attn's hooks in Codex on box, which attn host remove takes"))
 	b.send(t, "~/projects/work\r")
 	b.waitFor(t, "Codex's sign-in in the board's place", showsAll("Signing Codex in on box", "good for 15 minutes", codexLink, codexCode))
 	s.home(t, "touch "+codexState+"/"+codexApproved)

@@ -189,12 +189,12 @@ func TestDestroyAHost(t *testing.T) {
 	if asked.destroying == nil {
 		t.Fatalf("X asks nothing: %q", toastTexts(asked))
 	}
-	box := strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(asked.destroyBox(*asked.destroying)), "▌", " ")), " ")
-	if want := "Destroy a host sb7 Destroy sb7, exe's machine sb7-3fa9c2? Its 2 agents end, and everything on it goes, transcripts included. " +
-		"Nothing brings it back. y destroy n/esc cancel"; asked.destroying.host != "sb7" || box != want {
+	box := wordsIn(asked.destroyBox(*asked.destroying))
+	if want := "Destroy sb7? machine sb7-3fa9c2 at exe agents 2 end with it files all deleted, transcripts too " +
+		"✖ Nothing brings it back. y destroy it esc keep it"; asked.destroying.host != "sb7" || box != want {
 		t.Errorf("X asks about %q:\n%s\nwant\n%s", asked.destroying.host, box, want)
 	}
-	if box := ansi.Strip(asked.destroyBox(hostAct{host: "sb1", provider: "exe", machine: "sb1-3fa9c2"})); !strings.Contains(box, "Everything on it goes") {
+	if box := wordsIn(asked.destroyBox(hostAct{host: "sb1", provider: "exe", machine: "sb1-3fa9c2"})); !strings.Contains(box, " agents none files all deleted, transcripts too ") {
 		t.Errorf("with no agents:\n%s", box)
 	}
 	for key, open := range map[string]bool{"enter": true, "X": true, "space": true, "j": true, "n": false, "q": false, "esc": false} {
@@ -505,7 +505,7 @@ func TestRemoveSSHHost(t *testing.T) {
 	lab := model.Host{Name: "lab", Kind: model.HostKindSSH, State: model.HostConnected, SSH: "ops@lab.example"}
 	m = serve(t, m, api, func() { api.hosts = append(api.hosts, lab) })
 	ask := press(t, onHost(t, m, "lab"), "X")
-	if ask.destroying == nil || !strings.Contains(stripped(ask), "ops@lab.example") || !strings.Contains(stripped(ask), "machine stays") {
+	if ask.destroying == nil || !strings.Contains(stripped(ask), "ops@lab.example") || !strings.Contains(stripped(ask), "the machine  stays as it is, at ops@lab.example") {
 		t.Fatal(stripped(ask))
 	}
 	if no := press(t, ask, "n"); no.destroying != nil || len(attn.ran) != 0 {

@@ -146,6 +146,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onLooked(msg)
 	case startedMsg:
 		return m.onStarted(msg)
+	case startKeptMsg:
+		if msg.err != nil {
+			m.addToast(toastErr, "Couldn't keep where that agent started: "+cleanErr(msg.err))
+		}
+		return m, nil
 	case addSaidMsg:
 		return m.onAddSaid(msg)
 	case addEndedMsg:

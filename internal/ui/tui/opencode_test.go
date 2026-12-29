@@ -37,9 +37,8 @@ func TestEnterOnAnOpenCodeSessionNoTUIShows(t *testing.T) {
 		t.Errorf("toasts %q, the terminal asked %+v\nwant %q", got, term.refs, want)
 	}
 	a, _ := m.current()
-	lines := m.needsYou(a, 160)
-	if got := ansi.Strip(lines[len(lines)-1]); !strings.HasSuffix(got, "opencode --session ses_fakeroot0001 opens it, in its folder") {
-		t.Errorf("the needs-you line %q", got)
+	if _, _, where := m.needsYou(a); where != "opencode --session ses_fakeroot0001 opens it, in its folder" {
+		t.Errorf("where to answer it: %q", where)
 	}
 }
 
@@ -162,9 +161,8 @@ func TestPanelsOfAHarnessAttnReadsNoSessionsOf(t *testing.T) {
 		})
 		text := func(lines []string) string { return strings.TrimSpace(ansi.Strip(strings.Join(lines, "\n"))) }
 		out := map[string]string{
-			"card":             text(m.cardLines(a, 200)[1:]),
-			"since you looked": text(m.factsLines(a, 200)[1:]),
-			"process":          text(m.processLines(a, 200)[1:]),
+			"overview": overviewText(m, a, 200, 40),
+			"process":  cellsText(m.uses(a)),
 		}
 		m = pressAll(t, m, "3", "enter")
 		if !m.open.drilled() {
@@ -179,12 +177,13 @@ func TestPanelsOfAHarnessAttnReadsNoSessionsOf(t *testing.T) {
 	}
 	t.Run("Pi", func(t *testing.T) {
 		got := panels(t, 0, 0)
+		if want := " pi       ▌ attn doesn't read Pi's sessions: what its session says can't show here"; !strings.Contains(got["overview"], want) {
+			t.Errorf("the Overview: %q\nwant %q", got["overview"], want)
+		}
 		for panel, want := range map[string]string{
-			"card":             "nothing written yet: the chief writes no Pi agent's card, as attn doesn't read its sessions · e writes it meanwhile",
-			"since you looked": "attn doesn't read Pi's sessions: what its session says can't show here",
-			"transcript":       "attn doesn't read Pi's sessions: its transcript can't show here",
-			"drilled":          "attn doesn't read Pi's sessions: its transcript can't show here",
-			"background":       "attn doesn't read Pi's sessions: its background work can't show here",
+			"transcript": "attn doesn't read Pi's sessions: its transcript can't show here",
+			"drilled":    "attn doesn't read Pi's sessions: its transcript can't show here",
+			"background": "attn doesn't read Pi's sessions: its background work can't show here",
 		} {
 			if got[panel] != want {
 				t.Errorf("%s: %q\nwant %q", panel, got[panel], want)
@@ -194,7 +193,6 @@ func TestPanelsOfAHarnessAttnReadsNoSessionsOf(t *testing.T) {
 	t.Run("Claude", func(t *testing.T) {
 		got := panels(t, 0, 1)
 		for panel, want := range map[string]string{
-			"card":       "nothing written yet · e writes it",
 			"transcript": "no transcript yet: Claude writes it from the conversation's first message",
 			"drilled":    "no transcript yet: Claude writes it from the conversation's first message",
 			"background": "no transcript yet: Claude writes it from the conversation's first message",
@@ -203,8 +201,8 @@ func TestPanelsOfAHarnessAttnReadsNoSessionsOf(t *testing.T) {
 				t.Errorf("%s: %q\nwant %q", panel, got[panel], want)
 			}
 		}
-		if !strings.HasPrefix(got["since you looked"], "your prompt") || !strings.HasPrefix(got["process"], "pid") {
-			t.Errorf("since you looked %q, process %q", got["since you looked"], got["process"])
+		if !strings.Contains(got["overview"], "\n you      ▌ ") || !strings.HasPrefix(got["process"], "process 4") {
+			t.Errorf("the Overview %q, process %q", got["overview"], got["process"])
 		}
 	})
 }
@@ -344,19 +342,13 @@ func TestTheViewSaysItsTab(t *testing.T) {
 	a := m.board.Columns[0].Rows[0]
 	terminal := func(a model.Agent) string {
 		t.Helper()
-		for _, l := range m.where(a, 160) {
-			if row, ok := strings.CutPrefix(ansi.Strip(l), "terminal"); ok {
-				return strings.TrimSpace(row)
-			}
-		}
-		t.Fatal("no terminal row")
-		return ""
+		return ansi.Strip(m.runsWhere(a)[1].value)
 	}
-	if got := terminal(a); got != "iTerm2, on /dev/ttys001 · OpenCode tab 2 of 2" {
+	if got := terminal(a); got != "iTerm2 ttys001 · tab 2 of 2" {
 		t.Errorf("among two tabs: %q", got)
 	}
 	a.Tab = nil
-	if got := terminal(a); got != "iTerm2, on /dev/ttys001" {
+	if got := terminal(a); got != "iTerm2 ttys001" {
 		t.Errorf("alone in its TUI: %q", got)
 	}
 }

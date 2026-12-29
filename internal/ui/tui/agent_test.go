@@ -236,8 +236,8 @@ func TestProcessPolling(t *testing.T) {
 	}
 }
 
-// Another user's process under the agent gets its own row, and the CPU and
-// memory totals say they leave it out.
+// Another user's process under the agent, which attn can't read, isn't counted, and
+// the runtime says so.
 func TestAgentViewUnreadableProcess(t *testing.T) {
 	m, api := openModel(t, cardFixture(t), 120, 44, 0, 1)
 	p := raceProcess
@@ -247,9 +247,8 @@ func TestAgentViewUnreadableProcess(t *testing.T) {
 	m = settle(t, next.(Model), cmd)
 	plain := ansi.Strip(m.View().Content)
 	for _, want := range []string{
-		"can't read   1, another user's: left out below",
-		"CPU          12% of one core, 3 of 4, over the last 2s",
-		"memory       858 MB, 3 of 4",
+		"cpu       12% of one core",
+		"memory    858 MB · 3 of 4 processes",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the view lacks %q:\n%s", want, plain)
@@ -299,7 +298,8 @@ func TestAgentViewGolden(t *testing.T) {
 		{"agent_approval_160x40", 160, 40, 0, 1, nil, nil},
 		{"agent_approval_80x24", 80, 24, 0, 1, nil, nil},
 		{"agent_approval_60x24", 60, 24, 0, 1, nil, nil},
-		{"agent_scrolled_80x24", 80, 24, 0, 1, []string{"j", "j", "j"}, nil},
+		{"agent_approval_40x8", 40, 8, 0, 1, nil, nil},
+		{"agent_scrolled_80x16", 80, 16, 0, 1, []string{"j", "j", "j"}, nil},
 		{"agent_empty_card_120x32", 120, 32, 1, 0, nil, nil},
 		{"agent_ended_120x32", 120, 32, 2, 0, nil, func(f *fixture) {
 			a := &f.Board.Columns[2].Rows[0]
@@ -415,13 +415,9 @@ func TestOpenCodeProcessPanel(t *testing.T) {
 		api.processes[a.ID] = model.Process{Server: p.Server}
 	})
 	golden(t, "agent_opencode_server_alone_160x40", m)
-	text := func(lines []string) string { return strings.TrimSpace(ansi.Strip(strings.Join(lines, "\n"))) }
 	m.open.process, m.open.gone = nil, true
-	if got, want := text(m.processLines(a, 160)[1:]), "none: neither a TUI that shows it nor OpenCode's server runs"; got != want {
+	if got, want := cellsText(m.uses(a)), "its TUI – none shows it\nserver – not running\nspent 1.2M tokens"; got != want {
 		t.Errorf("neither: %q, want %q", got, want)
-	}
-	if got := text(m.agentHeader(a, 160)); !strings.Contains(got, "1.2M tokens") || strings.Contains(got, "$") {
-		t.Errorf("the header: %q, want tokens and no spend", got)
 	}
 }
 
@@ -435,64 +431,9 @@ func TestClaudeProcessPanelWithNoPID(t *testing.T) {
 	for _, harness := range []string{"", model.HarnessClaude} {
 		a := f.Board.Columns[0].Rows[1]
 		a.Harness, a.PID, a.Kind = harness, 0, model.KindBackground
-		got := strings.TrimSpace(ansi.Strip(strings.Join(m.processLines(a, 160)[1:], "\n")))
-		if want := "none: its process has ended"; got != want {
+		if got, want := cellsText(m.uses(a)), "process – ended"; got != want {
 			t.Errorf("harness %q: %q, want %q", harness, got, want)
 		}
-	}
-}
-
-// The card in the view: fields the chief changed since you looked are
-// marked, plus decisions and links, wide and narrow; and the facts when
-// nothing came since you looked.
-func TestAgentCardGolden(t *testing.T) {
-	f := cardFixture(t)
-	race := f.Board.Columns[0].Rows[1]
-	written := func(by model.Author, ago time.Duration, v int64, changed bool) model.Written {
-		return model.Written{By: by, At: testNow.Add(-ago), Version: v, Changed: changed}
-	}
-	card := rowCard(race)
-	card.Version, card.Seen, card.SeenAt = 4, 2, testNow.Add(-3*time.Hour)
-	card.Stands = model.Field[string]{Value: "pushed; the soak test runs", Written: written(model.AuthorChief, 10*time.Minute, 4, true)}
-	card.NextStep = model.Field[string]{Value: "approve the push, then watch CI", Written: written(model.AuthorYou, 5*time.Hour, 2, false)}
-	card.Decisions = model.Field[[]string]{Value: []string{"refresh under a lock, not a queue", "keep the old token valid for 30s"}, Written: written(model.AuthorChief, 2*time.Hour, 3, true)}
-	card.Links = model.Field[[]model.Link]{Value: []model.Link{{URL: "https://github.com/atlas/api/pull/412", Label: "the PR"}}, Written: written(model.AuthorYou, 5*time.Hour, 2, false)}
-	quiet := raceFacts
-	quiet.ToolCalls, quiet.Files, quiet.Commits, quiet.PRs = model.Fact{From: model.FromTranscript}, model.Fact{From: model.FromTranscript},
-		model.Fact{From: model.FromTranscript}, &model.Fact{From: model.FromPRLink}
-	prompt, words := *raceFacts.Prompt, *raceFacts.Words
-	prompt.At, words.At = testNow.Add(-5*time.Hour), testNow.Add(-4*time.Hour)
-	quiet.Prompt, quiet.Words = &prompt, &words
-	// How it's going, the chief's verdict since you looked, and its recap next
-	// to your prompt and its words.
-	judged := card
-	judged.Version = 5
-	judged.Health = model.Field[model.HealthLine]{Value: model.HealthLine{Verdict: model.VerdictStuck, Why: "the soak test failed 4 times the same way, sync.go edited between each"},
-		Written: written(model.AuthorChief, 3*time.Minute, 5, true)}
-	recapped := raceFacts
-	recapped.Recap = &model.Fact{Text: "Token refresh races fixed under a lock; the soak test is the last check.", At: testNow.Add(-20 * time.Minute), From: model.FromRecap}
-	for _, tc := range []struct {
-		name  string
-		w, h  int
-		card  model.Card
-		facts model.Facts
-	}{
-		{"agent_card_changed_160x40", 160, 40, card, raceFacts},
-		{"agent_card_changed_80x40", 80, 40, card, raceFacts},
-		{"agent_card_quiet_160x40", 160, 40, card, quiet},
-		{"agent_card_health_160x40", 160, 40, judged, recapped},
-		{"agent_card_health_80x40", 80, 40, judged, recapped},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m, api := openModelWith(t, f, tc.w, tc.h, 0, 1, func(api *fakeAPI) {
-				api.cards = map[string]model.Card{race.ID: tc.card}
-				api.facts[race.ID] = tc.facts
-			})
-			if len(api.factReads) == 0 || !api.factReads[0].since.Equal(card.SeenAt) {
-				t.Errorf("facts read %+v, want since you last looked", api.factReads)
-			}
-			golden(t, tc.name, m)
-		})
 	}
 }
 
@@ -714,10 +655,10 @@ func TestEditorFullList(t *testing.T) {
 
 // The view scrolls only until its end shows; k scrolls back at once.
 func TestAgentViewScrollStops(t *testing.T) {
-	m, _ := openModel(t, cardFixture(t), 80, 24, 0, 1)
+	m, _ := openModel(t, cardFixture(t), 80, 16, 0, 1)
 	end := m.maxScroll()
 	if end == 0 {
-		t.Fatal("the view fits 80×24")
+		t.Fatal("the view fits 80×16")
 	}
 	for range end + 5 {
 		m = press(t, m, "j")
@@ -728,7 +669,7 @@ func TestAgentViewScrollStops(t *testing.T) {
 	if m = press(t, m, "k"); m.open.scroll != end-1 {
 		t.Errorf("k from the end: %d", m.open.scroll)
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "SESSION") {
+	if m = press(t, m, "j"); !strings.Contains(ansi.Strip(m.View().Content), "╰──") {
 		t.Error("the view's end isn't shown")
 	}
 }

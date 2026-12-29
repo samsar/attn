@@ -198,7 +198,7 @@ func (all rollouts) thread(ctx context.Context, id, name string) (_ Thread, _ bo
 	if !k.root && !k.subagent {
 		return Thread{}, false, nil
 	}
-	prompt, err := h.firstPrompt()
+	prompt, _, err := h.firstPrompt()
 	if err != nil {
 		return Thread{}, false, err
 	}
@@ -220,28 +220,28 @@ func (all rollouts) thread(ctx context.Context, id, name string) (_ Thread, _ bo
 }
 
 // firstPrompt is the first thing you typed in the thread, or for a fork in
-// the one it was forked from; "" when it isn't near the beginning.
-func (h *history) firstPrompt() (string, error) {
+// the one it was forked from, and when; "" when it isn't near the beginning.
+func (h *history) firstPrompt() (prompt string, at time.Time, err error) {
 	oldest := 0
 	for h.reach(oldest + 1) {
 		oldest++
 	}
 	for i := oldest; i >= 0; i-- {
-		p, prompt := h.parts[i], ""
+		p := h.parts[i]
 		err := p.forward(p.base, func(start, stop int64) (bool, error) {
 			l, ok, err := p.line(start, stop)
 			if ok && l.kind == typeItem && p.theirs(l) && l.payload.Item.Type == itemPrompt {
 				if len(answersOf(l.payload.Item)) == 0 {
-					prompt = promptOf(l.payload.Item)
+					prompt, at = promptOf(l.payload.Item), l.at
 				}
 			}
 			return prompt == "" && stop < min(p.end, headBytes), err
 		})
 		if err != nil || prompt != "" {
-			return prompt, err
+			return prompt, at, err
 		}
 	}
-	return "", nil
+	return "", time.Time{}, nil
 }
 
 // names reads the names threads were given, by id, from

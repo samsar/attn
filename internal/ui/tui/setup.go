@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"context"
+	"image/color"
 	"maps"
 	"slices"
 	"strconv"
@@ -42,8 +43,9 @@ const (
 	// setupShows is how long a setup that went well shows its marks before the
 	// board takes the screen back.
 	setupShows = 1500 * time.Millisecond
-	// maxSetupWidth is the panel's widest.
-	maxSetupWidth = 84
+	// setupRows is how tall the panel's body is while attn looks, about what it
+	// then finds.
+	setupRows = 11
 )
 
 type (
@@ -76,7 +78,10 @@ type setupState struct {
 
 // setupPanel is the panel while it is open.
 type setupPanel struct {
-	found  *model.Setup // nil while attn looks
+	found *model.Setup // nil while attn looks
+	// before is what was found as you pressed Enter: the panel keeps the size
+	// it had then.
+	before *model.Setup
 	ticked map[string]bool
 	row    int
 	exact  bool
@@ -349,7 +354,7 @@ func (m Model) onSetupKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			ctx, of := m.ctx, m.setup.of
 			return m, func() tea.Msg { return setupLaterMsg{of.Later(ctx)} }
 		}
-		p.doing = true
+		p.doing, p.before = true, p.found
 		m.setup.panel = &p
 		return m, m.doSetup(p.choice())
 	}
@@ -441,35 +446,74 @@ func namesOf(clis []model.SetupCLI) string {
 
 // ── Drawing ─────────────────────────────────────────────────────────────
 
-// setupBox draws the panel, on a short screen without the files it changes,
-// which its keys' line needs the room of.
+// setupBox draws the panel: a row for each coding agent and each thing attn
+// does, and under them what the row in use changes. It is as tall whichever row
+// that is, while attn sets up, and once it is done, unless what went wrong
+// takes more.
 func (m Model) setupBox(p setupPanel) string {
-	if box := m.setupBoxWith(p, true); lipgloss.Height(box) <= m.h {
-		return box
+	k := m.kit(popMid, 0)
+	out := pop{width: popMid, title: "Set up attn", leave: "not now"}
+	switch {
+	case p.found == nil:
+		out.body = padded(k.busy("Looking for your coding agents…"), setupRows)
+		return m.popup(out)
+	case p.found.Blocked != "":
+		out.body, out.leave = padded(k.para(clean(p.found.Blocked)), setupRows), "close"
+		return m.popup(out)
 	}
-	return m.setupBoxWith(p, false)
+	out.body = m.setupLines(k, p)
+	begun := p
+	begun.doing, begun.done = false, false
+	if p.before != nil {
+		begun.found = p.before
+	}
+	rows := begun.rows()
+	begun.ticked = map[string]bool{}
+	for _, r := range rows {
+		begun.ticked[r] = true
+	}
+	out.noteRows = 1
+	for _, exact := range []bool{false, true} {
+		for i := range rows {
+			at := begun
+			at.exact, at.row = exact, i
+			out.noteRows = k.tallest(out.noteRows, m.setupChanges(k, at))
+		}
+	}
+	switch {
+	case p.doing:
+		out.note, out.leave = k.busy("Setting up…"), ""
+	case p.done:
+		// What is left for you takes the rows of the note, which has gone.
+		out.body = padded(out.body, len(m.setupLines(k, begun))+out.noteRows+1)
+		out.noteRows, out.primary, out.leave = 0, popKey{cap: "enter", label: "to the board"}, ""
+	case len(p.rows()) == 0:
+		out.leave = "close"
+	default:
+		out.note = m.setupChanges(k, p)
+		out.primary = popKey{cap: "enter", label: "set up"}
+		out.keys = []string{"space", "tick", "v", map[bool]string{false: "exact changes", true: "in short"}[p.exact]}
+	}
+	return m.popup(out)
 }
 
-func (m Model) setupBoxWith(p setupPanel, changes bool) string {
-	w := min(maxSetupWidth, m.w-4)
-	text, subtle, faint := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.subtle), lipgloss.NewStyle().Foreground(m.pal.faint)
-	title := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("Set up attn")
-	if p.found == nil {
-		return m.panel([]string{title, "", subtle.Render("Looking for your coding agents…"), "", m.pal.keyHints("esc", "not now")}, w, m.pal.accent)
-	}
-	if p.found.Blocked != "" {
-		lines := append([]string{title, ""}, wrapped(text, clean(p.found.Blocked), w-3)...)
-		return m.panel(append(lines, "", m.pal.keyHints("esc", "close")), w, m.pal.accent)
-	}
-	lines := []string{title, "", subtle.Render("Found on this machine")}
+// setupLines are the panel's rows under their headings, and once it is done
+// what is left for you.
+func (m Model) setupLines(k kit, p setupPanel) []string {
+	lines := []string{k.strong("Coding agents")}
 	if len(p.found.CLIs) == 0 {
-		lines = append(lines, wrapped(text, "  No coding agent yet. attn finds "+strings.Join(p.found.Missing, ", ")+" by itself once one is installed.", w-3)...)
+		for _, l := range wrapped(fg(m.pal.subtle), "None yet. attn finds "+strings.Join(p.found.Missing, ", ")+" by itself once one is installed.", k.w-2) {
+			lines = append(lines, "  "+l)
+		}
 	}
 	for _, c := range p.found.CLIs {
 		s, _ := p.step(model.SetupHooks, c.ID)
-		about := make([]string, 0, 3)
-		if c.SignedIn != nil {
-			about = append(about, map[bool]string{true: "signed in", false: "not signed in"}[*c.SignedIn])
+		about := make([]string, 0, 4)
+		if s.State == model.SetupInPlace || s.State == model.SetupDone {
+			about = append(about, "connected")
+		}
+		if c.SignedIn != nil && !*c.SignedIn {
+			about = append(about, "not signed in")
 		}
 		if c.Open != nil && *c.Open > 0 {
 			about = append(about, strconv.Itoa(*c.Open)+plural(*c.Open, " session", " sessions")+" open")
@@ -477,103 +521,95 @@ func (m Model) setupBoxWith(p setupPanel, changes bool) string {
 		if c.Early {
 			about = append(about, "early support")
 		}
-		lines = append(lines, m.setupRow(p, c.ID, clean(c.Name), strings.Join(about, " · "), s, w)...)
+		lines = append(lines, m.setupRow(k, p, c.ID, clean(c.Name), strings.Join(about, " · "), s)...)
 	}
-	lines = append(lines, "", subtle.Render(map[bool]string{false: "attn will", true: "attn now"}[p.done]))
+	lines = append(lines, "", k.strong("attn"))
 	if clis := p.clis(); len(clis) > 0 && !p.done {
-		lines = append(lines, m.setupRow(p, rowHooks, "add its hooks to these", "so it knows the moment one needs you", model.SetupStep{State: model.SetupTodo}, w)...)
+		lines = append(lines, m.setupRow(k, p, rowHooks, "add its hooks to these", "knows the moment one needs you", model.SetupStep{State: model.SetupTodo})...)
 	}
 	if s, ok := p.step(model.SetupLogin, ""); ok {
-		lines = append(lines, m.setupRow(p, rowLogin, "start at login", "so agents come back after a restart", s, w)...)
+		lines = append(lines, m.setupRow(k, p, rowLogin, "start at login", "agents come back after a restart", s)...)
 	}
 	if s, ok := p.step(model.SetupLinger, ""); ok && s.State != model.SetupLeft {
 		row := "" // start at login's tick is its own, but where that is in place already
 		if login, _ := p.step(model.SetupLogin, ""); login.State == model.SetupInPlace {
 			row = rowLogin
 		}
-		lines = append(lines, m.setupRow(p, row, "run while you're signed out", "systemd's lingering", s, w)...)
+		lines = append(lines, m.setupRow(k, p, row, "run while you're signed out", "systemd's lingering", s)...)
 	}
 	if s, ok := p.step(model.SetupDaily, ""); ok {
-		lines = append(lines, m.setupRow(p, rowDaily, "look for new versions daily", "asks GitHub, sends nothing else", s, w)...)
+		lines = append(lines, m.setupRow(k, p, rowDaily, "look for new versions daily", "asks GitHub, sends nothing else", s)...)
 	}
-	switch todos := humanTodos(*p.found); {
-	case p.done && len(todos) > 0:
-		lines = append(lines, "", subtle.Render("For you"))
-		for _, t := range todos {
-			words := clean(t.What)
-			if t.Command != "" && !strings.Contains(words, t.Command+",") {
-				words += ": " + clean(t.Command)
-			}
-			for i, l := range wrapped(text, words, w-7) {
-				lines = append(lines, map[bool]string{true: "  → ", false: "    "}[i == 0]+l)
-			}
+	todos := humanTodos(*p.found)
+	if !p.done || len(todos) == 0 {
+		return lines
+	}
+	lines = append(lines, "", k.strong("For you"))
+	for _, t := range todos {
+		words := clean(t.What)
+		if t.Command != "" && !strings.Contains(words, t.Command+",") {
+			words += ": " + clean(t.Command)
 		}
-	case p.exact && !p.done:
-		lines = append(lines, "", subtle.Render("Exact changes"))
-		for _, s := range p.found.Steps {
-			row := cmp.Or(s.CLI, map[string]string{model.SetupLogin: rowLogin, model.SetupDaily: rowDaily}[s.Kind])
-			if s.Kind == model.SetupMCP || !choosable(s) || s.Writes == "" || !p.ticked[row] {
-				continue
-			}
-			lines = append(lines, wrapped(faint, "  "+textutil.Tilde(clean(s.Writes), m.homeDir), w-3)...)
-		}
-	case !p.done && changes:
-		var files []string
-		for _, s := range p.found.Steps {
-			if s.Kind == model.SetupHooks && choosable(s) && p.ticked[s.CLI] {
-				files = append(files, s.Files...)
-			}
-		}
-		if len(files) > 0 {
-			lines = append(append(lines, ""), wrapped(faint, "Changes "+textutil.Tilde(clean(strings.Join(files, ", ")), m.homeDir)+": each is backed up first, and attn uninstall takes it all out.", w-3)...)
+		for i, l := range wrapped(fg(m.pal.text), words, k.w-4) {
+			lines = append(lines, map[bool]string{true: "  " + k.accent("→") + " ", false: "    "}[i == 0]+l)
 		}
 	}
-	hints := []string{"enter", "set up", "space", "toggle", "v", "exact changes", "esc", "not now"}
+	return lines
+}
+
+// setupChanges is what Enter changes on this machine: the files, or, with v,
+// the exact words of the row in use.
+func (m Model) setupChanges(k kit, p setupPanel) []string {
+	rows := p.rows()
+	if p.row >= len(rows) {
+		return nil
+	}
+	var files, exact []string
+	for _, s := range p.found.Steps {
+		row := cmp.Or(s.CLI, map[string]string{model.SetupLogin: rowLogin, model.SetupDaily: rowDaily}[s.Kind])
+		if s.Kind == model.SetupMCP || !choosable(s) {
+			continue
+		}
+		if s.Kind == model.SetupHooks && p.ticked[row] {
+			files = append(files, s.Files...)
+		}
+		if row == rows[p.row] && s.Writes != "" {
+			exact = append(exact, s.Writes)
+		}
+	}
+	short := func(s []string, sep string) string { return textutil.Tilde(clean(strings.Join(s, sep)), m.homeDir) }
 	switch {
-	case p.doing:
-		hints = nil
-	case p.done:
-		hints = []string{"enter", "to the board"}
-	case len(p.rows()) == 0:
-		hints = []string{"esc", "close"}
+	case p.exact && len(exact) > 0:
+		return k.help(short(exact, "; ") + ".")
+	case len(files) > 0:
+		return k.help("Changes " + short(files, ", ") + ": each is backed up first, and attn uninstall takes it all out.")
 	}
-	if len(hints) > 0 {
-		lines = append(lines, "", m.pal.keyHints(hints...))
-	}
-	return m.panel(lines, w, m.pal.accent)
+	return nil
 }
 
 // setupRow is one line of the panel: its tick, or how it went, its words, and
 // what is said beside them; what went wrong goes under it.
-func (m Model) setupRow(p setupPanel, row, label, about string, s model.SetupStep, w int) []string {
-	const labelWidth = 30
-	text, faint := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.faint)
-	mark := map[bool]string{true: "[x]", false: "[ ]"}[p.isTicked(row)]
+func (m Model) setupRow(k kit, p setupPanel, row, label, about string, s model.SetupStep) []string {
+	const labelWidth = 27
+	mark := func(glyph string, c color.Color) string { return " " + fg(c).Render(glyph) + " " }
+	r := popRow{mark: k.box(p.isTicked(row)), label: fit(label, min(labelWidth, k.w-6)), detail: about}
+	why := fg(m.pal.subtle)
 	switch {
 	case s.State == model.SetupInPlace || s.State == model.SetupDone:
-		mark = lipgloss.NewStyle().Foreground(m.pal.running).Render(" ✓ ")
+		r.mark = mark("✓", m.pal.running)
 	case s.State == model.SetupFailed && p.done:
-		mark = lipgloss.NewStyle().Foreground(m.pal.errored).Render(" ✖ ")
+		r.mark, why = mark("✖", m.pal.errored), fg(m.pal.errored)
 	case s.State == model.SetupWaits:
-		mark = lipgloss.NewStyle().Foreground(m.pal.stuck).Render(" ! ")
+		r.mark = mark("!", m.pal.stuck)
 	case p.done || row == "":
-		mark = faint.Render(" · ")
+		r.mark = mark("·", m.pal.faint)
 	case p.doing && p.isTicked(row):
-		mark = faint.Render(" … ")
+		r.mark = mark("◌", m.pal.waiting)
 	}
-	if s.State == model.SetupInPlace && s.Kind == model.SetupHooks {
-		about = strings.Join(nonEmpty(about, "connected"), " · ")
-	}
-	rows := p.rows()
-	line := mark + " " + text.Render(fit(label, min(labelWidth, w-10))) + faint.Render(about)
-	if at := slices.Index(rows, row); at >= 0 && at == p.row && !p.doing && !p.done {
-		line = lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("› ") + line
-	} else {
-		line = "  " + line
-	}
-	lines := []string{fit(line, w-3)}
+	at := slices.Index(p.rows(), row)
+	lines := []string{k.row(r, at >= 0 && at == p.row && !p.doing && !p.done)}
 	if s.Why != "" && (s.State == model.SetupFailed || s.State == model.SetupWaits) {
-		for _, l := range wrapped(faint, textutil.Tilde(clean(s.Why), m.homeDir), w-9) {
+		for _, l := range wrapped(why, textutil.Tilde(clean(s.Why), m.homeDir), k.w-6) {
 			lines = append(lines, "      "+l)
 		}
 	}

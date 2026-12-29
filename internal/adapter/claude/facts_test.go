@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,7 +46,7 @@ func (f *readerFixture) facts(since time.Time) model.Facts {
 	return got
 }
 
-// Since the user looked: the last prompt and Claude's last words, the tool
+// Since the user looked: the first prompt, the last one and Claude's last words, the tool
 // calls, the files edited, the commit that worked (not the failed one, nor
 // one a tool's output mentions), and the PR first linked since, leaving
 // out the relinked older one; each with its source. With no look, all of
@@ -53,6 +54,7 @@ func (f *readerFixture) facts(since time.Time) model.Facts {
 func TestFacts(t *testing.T) {
 	f := newReaderFixture(t)
 	writeFile(t, f.path, factsTranscript(t))
+	first := &model.Fact{Text: "Make the parser tolerate a trailing comma.", At: factsAt("09:00:00"), From: model.FromTranscript}
 	prompt := &model.Fact{Text: "Now keep two commas an error.", At: factsAt("10:00:00"), From: model.FromTranscript}
 	words := &model.Fact{Text: "Done: two commas stay an error, and PR #8 is up.", At: factsAt("10:00:17"), From: model.FromTranscript}
 	for _, tt := range []struct {
@@ -61,21 +63,21 @@ func TestFacts(t *testing.T) {
 		want  model.Facts
 	}{
 		{"since you looked at 09:30", factsAt("09:30:00"), model.Facts{
-			Prompt: prompt, Words: words,
+			First: first, Prompt: prompt, Words: words,
 			ToolCalls: model.Fact{Count: 6, At: factsAt("10:00:12"), From: model.FromTranscript},
 			Files:     model.Fact{Count: 2, Items: []string{"internal/widget/parser.go", "internal/widget/parser_test.go"}, At: factsAt("10:00:04"), From: model.FromTranscript},
 			Commits:   model.Fact{Count: 1, Items: []string{"fix(widget): two commas stay an error"}, At: factsAt("10:00:06"), From: model.FromTranscript},
 			PRs:       &model.Fact{Count: 1, Items: []string{"test/alpha#8"}, At: factsAt("10:00:14"), From: model.FromPRLink},
 		}},
 		{"before you ever looked", time.Time{}, model.Facts{
-			Prompt: prompt, Words: words,
+			First: first, Prompt: prompt, Words: words,
 			ToolCalls: model.Fact{Count: 8, At: factsAt("10:00:12"), From: model.FromTranscript},
 			Files:     model.Fact{Count: 2, Items: []string{"internal/widget/parser.go", "internal/widget/parser_test.go"}, At: factsAt("10:00:04"), From: model.FromTranscript},
 			Commits:   model.Fact{Count: 1, Items: []string{"fix(widget): two commas stay an error"}, At: factsAt("10:00:06"), From: model.FromTranscript},
 			PRs:       &model.Fact{Count: 2, Items: []string{"test/alpha#8", "test/alpha#7"}, At: factsAt("10:00:14"), From: model.FromPRLink},
 		}},
 		{"after the last record", factsAt("11:00:00"), model.Facts{
-			Prompt: prompt, Words: words,
+			First: first, Prompt: prompt, Words: words,
 			ToolCalls: model.Fact{From: model.FromTranscript}, Files: model.Fact{From: model.FromTranscript},
 			Commits: model.Fact{From: model.FromTranscript}, PRs: &model.Fact{From: model.FromPRLink},
 		}},
@@ -102,8 +104,45 @@ func TestFactsMissingAndPartial(t *testing.T) {
 	if !got.Partial || got.Prompt == nil || got.Prompt.Text != "one more" || got.Words != nil || got.ToolCalls.Count != 0 {
 		t.Errorf("past what a read goes through: %+v", got)
 	}
+	if got.First == nil || got.First.Text != "Make the parser tolerate a trailing comma." {
+		t.Errorf("its first prompt is read from the beginning: %+v", got.First)
+	}
 	if got := f.facts(factsAt("12:30:00")); got.Partial || got.Prompt == nil || got.Prompt.Text != "one more" {
 		t.Errorf("a read that passed when you looked within what it goes through: %+v", got)
+	}
+}
+
+// An answer longer than a fact holds is cut, and keeps its last paragraph
+// beside: what it asks you is there.
+func TestFactsOfALongAnswer(t *testing.T) {
+	f := newReaderFixture(t)
+	long, err := json.Marshal(strings.Repeat("What I did, at length. ", 400) + "\n\nShall I push it?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.path, factsTranscript(t),
+		`{"parentUuid":null,"isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":`+string(long)+`}]},"uuid":"u","timestamp":"2026-10-18T12:00:00.000Z","cwd":"`+testCwd+`","sessionId":"`+testSession+`"}`+"\n")
+	got := f.facts(time.Time{}).Words
+	if got == nil || !got.Cut || got.End != "Shall I push it?" || !strings.HasPrefix(got.Text, "What I did, at length.") || strings.Contains(got.Text, "push") {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The first prompt is the first that says something: a command alone doesn't. A recap
+// is shown without Claude Code's note on how to turn it off.
+func TestFactsFirstPromptAndRecapNote(t *testing.T) {
+	prompt := func(text, at string) string {
+		return `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"` + text + `"},"uuid":"u` + at + `","timestamp":"2026-10-18T` + at + `.000Z","cwd":"` + testCwd + `","sessionId":"` + testSession + `"}` + "\n"
+	}
+	f := newReaderFixture(t)
+	writeFile(t, f.path, prompt("/clear", "09:00:00"), prompt("/review the parser", "09:01:00"), prompt("now the lexer", "09:02:00"),
+		recapRecord("09:03:00", "The parser is reviewed. (turn off recaps in /config)"))
+	got := f.facts(time.Time{})
+	if got.First == nil || got.First.Text != "/review the parser" || got.Prompt == nil || got.Prompt.Text != "now the lexer" {
+		t.Errorf("first %+v, last %+v", got.First, got.Prompt)
+	}
+	if got.Recap == nil || got.Recap.Text != "The parser is reviewed." {
+		t.Errorf("recap %+v", got.Recap)
 	}
 }
 

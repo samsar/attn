@@ -5,28 +5,28 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                 
                                                                                                                         
- ? unknown · frozen mid-turn on box since 11:40:00                                           in this state 32m · age 2d 
- token refresh, safely  yours · 2h ago, in place of Claude's “fix token refresh race”                                   
- atlas · Ghostty ttys002 · claude-opus-5-5 · ctx ━━━━ 41%                                                               
+  goal       Refresh tokens without the race between two tabs that both see an expired one.                             
+  state      ? unknown · frozen mid-turn on box since 11:40:00 · 32m                                                    
                                                                                                                         
- CARD  version 1                                             SINCE YOU LOOKED  you haven't looked yet                   
- goal            Refresh tokens without the race between     your prompt     the race test st…  · transcript · 40m ago  
-                 two tabs that both see an expired one.      its words       It passes 100 ti…  · transcript · 15m ago  
-                 you · 2h ago                                tool calls      23  · transcript                           
- done when       CI green on feat/auth, and the race test    files edited    2 · internal/auth/refresh.…  · transcript  
-                 passes 100 times in a row.  you · 2h ago    commits         1 · fix(auth): refresh und…  · transcript  
- where it stands –                                           PRs linked      1 · atlas/api#412  · pr-link               
- next step       –                                                                                                      
- needs from you  –                                                                                                      
- decisions       –                                                                                                      
- links           –                                                                                                      
+  you      ▌ the race test still flakes: run it 100 times and fix what fails                                   40m ago  
                                                                                                                         
- WHERE                                                       PROCESS                                                    
- folder       /Users/test/projects/atlas                     pid          4002 · up 3h                                  
- terminal     Ghostty, on /dev/ttys002                       processes    4: the agent, and under it zsh ×2, curio-mcp  
- host         mbp                                            CPU          12% of one core, all 4, over the last 2s      
-                                                             memory       858 MB, all 4                                 
+  claude   ▌ It passes 100 times now; pushing needs your approval.                                             15m ago  
                                                                                                                         
- ▼ 3 more lines · j or ↓ scrolls down                                                                                   
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ model     opus-5-5                    folder    /Users/test/projects/atlas  process   4002 · up 3h                 │ 
+ │ context   ━━━━━━━━ 41% of 1M          terminal  Ghostty ttys002             cpu       12% of one core              │ 
+ │ harness   Claude Code                 host      box                         memory    858 MB · 4 processes         │ 
+ │ chat      2 of 2 · 00000000           started   2d ago                                                             │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
   ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park           ctrl+z  show less 

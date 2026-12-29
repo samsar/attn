@@ -369,6 +369,7 @@ func cleanFacts(f model.Facts) model.Facts {
 		}
 		out := *fact
 		out.Text, _ = textutil.Text(fact.Text, 0)
+		out.End, _ = textutil.Text(fact.End, 0)
 		out.From = clean(fact.From)
 		return &out
 	}
@@ -380,7 +381,7 @@ func cleanFacts(f model.Facts) model.Facts {
 		fact.Items, fact.From = cleaned, clean(fact.From)
 		return fact
 	}
-	f.Prompt, f.Words, f.Recap = text(f.Prompt), text(f.Words), text(f.Recap)
+	f.First, f.Prompt, f.Words, f.Recap = text(f.First), text(f.Prompt), text(f.Words), text(f.Recap)
 	f.ToolCalls, f.Files, f.Commits = items(f.ToolCalls), items(f.Files), items(f.Commits)
 	if f.PRs != nil {
 		prs := items(*f.PRs)

@@ -1,24 +1,24 @@
- ┌▌                                                                             
- └▌ Keys        j k  select   /  search   r  rebind   ⌫  default   esc  close % 
- ─▌ / search keys, what they do, where they act                               ─ 
-  ▌                                                                           s 
-  ▌ ▲ 25 more lines                                                           
-  ▌ › D       done                          ⏎          its transcript →         
- ━▌   X       drop (asks first)                                               ━ 
-  ▌   e       edit card                   ON THE BACKGROUND TAB                 
- ▕▌                                         ⏎          transcript or output → ▏ 
- ▕▌ IN AGENTS                                                                 ▏ 
- ▕▌   T       sort by title ↑↓            IN THE AGENT VIEW                   ▏ 
-  ▌   W       by folder ↑↓                  q          back ←                   
-  ▌   H       by host ↑↓                    [          previous agent           
- ▕▌   S       by time in state ↑↓           ]          next agent             ▏ 
- ▕▌   A       by age ↑↓                     j ↓        scroll down            ▏ 
- ▕▌   C       by context ↑↓                 k ↑        scroll up              ▏ 
-  ▌   0       attention order               ctrl+f ⇟   page down                
-  ▌                                         ctrl+b ⇞   page up                  
-  ▌ ▼ 22 more lines                                                             
-  ▌                                                                             
-  ▌ Done · on the board, in Agents, in Archived and in an agent's view ·        
-  ▌ default                                                                     
- ─▌                                                                           ─ 
-  ▌                                                                           s 
+  ╭─ Keys ───────────────────────────────────────────────────────────────────╮
+  │   / a key, what it does, or where it acts                                │
+  │                                                                          │
+  │  ▲ 23 more lines                                                         │
+  │  › w       waiting on…                                                   │
+  │    u       resume                    ON CONVERSATIONS, IN SEARCH         │
+  │    D       done                        ⏎          its transcript →       │
+  │    X       drop (asks first)                                             │
+  │    e       edit card                 ON THE BACKGROUND TAB               │
+  │                                        ⏎          transcript or output…  │
+  │  IN AGENTS                                                               │
+  │    T       sort by title ↑↓          IN THE AGENT VIEW                   │
+  │    W       by folder ↑↓                q          back ←                 │
+  │    H       by host ↑↓                  [          previous agent         │
+  │    S       by time in state ↑↓         ]          next agent             │
+  │    A       by age ↑↓                   j ↓        scroll down            │
+  │  ▼ 25 more lines                                                         │
+  │                                                                          │
+  │  Waiting on… · on the board, in Agents, in Archived and in an agent's    │
+  │  view · default                                                          │
+  │                                                                          │
+  ├──────────────────────────────────────────────────────────────────────────┤
+  │   r  rebind    j k  move    /  search                        esc  close  │
+  ╰──────────────────────────────────────────────────────────────────────────╯

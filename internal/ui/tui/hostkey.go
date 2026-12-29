@@ -234,48 +234,40 @@ func keyAccepted(h model.Host) bool {
 // keyFormFits reports whether the whole form is on the screen, both keys and
 // the field with it.
 func (m Model) keyFormFits(f keyForm) bool {
-	return !m.tooSmall() && lipgloss.Height(m.wholeKeyForm(f)) <= m.h
+	_, _, whole := m.squeezed(m.wholeKeyPop(f))
+	return !m.tooSmall() && whole
 }
 
 // keyFormBox draws the form, or, where the screen can't hold it whole, that
 // it needs a larger one.
 func (m Model) keyFormBox(f keyForm) string {
 	if m.keyFormFits(f) {
-		return m.wholeKeyForm(f)
+		return m.popup(m.wholeKeyPop(f))
 	}
-	w := m.keyFormWidth()
-	lines := []string{m.keyFormTitle(f), ""}
-	lines = append(lines, wrapped(lipgloss.NewStyle().Foreground(m.pal.text), "Both keys don't fit in this window: make it larger.", w-3)...)
-	return m.panel(append(lines, "", m.pal.keyHints("esc", "cancel")), w, m.pal.needs)
+	out := m.keyPop(f)
+	out.body = m.kit(popMid, 0).para("Both keys don't fit in this window: make it larger.")
+	return m.popup(out)
 }
 
-func (m Model) keyFormWidth() int { return min(maxPickerWidth, m.w-4) }
-
-func (m Model) keyFormTitle(f keyForm) string {
-	return lipgloss.NewStyle().Foreground(m.pal.needs).Bold(true).Render("Replace " + f.host + "'s host key")
+func (Model) keyPop(f keyForm) pop {
+	return pop{width: popMid, danger: true, title: "Trust " + f.host + "'s new host key?", leave: "cancel"}
 }
 
-// wholeKeyForm draws the form: both keys, whole and one under the other, so
+// wholeKeyPop is the form: both keys, whole and one under the other, so
 // they can be read against the host's own, what a change can mean, and the
-// field. Enter is offered once the host is typed.
-func (m Model) wholeKeyForm(f keyForm) string {
-	w := m.keyFormWidth()
-	text, subtle, faint := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.subtle), lipgloss.NewStyle().Foreground(m.pal.faint)
-	lines := []string{m.keyFormTitle(f), ""}
-	lines = append(lines, wrapped(subtle, f.dest+"'s host key changed since ssh last saw it.", w-3)...)
-	lines = append(lines, "")
+// field. Enter acts once the host is typed.
+func (m Model) wholeKeyPop(f keyForm) pop {
+	k := m.kit(popMid, 0)
+	out := m.keyPop(f)
+	out.body = append(k.para(f.dest+"'s host key changed since ssh last saw it. "+changedMeans), "")
 	for _, key := range f.old {
-		lines = append(lines, keyLines(faint.Render("was  "), key, subtle, w-3)...)
+		out.body = append(out.body, keyLines(k.subtle("was  "), key, fg(m.pal.subtle), k.w)...)
 	}
-	lines = append(append(lines, keyLines(faint.Render("now  "), f.now, text.Bold(true), w-3)...), "")
-	lines = append(append(lines, wrapped(subtle, changedMeans, w-3)...), "")
-	lines = append(lines, wrapped(text, "Type "+config.DestinationHost(f.dest)+" to trust the new key:", w-3)...)
-	hints := []string{"esc", "cancel"}
-	if f.says() {
-		hints = append([]string{"enter", "replace it"}, hints...)
-	}
-	lines = append(lines, f.typed.line(w-3, m.pal.fieldStyle(m.pal.text)), "", m.pal.keyHints(hints...))
-	return m.panel(lines, w, m.pal.needs)
+	out.body = append(append(out.body, keyLines(k.subtle("now  "), f.now, fg(m.pal.strong).Bold(true), k.w)...), "")
+	out.body = append(out.body, wrapped(fg(m.pal.subtle), "Type "+config.DestinationHost(f.dest)+" to trust the new key:", k.w)...)
+	out.body = append(out.body, k.input(f.typed, "", true, k.w, 1)...)
+	out.primary = popKey{cap: "enter", label: "trust it", off: !f.says()}
+	return out
 }
 
 // keyLines is key, its type and fingerprint, whole after label: on one line

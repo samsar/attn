@@ -5,28 +5,28 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                 
                                                                                                                         
- ◆ needs you · approval                                                                      in this state 32m · age 2d 
- token refresh, safely  yours · 2h ago, in place of Claude's “fix token refresh race”                                   
- atlas · Ghostty ttys002 · claude-opus-5-5 · ctx ━━━━ 41%                                                               
+  goal       Refresh tokens without the race between two tabs that both see an expired one.                             
+  state      ◆ needs you · approval · 32m                                                                               
                                                                                                                         
- NEEDS YOU                                                                                                              
- ▌ approve Bash: git push origin feat/auth                                                                              
- ▌ answer it in its session: ⏎ goes to its Ghostty tab ↗                                                                
+  approve  ▌ Bash: git push origin feat/auth                                                                            
+           ▌ ⏎ goes to its Ghostty tab ↗                                                                                
                                                                                                                         
- PROPOSALS                                                                                                              
- status          waiting on the design review                                                                           
-                 it asked for a design review and stopped                                                               
-                 made 2h ago · y accept · x decline                                                                     
- goal            yours “Refresh tokens without the race.”                                                               
-                 → “Refresh tokens without the race between two tabs that both see an expired one, and keep the old     
-                 token valid for thirty seconds so a request in flight never fails.”                                    
-                 the soak test failed twice since                                                                       
-                 made 40m ago                                                                                           
- where it stands yours “pushed; the soak test runs”                                                                     
-                 → “the soak test fails the same way twice”                                                             
-                 the soak test failed twice since                                                                       
-                 · its process ended: it exited                                                                         
-                 · a new process: its conversation resumed                                                              
- ▼ 23 more lines · j or ↓ scrolls down                                                                                  
+  proposed ▌ status          waiting on the design review                                                               
+           ▌                 it asked for a design review and stopped                                                   
+           ▌                 made 2h ago · y accept · x decline                                                         
+           ▌ goal            yours “Refresh tokens without the race.”                                                   
+           ▌                 → “Refresh tokens without the race between two tabs that both see an expired               
+           ▌                 one, and keep the old token valid for thirty seconds so a request in flight                
+           ▌                 never fails.”                                                                              
+           ▌                 the soak test failed twice since                                                           
+           ▌                 made 40m ago                                                                               
+           ▌ where it stands yours “pushed; the soak test runs”                                                         
+ ▼ 9 more lines · j or ↓ scrolls down                                                                                   
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ model     opus-5-5                    folder    /Users/test/projects/atlas  process   4002 · up 3h                 │ 
+ │ context   ━━━━━━━━ 41% of 1M          terminal  Ghostty ttys002             cpu       12% of one core              │ 
+ │ harness   Claude Code                 host      this machine                memory    858 MB · 4 processes         │ 
+ │ chat      2 of 2 · 00000000           started   2d ago                                                             │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
   ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park           ctrl+z  show less 

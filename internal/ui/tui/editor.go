@@ -3,12 +3,12 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/client"
@@ -17,7 +17,7 @@ import (
 
 // The card editor (e; docs/ui.md): every card field as a text field under
 // its label; lists (decisions, links) one item per line, each ending in an
-// empty line for a new item, so the box grows. Enter writes your changes,
+// empty line for a new item. Enter writes your changes,
 // as you, at the version the card was read at; Esc cancels.
 
 // fieldLimits are each field's rune limits, as the daemon enforces them:
@@ -28,13 +28,14 @@ var fieldLimits = map[string]int{
 }
 
 const (
-	maxEditorWidth = 80
 	// maxFieldLines is how many lines the focused field shows: the cursor's
 	// and those around it.
 	maxFieldLines = 4
 	// maxListItems is the most decisions, or links, a card holds, as the
 	// daemon enforces.
 	maxListItems = 20
+	// spareItems is how many list items you can add before the editor scrolls.
+	spareItems = 2
 )
 
 // slot is an editor line you type into: a card text field or a list item.
@@ -49,6 +50,9 @@ type editor struct {
 	card  model.Card
 	slots []slot
 	focus int
+	// lines is what the editor keeps for its fields, set as it opens so that it
+	// stays as tall while you go through them and type.
+	lines int
 }
 
 // newEditor is the editor of a's card c, with a's own title (its harness's
@@ -72,6 +76,7 @@ func newEditor(a model.Agent, c model.Card) *editor {
 			e.add(name, e.was(name))
 		}
 	}
+	e.lines = len(e.slots) + maxFieldLines - 1 + spareItems
 	return e
 }
 
@@ -272,95 +277,90 @@ func (m Model) onCardWritten(msg cardWrittenMsg) (tea.Model, tea.Cmd) {
 	return m, m.requestFetch()
 }
 
-// editorBox draws the editor: each line under its field's label, the
-// focused one with its cursor, the title with what clearing it does; on a
-// short screen, the lines around the focused one.
+// editorBox draws the editor: each line beside its field's label, the focused
+// one in a well with its cursor, wrapped, and under them what the field is for.
+// It keeps the lines it opened with, room for the focused one to wrap and a few
+// more items (editor.lines); more of them scroll.
 func (m Model) editorBox(e editor) string {
-	w := min(maxEditorWidth, m.w-4)
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	head := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("Edit card") + "  " +
-		lipgloss.NewStyle().Foreground(m.pal.text).Render(ansi.Truncate(e.agent.Title, w-30, "…"))
-	head = spread(head, faint.Render("version "+strconv.FormatInt(e.card.Version, 10)), w-2)
+	k := m.kit(popMid, cardLabelWidth+1)
+	out := pop{width: popMid, title: "Edit card", subject: e.agent.Title, leave: "cancel", note: m.slotNote(k, e), noteRows: 1}
 	var body []string
 	from, to := 0, 0
-	for i, s := range e.slots {
+	for i := range e.slots {
+		lines := k.slot(e, i)
 		if i == e.focus {
-			from = len(body)
+			from, to = len(body), len(body)+len(lines)
 		}
-		body = append(body, m.slotLines(e, i, w-2)...)
-		if s.name == model.FieldTitle {
-			body = append(body, strings.Repeat(" ", cardLabelWidth+2)+faint.Render(ansi.Truncate(m.titleNote(e.agent), w-4-cardLabelWidth, "…")))
-		}
-		if i == e.focus {
-			to = len(body)
-		}
+		body = append(body, lines...)
 	}
-	lines := []string{head, ""}
-	// The box's own lines and padding, plus a line each for what's hidden above
-	// and below.
-	if room := max(m.h-10, 3); len(body) > room {
-		inner := room - 2
+	_, room := m.popFit(out, e.lines)
+	if len(body) > room {
+		inner := max(room-2, 1) // a line each for what is above and below
 		start := min(min(max(to-inner, 0), from), len(body)-inner)
 		end := start + inner
-		if start > 0 {
-			lines = append(lines, faint.Render("… more above"))
+		shown := slices.Clone(body[start:end])
+		if room > 2 {
+			above, below := "", ""
+			if start > 0 {
+				above = fmt.Sprintf("▲ %d more", start)
+			}
+			if end < len(body) {
+				below = fmt.Sprintf("▼ %d more", len(body)-end)
+			}
+			shown = append(append([]string{"  " + k.faint(above)}, shown...), "  "+k.faint(below))
 		}
-		lines = append(lines, body[start:end]...)
-		if end < len(body) {
-			lines = append(lines, faint.Render("… more below"))
-		}
-	} else {
-		lines = append(lines, body...)
+		body = shown
 	}
-	lines = append(lines, "", m.pal.keyHints("tab", "next", "enter", "save", "esc", "cancel", "ctrl+u", "clear"))
-	return m.panel(lines, w, m.pal.accent)
+	out.body = padded(body, room)
+	out.primary = popKey{cap: "enter", label: "save"}
+	out.keys = []string{"tab", "next field", "ctrl+u", "clear it"}
+	return m.popup(out)
 }
 
-// slotLines is e's line i under its label, w cells wide: the focused one
-// wrapped, up to a field's line count around its cursor, with … for hidden
-// lines; others on one line, cut; an empty one is a dash, or for a list's
-// last, what it takes.
-func (m Model) slotLines(e editor, i, w int) []string {
-	s, focused := e.slots[i], i == e.focus
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	indent := strings.Repeat(" ", cardLabelWidth)
-	label := indent
-	switch first := i == 0 || e.slots[i-1].name != s.name; {
-	case first && e.slots[e.focus].name == s.name:
-		label = lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render(fit(model.FieldLabel(s.name), cardLabelWidth))
-	case first:
-		label = faint.Render(fit(model.FieldLabel(s.name), cardLabelWidth))
+// slot is e's line i: beside its field's label where it is the field's first,
+// or the focused one's.
+func (k kit) slot(e editor, i int) []string {
+	s, on := e.slots[i], i == e.focus
+	label := ""
+	if i == 0 || e.slots[i-1].name != s.name {
+		label = model.FieldLabel(s.name)
 	}
-	vw := max(w-cardLabelWidth-2, 1)
-	if !focused {
-		switch {
-		case !s.field.empty():
-			return []string{label + "  " + lipgloss.NewStyle().Foreground(m.pal.text).Render(ansi.Truncate(s.field.value(), vw, "…"))}
-		case s.name == model.FieldDecisions:
-			return []string{label + "  " + faint.Render("+ a decision")}
-		case s.name == model.FieldLinks:
-			return []string{label + "  " + faint.Render("+ a link: its URL, then its label")}
-		}
-		return []string{label + "  " + faint.Render("–")}
+	hint := "–"
+	switch {
+	case s.name == model.FieldLinks && on:
+		hint = "its URL, then its label"
+	case s.name == model.FieldDecisions && !on:
+		hint = "+ a decision"
+	case s.name == model.FieldLinks:
+		hint = "+ a link"
+	case on:
+		hint = ""
 	}
-	lines, at := s.field.lines(vw, m.pal.fieldStyle(m.pal.text), true)
-	start := max(min(at-maxFieldLines+1, len(lines)-maxFieldLines), 0)
-	end := min(start+maxFieldLines, len(lines))
-	out := make([]string, 0, end-start)
-	for j := start; j < end; j++ {
-		pad, mark := indent, "  "
-		if j == start {
-			pad = label
-		}
-		switch {
-		case j == start && start > 0, j == end-1 && end < len(lines):
-			mark = faint.Render("… ")
-		case j == start:
-			mark = lipgloss.NewStyle().Foreground(m.pal.accent).Render("› ")
-		}
-		out = append(out, pad+mark+lines[j])
+	return k.field(label, s.field, hint, on, maxFieldLines)
+}
+
+// slotNote is what the focused field is for.
+func (m Model) slotNote(k kit, e editor) []string {
+	words := ""
+	switch e.slots[e.focus].name {
+	case model.FieldTitle:
+		words = capitalize(m.titleNote(e.agent))
+	case model.FieldGoal:
+		words = "What this agent is for."
+	case model.FieldDoneWhen:
+		words = "How you will know it is done."
+	case model.FieldStands:
+		words = "Where it is now, in a line. Its card shows it."
+	case model.FieldNextStep:
+		words = "What it does next."
+	case model.FieldNeeds:
+		words = "What it needs from you."
+	case model.FieldDecisions:
+		words = "What was decided, one to a line. A new line opens as you type."
+	case model.FieldLinks:
+		words = "Its URL, a space, then its label, one to a line."
 	}
-	return out
+	return []string{k.subtle(ansi.Truncate(words, k.w, "…"))}
 }
 
 // titleNote says whose a's title is and what clearing it does: it falls back

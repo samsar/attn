@@ -203,18 +203,20 @@ func TestFlatChromeAndFaintRules(t *testing.T) {
 	screens := []struct {
 		name  string
 		boxed bool
-		make  func(t *testing.T, w, h int) Model
+		// frames: a box of its own, the runtime's, in a page that is no table.
+		frames bool
+		make   func(t *testing.T, w, h int) Model
 	}{
-		{"the board", false, func(t *testing.T, w, h int) Model { return boardModel(t, loadFixture(t, "mixed"), w, h) }},
-		{"Archived", true, func(t *testing.T, w, h int) Model {
+		{"the board", false, false, func(t *testing.T, w, h int) Model { return boardModel(t, loadFixture(t, "mixed"), w, h) }},
+		{"Archived", true, false, func(t *testing.T, w, h int) Model {
 			m, _ := archivedModel(t, w, h)
 			return m
 		}},
-		{"an agent's Overview", false, func(t *testing.T, w, h int) Model {
+		{"an agent's Overview", false, true, func(t *testing.T, w, h int) Model {
 			m, _ := openModel(t, cardFixture(t), w, h, 0, 1)
 			return m
 		}},
-		{"an agent's Transcript", false, func(t *testing.T, w, h int) Model {
+		{"an agent's Transcript", false, false, func(t *testing.T, w, h int) Model {
 			m, _ := tabsModel(t, w, h, "t")
 			return m
 		}},
@@ -260,7 +262,7 @@ func TestFlatChromeAndFaintRules(t *testing.T) {
 						t.Errorf("%s: row %d isn't a faint rule saying where you are: %q", where, y+1, text)
 					case rule && y != appBarRows && !ruleOn(screen, y, sc.pal):
 						t.Errorf("%s: row %d isn't a faint rule: %q", where, y+1, text)
-					case !rule && strings.Contains(text, "─") && (!s.boxed || !strings.ContainsAny(text, "╭╰")):
+					case !rule && strings.Contains(text, "─") && (!s.boxed && !s.frames || !strings.ContainsAny(text, "╭╰")):
 						t.Errorf("%s: row %d has a rule: %q", where, y+1, text)
 					}
 				}

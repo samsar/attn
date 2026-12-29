@@ -731,7 +731,7 @@ func TestSnapshot(t *testing.T) {
 	if code := c.run("--snapshot", "120x30", "--snapshot-agent", state.AgentID("local", "pid:1:1")); code != 0 {
 		t.Fatalf("exit %d: %s", code, c.stderr.String())
 	}
-	for _, want := range []string{" ── board › agent  fix token refresh race ─", "NEEDS YOU", "CARD", "SINCE YOU LOOKED", "WHERE", "PROCESS", "SESSION", "conversation 1 of 1"} {
+	for _, want := range []string{" ── board › agent  fix token refresh race ─", " state      ◆ needs you", "╭─ Runtime ─", " folder ", " process "} {
 		if !strings.Contains(c.stdout.String(), want) {
 			t.Errorf("no %q in the agent's frame:\n%s", want, c.stdout.String())
 		}

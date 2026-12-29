@@ -7,7 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/model"
@@ -310,49 +310,45 @@ func (m Model) onReattached(msg reattachedMsg) (tea.Model, tea.Cmd) {
 // moveBox is the move confirmation: what happens to the agent and its tab,
 // and what it leaves behind.
 func (m Model) moveBox(c moveConfirm) string {
-	w, h := min(maxFormWidth, m.w-4), m.harnessWords(c.agent)
-	word := h.Word
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	title := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render("Move into attn") + "  " + text.Render(c.agent.Title)
-	body := wrapped(text, "Move “"+c.agent.Title+"” into attn's tmux?", w-2)
-	when := "Its " + word + " ends in its tab, and its conversation resumes in attn's tmux, with its arguments, as the same agent."
+	k, h := m.kit(popMid, 13), m.harnessWords(c.agent)
+	out := pop{width: popMid, title: "Move “" + ansi.Truncate(c.agent.Title, 40, "…") + "” into attn?", leave: "cancel"}
+	when := "ends in its tab, then resumes in attn's tmux, the same agent with its arguments"
 	if !movesNow(c.agent) {
-		when = "Once its turn is done, its " + word + " ends in its tab, and its conversation resumes in attn's tmux, with its arguments, as the same agent."
+		when = "ends in its tab once its turn is done, then resumes in attn's tmux, the same agent with its arguments"
 	}
-	body = append(body, "")
-	body = append(body, wrapped(subtle, when, w-2)...)
-	body = append(body, wrapped(subtle, tabWords(c.tab, h), w-2)...)
+	becomes, know := tabWords(c.tab, h)
+	out.body = append(k.fact("its "+h.Word, when), k.fact("its tab", becomes)...)
 	switch {
 	case c.unknown:
-		body = append(body, "")
-		body = append(body, wrapped(subtle, "Left behind: unknown. attn can't read the environment your tab's "+word+" began with; "+
-			"it resumes in your login shell's.", w-2)...)
+		out.body = append(out.body, k.fact("left behind", "unknown: attn can't read its environment, and it resumes in your login shell's")...)
 	case len(c.variables) > 0:
-		body = append(body, "")
-		body = append(body, wrapped(subtle, "Left behind: "+strings.Join(c.variables, ", ")+
-			". Your tab's "+word+" has them; your login shell's environment, which it resumes in, lacks them or sets them otherwise.", w-2)...)
+		out.body = append(out.body, k.fact("left behind", strings.Join(c.variables, ", "))...)
+		out.body = append(out.body, k.fact("", "it resumes in your login shell, which lacks them or sets them otherwise")...)
 	}
-	lines := append([]string{title, ""}, body...)
-	lines = append(lines, "", m.pal.keyHints("y/enter", "move", "n/esc", "cancel"))
-	return m.panel(lines, w, m.pal.accent)
+	if know != "" {
+		out.note = k.help(know)
+	}
+	out.noteRows = len(out.note)
+	out.primary = popKey{cap: "enter", label: "move"}
+	return m.popup(out)
 }
 
 // tabWords is what the confirmation says becomes of tab, which showed an agent
-// of h: its shell returns, below the command h may print on exit to resume the
-// conversation, which would start a second process on the one attn now hosts;
-// then attn attach, where attn types into its app's tabs (iTerm2's, Rex's).
-// Elsewhere what h left on of the terminal is yours to reset.
-func tabWords(tab terminal.Tab, h model.HarnessWords) string {
-	hint := ""
-	if h.PrintsResume {
-		hint = " Don't run the resume command " + h.Word + " prints there as it ends: attn hosts the conversation then."
-	}
+// of h: its shell returns, then attn attach, where attn types into its app's
+// tabs (iTerm2's, Rex's). know is what is yours to mind there: the command h may
+// print on exit to resume the conversation, which would start a second process
+// on the one attn now hosts, and, where attn doesn't type, what h left on of
+// the terminal.
+func tabWords(tab terminal.Tab, h model.HarnessWords) (becomes, know string) {
+	var minds []string
+	becomes = "gets its shell back; enter on the board, or attn attach there, opens it"
 	if tab.Types {
-		return "Its tab gets its shell back, then runs attn attach, showing it there again." + hint
+		becomes = "gets its shell back, then shows the agent again with attn attach"
+	} else if h.LeavesModes {
+		minds = append(minds, h.Word+" leaves that terminal's modes on as it ends so: run reset there.")
 	}
-	if h.LeavesModes {
-		hint = " " + h.Word + " leaves that terminal's modes on as it ends so: run reset there." + hint
+	if h.PrintsResume {
+		minds = append(minds, "Don't run the resume command "+h.Word+" prints there as it ends: attn has the conversation then.")
 	}
-	return "Its tab gets its shell back; Enter on the board, or attn attach there, opens it." + hint
+	return becomes, strings.Join(minds, " ")
 }

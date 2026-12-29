@@ -1,24 +1,24 @@
- ┌┐┼┼┌┐                                                                         
- └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ─▌                                                                           ─ 
-  ▌ New agent on box  OpenCode in attn's tmux, opened here                    s 
-  ▌ puts attn's plugin in OpenCode on box, which attn host remove takes out   
-  ▌                                                                             
- ━▌ ›   a path, or words to narrow the folders                                ━ 
-  ▌                                                                             
- ▕▌  ~/projects/keep                                           on the board   ▏ 
- ▕▌                                                                           ▏ 
- ▕▌                                                                           ▏ 
-  ▌                                                                             
-  ▌                                                                             
- ▕▌                                                                           ▏ 
- ▕▌                                                                           ▏ 
- ▕▌                                                                           ▏ 
-  ▌                                                                             
-  ▌                                                                             
-  ▌  enter  start it there   ↑/↓  pick   tab  host   shift+tab  harness   esc…  
-  ▌                                                                             
-                     ▕   busy         ▏                                         
-                      ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔                                          
- ────────────────────────────────────────────────────────────────────────────── 
+  ╭─ New agent ──────────────────────────────────────────────────────────────╮
+  │                                                                          │
+  │    where     this machine   box                                          │
+  │  › agent     Claude   OpenCode                                           │
+  │                                                                          │
+  │    folder    a path, or words to narrow the list                         │
+  │                                                                          │
+  │  › ~/projects/keep                                         on the board  │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │                                                                          │
+  │  Puts attn's plugin in OpenCode on box, which attn host remove takes     │
+  │  out.                                                                    │
+  │                                                                          │
+  ├──────────────────────────────────────────────────────────────────────────┤
+  │   enter  start    ←→  change    tab  next field             esc  cancel  │
+  ╰──────────────────────────────────────────────────────────────────────────╯
   ⏎  go to its iTerm2 tab ↗   d  details →   p  park          ctrl+z  show less 

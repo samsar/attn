@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/model/modeltest"
 	"github.com/samsar/attn/internal/terminal"
@@ -69,8 +67,7 @@ func TestOpenedInItsOwnWords(t *testing.T) {
 		a := m.board.Columns[0].Rows[0]
 		a.Harness, a.Activity, a.Because = harness, model.ActivityEnded, model.BecauseExited
 		a.State, a.Actions = model.StateNeedsYou, nil
-		lines := m.needsYou(a, 160)
-		got := strings.TrimSpace(ansi.Strip(lines[len(lines)-1]))
+		_, _, got := m.needsYou(a)
 		modeltest.NoClaude(t, got)
 		if !strings.HasSuffix(got, want) {
 			t.Errorf("%s, ended: %q, want it to end %q", harness, got, want)
@@ -87,7 +84,8 @@ func TestNoCommandForAConversationInOneProcess(t *testing.T) {
 	a.Harness, a.Activity, a.Because = model.HarnessAntigravity, model.ActivityEnded, model.BecauseExited
 	a.State, a.Actions = model.StateNeedsYou, []string{model.ActionResume}
 	a.Detail = "couldn't resume: its conversation is open in another process: in Ghostty; end it there, then resume it here"
-	said := ansi.Strip(strings.Join(m.needsYou(a, 200), "\n"))
+	needs := func(a model.Agent) string { _, what, where := m.needsYou(a); return what + "\n" + where }
+	said := needs(a)
 	if !strings.Contains(said, a.Detail) || !strings.Contains(said, "u resumes it, unless it's open elsewhere, or mark it done (D)") || strings.Contains(said, "agy") {
 		t.Errorf("says %q", said)
 	}
@@ -95,11 +93,11 @@ func TestNoCommandForAConversationInOneProcess(t *testing.T) {
 		t.Error("the board offers to pick it up by hand")
 	}
 	a.Actions = nil
-	if said := ansi.Strip(strings.Join(m.needsYou(a, 200), "\n")); !strings.Contains(said, "resume it in its folder, or mark it done (D)") {
+	if said := needs(a); !strings.Contains(said, "resume it in its folder, or mark it done (D)") {
 		t.Errorf("where attn can't resume it: %q", said)
 	}
 	a.Harness = model.HarnessClaude
-	if said := ansi.Strip(strings.Join(m.needsYou(a, 200), "\n")); !strings.Contains(said, "resume it in its folder (claude --resume), or mark it done (D)") {
+	if said := needs(a); !strings.Contains(said, "resume it in its folder (claude --resume), or mark it done (D)") {
 		t.Errorf("Claude's says %q", said)
 	}
 }
@@ -122,11 +120,11 @@ func TestAServedSessionWithNoProcess(t *testing.T) {
 	a := m.board.Columns[0].Rows[0]
 	a.PID = 0
 	for harness, want := range map[string]string{
-		modeltest.Meridian: "none: neither a TUI that shows it nor Meridian CLI's server runs",
-		"pi":               "none: its process has ended",
+		modeltest.Meridian: "its TUI – none shows it\nserver – not running",
+		"pi":               "process – ended",
 	} {
 		a.Harness = harness
-		says(t, harness, strings.TrimSpace(ansi.Strip(strings.Join(m.processLines(a, 160)[1:], " "))), want)
+		says(t, harness, cellsText(m.uses(a)), want)
 	}
 }
 
@@ -144,15 +142,15 @@ func TestMovedInItsOwnWords(t *testing.T) {
 	box := boxWords(m)
 	modeltest.NoClaude(t, box)
 	for _, words := range []string{
-		"Once its turn is done, its Meridian ends in its tab, and its conversation resumes in attn's tmux",
-		"Don't run the resume command Meridian prints there as it ends: attn hosts the conversation then.",
-		"Your tab's Meridian has them;",
+		"its Meridian ends in its tab once its turn is done, then resumes in attn's tmux",
+		"Don't run the resume command Meridian prints there as it ends: attn has the conversation then.",
+		"left behind AWS_PROFILE",
 	} {
 		if !strings.Contains(box, words) {
 			t.Errorf("the confirmation lacks %q:\n%s", words, box)
 		}
 	}
-	if quiet := tabWords(iTermTab, model.HarnessWordsOf("pi")); strings.Contains(quiet, "resume command") {
+	if _, quiet := tabWords(iTermTab, model.HarnessWordsOf("pi")); strings.Contains(quiet, "resume command") {
 		t.Errorf("of a harness that prints none: %q", quiet)
 	}
 

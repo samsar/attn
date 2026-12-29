@@ -3,21 +3,21 @@
  ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────────────────────────────────────────────── 
                                                                                                                         
  ╭─ hosts (10) ───────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
- │  NAME         STATE▌                                                                                               │ 
- │  local        conne▌ Add a host  a new machine, with attn put on it                                                │ 
- │  box          conne▌                                                                           in its log          │ 
- │  lab          offli▌ name         sb9                                                          onnect to host lab… │ 
- │  gpu          refus▌                                                                           e failed: the node… │ 
- │  edge         upgra▌ machine      ‹ a new one at exe ›                                         g the build         │ 
- │  fresh        conne▌ standalone   ◻ billed by the second while it runs, not for CPU and         not signed in · t… │ 
- │  ci           conne▌                memory while paused; your plan must allow it               ks                  │ 
- │  vm           conne▌ hooks        ◼ attn's hooks in Claude's settings there, so each turn                          │ 
- │▌ sb9-0a1b2c   kept ▌                reaches the board at once                                  ade it, no host ho… │ 
- │  odd          kept ▌                                                                           ade it, no host ho… │ 
- │                    ▌ exe's sb9-0a1b2c, which attn made before, goes on: nothing new is made                        │ 
- │                    ▌                                                                                               │ 
- │                    ▌  enter  add   tab  next   space  toggle   esc  close                                          │ 
- │                    ▌                                                                                               │ 
+ │  NAME         STA  ╭─ Add a host ─────────────────────────────────────────────────────────────╮                    │ 
+ │  local        con  │                                                                          │                    │ 
+ │  box          con  │  › name          sb9                                                     │   its log          │ 
+ │  lab          off  │    machine       new at exe   one you reach by ssh                       │  nect to host lab… │ 
+ │  gpu          ref  │                  made before, so nothing to choose                       │  failed: the node… │ 
+ │  edge         upg  │    hooks         [x] each turn reaches the board at once                 │  the build         │ 
+ │  fresh        con  │                                                                          │  ot signed in · t… │ 
+ │  ci           con  │  exe's sb9-0a1b2c, which attn made before, goes on: nothing new is       │                    │ 
+ │  vm           con  │  made.                                                                   │                    │ 
+ │▌ sb9-0a1b2c   kep  │                                                                          │  e it, no host ho… │ 
+ │  odd          kep  ├──────────────────────────────────────────────────────────────────────────┤  e it, no host ho… │ 
+ │                    │   enter  add host    tab  next field                        esc  cancel  │                    │ 
+ │                    ╰──────────────────────────────────────────────────────────────────────────╯                    │ 
+ │                                                                                                                    │ 
+ │                                                                                                                    │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  │                                                                                                                    │ 

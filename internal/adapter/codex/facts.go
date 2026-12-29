@@ -9,18 +9,16 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/gitcommit"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 )
 
-const (
-	// factItems caps the names a fact lists, keeping the newest.
-	factItems = 5
-	// factRunes caps the prompt's text, and Codex's words, in a fact.
-	factRunes = 1000
-)
+// factItems caps the names a fact lists, keeping the newest.
+const factItems = 5
 
-// Facts returns what thread q.SessionID says since q.Since: the last prompt
+// Facts returns what thread q.SessionID says since q.Since: the first
+// prompt, the last one
 // and Codex's last words, whenever they came, and since then its tool calls,
 // the files they changed and the commits they made. Nothing in a rollout
 // names a pull request.
@@ -47,6 +45,11 @@ func (r *Reader) Facts(ctx context.Context, q node.FactsQuery) (_ model.Facts, e
 	if err != nil {
 		return out, pathless(err)
 	}
+	if first, at, err := h.firstPrompt(); err != nil {
+		return out, pathless(err)
+	} else if first != "" {
+		out.First = harness.PromptFact(first, at)
+	}
 	out.Partial = !w.passed && (!begun || h.cut || !h.own().readable())
 	return out, nil
 }
@@ -64,18 +67,22 @@ type factWalk struct {
 // take takes in l, and reports whether there is more to look for.
 func (w *factWalk) take(l line) bool {
 	w.passed = w.passed || (!l.at.IsZero() && l.at.Before(w.since))
-	for _, r := range recordsOf(l, w.cwd, false).records {
+	for i, r := range recordsOf(l, w.cwd, false).records {
+		if r.Kind == model.RecordText && w.out.Words == nil {
+			text := r.Text
+			if r.Cut {
+				text = recordsOf(l, w.cwd, true).parts[i][0].Text
+			}
+			w.out.Words = harness.WordsFact(text, r.At)
+		}
 		w.record(l, r)
 	}
 	return !w.passed || w.out.Prompt == nil || w.out.Words == nil
 }
 
 func (w *factWalk) record(l line, r model.Record) {
-	switch {
-	case r.Kind == model.RecordPrompt && w.out.Prompt == nil:
-		w.out.Prompt = &model.Fact{Text: cutRunes(r.Text, factRunes), At: r.At, From: model.FromTranscript}
-	case r.Kind == model.RecordText && w.out.Words == nil:
-		w.out.Words = &model.Fact{Text: cutRunes(r.Text, factRunes), At: r.At, From: model.FromTranscript}
+	if r.Kind == model.RecordPrompt && w.out.Prompt == nil {
+		w.out.Prompt = harness.PromptFact(r.Text, r.At)
 	}
 	if w.passed || r.Kind != model.RecordTool {
 		return

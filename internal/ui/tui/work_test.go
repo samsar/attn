@@ -92,7 +92,7 @@ func TestBackgroundGolden(t *testing.T) {
 func TestBackgroundKeys(t *testing.T) {
 	m, api := workModel(t, 120, 32, "d", "5")
 	a := m.board.Columns[0].Rows[1]
-	if m.open.tab != tabBackground || !m.open.work.have || len(m.open.work.work.Items) != 10 || api.workReads != 1 {
+	if m.open.tab != tabBackground || !m.open.work.have || len(m.open.work.work.Items) != 10 || api.workReads != 2 { // the Overview read it too
 		t.Fatalf("5: tab %d, %d items, %d reads", m.open.tab, len(m.open.work.work.Items), api.workReads)
 	}
 	frame := stripped(m)
@@ -148,9 +148,10 @@ func TestBackgroundKeys(t *testing.T) {
 }
 
 // The tab re-reads the work every workEvery while it or an opened piece is
-// shown, and stops once another tab is.
+// shown, and stops once a tab that shows none is.
 func TestBackgroundRefreshes(t *testing.T) {
 	m, api := workModel(t, 120, 32, "d")
+	m.open.work.polling = false // the Overview's own read is due no more
 	next, cmd := m.Update(key("5"))
 	m = next.(Model)
 	msg := cmd()
@@ -178,7 +179,7 @@ func TestBackgroundRefreshes(t *testing.T) {
 	if !m.open.drilled() || api.workReads != reads+1 {
 		t.Errorf("a due read with a piece opened: drilled %v, %d reads, want %d", m.open.drilled(), api.workReads, reads+1)
 	}
-	m = pressAll(t, m, "1")
+	m = pressAll(t, m, "4")
 	reads = api.workReads
 	m = settle(t, m, func() tea.Msg { return due.msg })
 	if api.workReads != reads || m.open.work.polling {

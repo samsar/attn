@@ -6,26 +6,26 @@
   ◆ NEEDS YOU                                 5     ● RUNNING                                   3     ◌ WAITING                                   2     ‖ PARKED                                    2   
  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
   ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● ingest pipeline perf                    4h ▏  ▕ ◌ curio M5 review                         2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
- ▕   curio                                      ▏  ▕   curio                                      ▏  ▕   curio                                      ▏  ▕   attn                                       ▏ 
- ▕   input needed                  ctx ━━━━ 63% ▏  ▕   busy                          ctx ━━━━ 88% ▏  ▕   waiting: review               ctx ━━━━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▌                                                                           ▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▌ New agent  Claude in attn's tmux, opened here                             ▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
- ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bump pr▌                                                                                 20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
- ▕   atlas                                      ▏  ▕   atlas  ▌ ›   a path, or words to narrow the folders                                          ▏  ▕   atlas                                      ▏ 
- ▕   approve Bash: git push origin feat/a…  41% ▏  ▕   busy   ▌                                                                           x ━━━━ 5% ▏  ▕   paused · ended                             ▏ 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▌  ~/projects/~                                              on the board   ▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▌  ~/projects/attn                                           on the board                                                                 
- ▕ ✖ nightly import                          3h ▏  ▕ ● ~      ▌  ~/projects/atlas                                          on the board                                                                 
- ▕   curio                                      ▏  ▕   ~      ▌  ~/projects/curio                                          on the board                                                                 
- ▕   failed                         ctx ━━━━ 3% ▏  ▕   busy   ▌  ~/projects/git-repos                                      on the board                                                                 
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▌  ~/projects/protos                                          left 3h ago                                                                 
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              ▌  …r-with-a-name-long-enough-to-be-cut-in-a-narrow-picker    left 6d ago                                                                 
- ▕ ◆ design attn                             5m ▏             ▌                                                                                                                                         
- ▕   attn                                       ▏             ▌                                                                                                                                         
- ▕   turn done                     ctx ━━━━ 61% ▏             ▌                                                                                                                                         
-  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔              ▌  enter  start it there   ↑/↓  pick   esc  close                                                                                         
-  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              ▌                                                                                                                                         
+ ▕ ◆ M5 weekly digest                       14m ▏  ▕ ● inges  ╭─ New agent ───────────────────────────────────────────────────── Claude ─╮       2h ▏  ▕ ‖ SRE review notes                        3d ▏ 
+ ▕   curio                                      ▏  ▕   curio  │                                                                          │          ▏  ▕   attn                                       ▏ 
+ ▕   input needed                  ctx ━━━━ 63% ▏  ▕   busy   │  › folder     a path, or words to narrow the list                        │  ━━━ 38% ▏  ▕   paused until Mon 09:00        ctx ━━━━ 54% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │                                                                          │  ▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁  │  › ~/projects/~                                            on the board  │  ▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ token refresh, safely                  32m ▏  ▕ ● bump   │    ~/projects/attn                                         on the board  │      20m ▏  ▕ ‖ flaky test hunt                         2d ▏ 
+ ▕   atlas                                      ▏  ▕   atlas  │    ~/projects/atlas                                        on the board  │          ▏  ▕   atlas                                      ▏ 
+ ▕   approve Bash: git push origin feat/a…  41% ▏  ▕   busy   │    ~/projects/curio                                        on the board  │  ━━━━ 5% ▏  ▕   paused · ended                             ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │    ~/projects/git-repos                                    on the board  │  ▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁    ▁▁▁▁▁▁▁▁  │    ~/projects/protos                                        left 3h ago  │                                                              
+ ▕ ✖ nightly import                          3h ▏  ▕ ● ~      │    …r-with-a-name-long-enough-to-be-cut-in-a-narrow-picker  left 6d ago  │                                                              
+ ▕   curio                                      ▏  ▕   ~      │                                                                          │                                                              
+ ▕   failed                         ctx ━━━━ 3% ▏  ▕   busy   │                                                                          │                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔  │                                                                          │                                                              
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              │                                                                          │                                                              
+ ▕ ◆ design attn                             5m ▏             │                                                                          │                                                              
+ ▕   attn                                       ▏             │                                                                          │                                                              
+ ▕   turn done                     ctx ━━━━ 61% ▏             ├──────────────────────────────────────────────────────────────────────────┤                                                              
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔              │   enter  start    ↑↓  folder                                esc  cancel  │                                                              
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁              ╰──────────────────────────────────────────────────────────────────────────╯                                                              
  ▕ ◆ git-repos-q6                            2h ▏                                                                                                                                                       
  ▕   git-repos                                  ▏                                                                                                                                                       
  ▕   turn done                            ctx – ▏                                                                                                                                                       

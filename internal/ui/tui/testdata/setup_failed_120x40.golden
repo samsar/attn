@@ -4,26 +4,26 @@
                                                                                    ~  chief    a  archived →    ?  keys 
 
   ◆ NEEDS YOU             0     ● RUNNING               0     ◌ WAITING               0     ‖ PARKED                0   
- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 
-                  ▌                                                                                                     
-      nothing need▌ Set up attn                                                                       ing parked        
-                  ▌                                                                                                     
-                  ▌ Found on this machine                                                                               
-                  ▌    ✖  Claude Code                   signed in · 3 sessions open                                     
-                  ▌       ~/.claude/settings.json isn't JSON                                                            
-                  ▌    ✓  Codex                         signed in · 1 session open                                      
-                  ▌    ✓  OpenCode                      not signed in · connected                                       
-                  ▌    ·  Antigravity                   early support                                                   
-                  ▌                                                                                                     
-                  ▌ attn now                                                                                            
-                  ▌    ✓  start at login                so agents come back after a restart                             
-                  ▌    ·  look for new versions daily   asks GitHub, sends nothing else                                 
-                  ▌                                                                                                     
-                  ▌ For you                                                                                             
-                  ▌   → trust attn's hooks in Codex: in codex, type /hooks and trust attn's                             
-                  ▌                                                                                                     
-                  ▌  enter  to the board                                                                                
-                  ▌                                                                                                     
+ ━━━━━━━━━━━━━━━━━━━  ╭─ Set up attn ────────────────────────────────────────────────────────────╮  ━━━━━━━━━━━━━━━━━━━ 
+                      │                                                                          │                      
+      nothing needs   │  Coding agents                                                           │  thing parked        
+                      │     ✖  Claude Code                  3 sessions open                      │                      
+                      │        ~/.claude/settings.json isn't JSON                                │                      
+                      │     ✓  Codex                        connected · 1 session open           │                      
+                      │     ✓  OpenCode                     connected · not signed in            │                      
+                      │     ·  Antigravity                  early support                        │                      
+                      │                                                                          │                      
+                      │  attn                                                                    │                      
+                      │     ✓  start at login               agents come back after a restart     │                      
+                      │     ·  look for new versions daily  asks GitHub, sends nothing else      │                      
+                      │                                                                          │                      
+                      │  For you                                                                 │                      
+                      │    → trust attn's hooks in Codex: in codex, type /hooks and trust        │                      
+                      │      attn's                                                              │                      
+                      │                                                                          │                      
+                      ├──────────────────────────────────────────────────────────────────────────┤                      
+                      │   enter  to the board                                                    │                      
+                      ╰──────────────────────────────────────────────────────────────────────────╯                      
                                                                                                                         
                                                                                                                         
                                                                                                                         

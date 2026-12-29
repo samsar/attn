@@ -447,7 +447,7 @@ func TestNewFromTheBoard(t *testing.T) {
 	b.send(t, "N")
 	b.waitFor(t, "the picker", shows("New agent"))
 	b.send(t, e.work)
-	b.waitFor(t, "the folder typed", shows("the folder you typed"))
+	b.waitFor(t, "the folder typed", shows("as typed"))
 	b.send(t, "\r")
 	b.waitFor(t, "the agent in the board's terminal", func(s string) bool {
 		return strings.Contains(s, hostedMark) && strings.Contains(s, tmux.DetachKey+" back to the board")

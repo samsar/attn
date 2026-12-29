@@ -377,8 +377,8 @@ func TestHostsNewAgent(t *testing.T) {
 		}
 	}
 	at := switchBy(t, box, "N")
-	if screen := ansi.Strip(at.View().Content); !strings.Contains(screen, "New agent on box  Claude in attn's tmux") {
-		t.Errorf("the picker on box:\n%s", screen)
+	if says := pickerWords(at); !strings.Contains(says, " Starts Claude on box. ") {
+		t.Errorf("the picker on box:\n%s", says)
 	}
 	at = typeText(t, at, "/home/dev/projects/keep")
 	at, cmd := pressCmd(t, at, "enter")

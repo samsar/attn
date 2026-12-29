@@ -6,7 +6,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	whatsnew "github.com/samsar/attn/internal/news"
 )
@@ -122,28 +121,38 @@ func (m Model) onNewsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// newsBox tells what the newest release brought, then as many before it as fit
+// whole.
 func (m Model) newsBox() string {
-	w := min(maxSetupWidth, m.w-4)
-	title, text := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true), lipgloss.NewStyle().Foreground(m.pal.text)
-	hints := []string{"", m.pal.keyHints("esc", "close")}
-	var lines []string
-	for i, r := range whatsnew.Releases[:min(len(whatsnew.Releases), maxNews)] {
-		block := []string{title.Render("New in "+r.Version) + text.Render(": "+r.Headline)}
-		if i > 0 {
-			block = append([]string{""}, block...)
-		}
-		for _, l := range r.Lines {
-			for j, part := range wrapped(text, l, w-7) {
-				block = append(block, map[bool]string{true: "  · ", false: "    "}[j == 0]+part)
+	k := m.kit(popMid, 0)
+	releases := whatsnew.Releases[:min(len(whatsnew.Releases), maxNews)]
+	out := pop{width: popMid, title: "What's new", subject: releases[0].Version, leave: "close"}
+	_, room := m.popFit(out, m.h)
+	for i, r := range releases {
+		tell := func(gap ...string) []string {
+			var lines []string
+			if i > 0 {
+				lines = append(lines, "", k.accent(r.Version))
 			}
+			lines = append(lines, wrapped(fg(m.pal.strong).Bold(true), capitalize(r.Headline), k.w)...)
+			for _, l := range r.Lines {
+				lines = append(lines, gap...)
+				for j, part := range wrapped(fg(m.pal.text), l, max(k.w-2, 1)) {
+					lines = append(lines, map[bool]string{true: k.subtle("· "), false: "  "}[j == 0]+part)
+				}
+			}
+			return lines
 		}
-		if i > 0 && len(lines)+len(block)+len(hints)+2 > m.h {
+		block := tell("")
+		if len(out.body)+len(block) > room {
+			block = tell()
+		}
+		if i > 0 && len(out.body)+len(block) > room {
 			break
 		}
-		lines = append(lines, block...)
+		out.body = append(out.body, block...)
 	}
-	room := max(m.h-len(hints)-2, 1)
-	return m.panel(append(lines[:min(len(lines), room)], hints...), w, m.pal.accent)
+	return m.popup(out)
 }
 
 // takeNotes shows what setup's glance has to tell you, once.

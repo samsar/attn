@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/keys"
@@ -173,7 +175,19 @@ func formWords(m Model) string {
 	if m.hostForm == nil {
 		return ""
 	}
-	return strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.hostFormBox(*m.hostForm)), "▌", " ")), " ")
+	return wordsIn(m.hostFormBox(*m.hostForm))
+}
+
+// formNote is what the open form says under its rows, one space apart.
+func formNote(t *testing.T, m Model) string {
+	t.Helper()
+	words := formWords(m)
+	_, note, ok := strings.Cut(words, " hooks [x] each turn reaches the board at once ")
+	if !ok {
+		t.Fatalf("no hooks row: %q", words)
+	}
+	note, _, _ = strings.Cut(note, " enter add host ")
+	return strings.TrimSpace(note)
 }
 
 func lastToast(m Model) string {
@@ -183,10 +197,12 @@ func lastToast(m Model) string {
 	return ""
 }
 
-// The form takes a name as attn host new does, saying under it why one
-// can't be a new host's as it is typed; Enter does nothing until it can.
+// The form takes a name as attn host new does, saying under its rows why one
+// can't be a new host's as it is typed; Enter does nothing until it can. It is
+// as tall whatever is typed.
 func TestAddHostNames(t *testing.T) {
 	m, _, attn := addModel(t, 120, 32)
+	tall := lipgloss.Height(switchBy(t, m, "A").hostFormBox(*switchBy(t, m, "A").hostForm))
 	for _, c := range []struct{ name, why string }{
 		{"", ""},
 		{"Box", "lower-case letters, digits and -, at most 32"},
@@ -200,13 +216,15 @@ func TestAddHostNames(t *testing.T) {
 		if at.hostForm == nil || at.hostForm.name.value() != c.name {
 			t.Fatalf("A, then %q: form %+v", c.name, at.hostForm)
 		}
-		box := strings.Split(ansi.Strip(at.hostFormBox(*at.hostForm)), "\n")
-		i := slices.IndexFunc(box, func(l string) bool { return strings.HasPrefix(l, "▌ name ") })
-		if why := strings.TrimSpace(strings.TrimPrefix(box[i+1], "▌")); why != c.why {
-			t.Errorf("%q: %q under it, want %q", c.name, why, c.why)
+		want := "✖ name: " + c.why
+		if c.why == "" {
+			want = "exe makes " + cmp.Or(c.name, "<name>") + "-<6 hex>, tagged as attn's (3 at most), and attn puts itself there."
 		}
-		if h := len(box); h != 15 {
-			t.Errorf("%q: the form is %d rows tall, want 15 whatever is typed", c.name, h)
+		if note := formNote(t, at); note != want {
+			t.Errorf("%q: the note %q, want %q", c.name, note, want)
+		}
+		if h := lipgloss.Height(at.hostFormBox(*at.hostForm)); h != tall {
+			t.Errorf("%q: the form is %d rows tall, want %d whatever is typed", c.name, h, tall)
 		}
 		entered, cmd := pressCmd(t, at, "enter")
 		if valid := c.name == "sb-1"; (entered.hostForm == nil) != valid || (cmd != nil) != valid {
@@ -727,7 +745,7 @@ func TestAddHostProviders(t *testing.T) {
 	reads := api.providerReads
 	m = serve(t, m, api, func() { api.providersErr = nil })
 	m = run(t, m, m.fetchCmd())
-	if !strings.Contains(formWords(m), " name sb3 machine ‹ a new one at exe › standalone ") || api.providerReads != reads+1 {
+	if !strings.Contains(formWords(m), " name sb3 machine new at exe one you reach by ssh standalone ") || api.providerReads != reads+1 {
 		t.Errorf("read, after %d more: %q", api.providerReads-reads, formWords(m))
 	}
 	m = send(t, m, connectedMsg{})
@@ -887,7 +905,7 @@ func TestUnheldMachines(t *testing.T) {
 	if f := form.hostForm; f == nil || f.name.value() != "sb9" || f.provider != "exe" {
 		t.Fatalf("A: %+v", f)
 	}
-	if !strings.Contains(formWords(form), "exe's sb9-0a1b2c, which attn made before, goes on: nothing new is made") {
+	if !strings.Contains(formWords(form), "exe's sb9-0a1b2c, which attn made before, goes on: nothing new is made.") {
 		t.Errorf("the form: %q", formWords(form))
 	}
 	if fields := form.hostFields(*form.hostForm); slices.Contains(fields, formField{flagField, "standalone"}) {
@@ -978,26 +996,16 @@ func sshForm(t *testing.T, m Model) Model {
 	return m
 }
 
-// lineUnder is the line of m's form under its row label, its words one space
-// apart.
-func lineUnder(t *testing.T, m Model, label string) string {
-	t.Helper()
-	box := strings.Split(ansi.Strip(m.hostFormBox(*m.hostForm)), "\n")
-	i := slices.IndexFunc(box, func(l string) bool { return strings.HasPrefix(l, "▌ "+label+" ") })
-	if i < 0 {
-		t.Fatalf("no %s row:\n%s", label, strings.Join(box, "\n"))
-	}
-	return strings.Join(strings.Fields(strings.TrimPrefix(box[i+1], "▌")), " ")
-}
-
-// The destination is taken as attn host add takes it, saying under it why
-// one can't be as it is typed, and that ssh would read a + in an ssh://
+// The destination is taken as attn host add takes it, saying under the rows
+// why one can't be as it is typed, and that ssh would read a + in an ssh://
 // user as a space; Enter does nothing until it can be, and the form is as
 // tall as for a new machine. What Enter does is said with the destination
 // in it, cut where it is long.
 func TestAddHostDestinations(t *testing.T) {
 	m, _, attn := sshModel(t, 120, 32)
 	const rule = "letters, digits and ._-+@:[]/, no leading -, at most 255"
+	made := switchBy(t, m, "A")
+	tall := lipgloss.Height(made.hostFormBox(*made.hostForm))
 	for _, c := range []struct{ dest, why string }{
 		{"", ""},
 		{"dev@vm.example", ""},
@@ -1016,11 +1024,18 @@ func TestAddHostDestinations(t *testing.T) {
 		if got := at.hostForm.dest.value(); got != c.dest {
 			t.Fatalf("typed %q, the destination is %q", c.dest, got)
 		}
-		if why := lineUnder(t, at, destLabel); why != c.why {
-			t.Errorf("%q: %q under it, want %q", c.dest, why, c.why)
+		want := "✖ destination: " + c.why
+		switch {
+		case c.dest == "":
+			want = "A ~/.ssh/config alias, user@host, or ssh://user@host:port."
+		case c.why == "":
+			want = "attn puts itself on " + c.dest + " over your ssh, and holds it as vm."
 		}
-		if h := len(strings.Split(at.hostFormBox(*at.hostForm), "\n")); h != 15 {
-			t.Errorf("%q: the form is %d rows tall, want 15 as for a new machine", c.dest, h)
+		if note := formNote(t, at); note != want {
+			t.Errorf("%q: the note %q, want %q", c.dest, note, want)
+		}
+		if h := lipgloss.Height(at.hostFormBox(*at.hostForm)); h != tall {
+			t.Errorf("%q: the form is %d rows tall, want %d as for a new machine", c.dest, h, tall)
 		}
 		ran := len(attn.ran)
 		entered, cmd := pressCmd(t, at, "enter")
@@ -1029,19 +1044,17 @@ func TestAddHostDestinations(t *testing.T) {
 		}
 	}
 	at := sshForm(t, m)
-	if words := formWords(at); !strings.Contains(words, "Add a host a machine you reach by ssh, with attn put on it ") ||
-		!strings.Contains(words, " machine ‹ one you reach by ssh › destination a ~/.ssh/config alias, user@host, or ssh://user@host:port hooks ") ||
-		!strings.Contains(words, " attn puts itself on <destination> over your ssh, and holds it as vm ") {
+	if words := formWords(at); !strings.Contains(words, " machine new at exe one you reach by ssh › destination user@host, or an ssh alias hooks ") {
 		t.Errorf("the form by ssh, empty: %q", words)
 	}
-	if words := formWords(typedIn(t, at, "dev@vm.example")); !strings.Contains(words, " attn puts itself on dev@vm.example over your ssh, and holds it as vm ") {
-		t.Errorf("the form by ssh, filled: %q", words)
+	if note := formNote(t, press(t, at, "shift+tab")); note != "attn puts itself on <destination> over your ssh, and holds it as vm." {
+		t.Errorf("the machine's row, with no destination: %q", note)
 	}
 	long := strings.Repeat("d", 200) + "@vm.example"
 	if words := formWords(typedIn(t, at, long)); !strings.Contains(words, " attn puts itself on "+strings.Repeat("d", shownDest-1)+"… over your ssh") {
 		t.Errorf("a long destination: %q", words)
 	}
-	if words := formWords(press(t, typedIn(t, at, "dev@vm.example"), "shift+tab", "shift+tab", "backspace", "backspace")); !strings.Contains(words, " and holds it as <name> ") {
+	if words := formWords(press(t, typedIn(t, at, "dev@vm.example"), "shift+tab", "shift+tab", "backspace", "backspace")); !strings.Contains(words, " and holds it as <name>. ") {
 		t.Errorf("with no name: %q", words)
 	}
 }

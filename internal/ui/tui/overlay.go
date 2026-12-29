@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 )
 
 const (
-	maxFormWidth  = 56
 	maxToastWidth = 58
 	// minToastWidth is the narrowest board less its margins: half of a narrow
 	// board would wrap a toast too tall to show.
@@ -68,7 +68,9 @@ func (m Model) compose(screen string) string {
 	}
 	if box != "" {
 		w, h := lipgloss.Width(box), lipgloss.Height(box)
-		layers = append(layers, lipgloss.NewLayer(box).X(max((m.w-w)/2, 0)).Y(max((m.h-h)/3, 0)).Z(1))
+		x, y := max((m.w-w)/2, 0), m.popTopRow(h)
+		moat := strings.TrimSuffix(strings.Repeat(spaces(w+2*popMoat)+"\n", h), "\n")
+		layers = append(layers, lipgloss.NewLayer(moat).X(max(x-popMoat, 0)).Y(y).Z(1), lipgloss.NewLayer(box).X(x).Y(y).Z(2))
 	}
 	y := m.h - 1
 	if m.roomy() {
@@ -83,59 +85,73 @@ func (m Model) compose(screen string) string {
 		}
 		box := m.toastBox(t, room)
 		y -= lipgloss.Height(box)
-		layers = append(layers, lipgloss.NewLayer(box).X(max(m.w-lipgloss.Width(box)-1, 0)).Y(y).Z(2))
+		layers = append(layers, lipgloss.NewLayer(box).X(max(m.w-lipgloss.Width(box)-1, 0)).Y(y).Z(3))
 	}
 	return lipgloss.NewCanvas(m.w, m.h).Compose(lipgloss.NewCompositor(layers...)).Render()
 }
 
-// formBox is the form's current step: a picker, a text input, or the
+// formBox is the form's current step: a list, a text field, or the
 // confirmation.
 func (m Model) formBox(f form) string {
-	w := min(maxFormWidth, m.w-4)
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	title := lipgloss.NewStyle().Foreground(m.pal.accent).Bold(true).Render(f.action.Label) + "  " + text.Render(f.agent.Title)
-	var body []string
-	var hints []string
-	switch {
-	case f.param == nil && f.busy != "":
-		body = append(body, wrapped(text, f.busy+": end it?", w-2)...)
-		body = append(body, subtle.Render(fit(archivedEitherWay[f.action.Name], w-2)))
-		hints = []string{keyEndIt, endItLabel, keyLeaveRunning, leaveRunningLabel, "n/esc", "cancel"}
-	case f.param == nil:
-		body = append(body, wrapped(text, fmt.Sprintf("%s “%s”?", f.action.Label, f.agent.Title), w-2)...)
-		if f.ends {
-			body = append(body, subtle.Render(fit(endsWords(m.harnessWord(f.agent)), w-2)))
-		}
-		hints = []string{"y/enter", strings.ToLower(f.action.Label), "n/esc", "cancel"}
-	case f.param.Kind == model.ParamText:
-		body = append(body, subtle.Render(f.param.Label), text.Render("› ")+f.text.line(w-4, m.pal.fieldStyle(m.pal.text)))
-		hints = []string{"enter", "done", "esc", "cancel"}
-	default:
-		body = append(body, subtle.Render(f.param.Label))
-		for i, o := range f.options {
-			line := fmt.Sprintf(" %d  %s", i+1, o.label)
-			if i == f.cursor {
-				line = lipgloss.NewStyle().Foreground(m.pal.ink).Background(m.pal.accent).Bold(true).Render(fit(line, w-4))
-			} else {
-				line = text.Render(line)
-			}
-			body = append(body, line)
-		}
-		hints = []string{"1-9", "pick", "enter", "choose", "esc", "cancel"}
+	k := m.kit(popSmall, 0)
+	title := ansi.Truncate(f.agent.Title, 34, "…")
+	if f.param == nil {
+		return m.popup(m.confirmation(k, f, title))
 	}
-	lines := append([]string{title, ""}, body...)
-	lines = append(lines, "", m.pal.keyHints(hints...))
-	return m.panel(lines, w, m.pal.accent)
+	out := pop{width: popSmall, title: f.action.Label, subject: title, leave: "cancel"}
+	if f.param.Kind == model.ParamText {
+		out.body = append([]string{k.subtle(capitalize(f.param.Label))}, k.input(f.text, "a few words", true, k.w, 1)...)
+		out.primary = popKey{cap: "enter", label: "set it", off: f.text.empty()}
+	} else {
+		for i, o := range f.options {
+			out.body = append(out.body, k.row(popRow{cap: strconv.Itoa(i + 1), label: o.label}, i == f.cursor))
+		}
+		out.primary = popKey{cap: "enter", label: "choose"}
+		out.keys = []string{"↑↓", "move", fmt.Sprintf("1-%d", len(f.options)), "pick"}
+	}
+	// As tall at every step.
+	out.body = padded(out.body, f.tallest(m.now))
+	return m.popup(out)
 }
 
-// What the done or drop confirmation for an attn-hosted agent adds under its
-// question: that its harness (Claude) ends, and that it is archived either
-// way.
-var archivedEitherWay = map[string]string{model.ActionDone: "it's done either way", model.ActionDrop: "it's dropped either way"}
+// tallest is the lines of the form's tallest step.
+func (f form) tallest(now time.Time) int {
+	n := 0
+	for _, p := range f.action.Params {
+		switch p.Kind {
+		case model.ParamChoice:
+			n = max(n, len(p.Choices))
+		case model.ParamTime:
+			n = max(n, len(timeOptions(now)))
+		case model.ParamText:
+			n = max(n, 2)
+		}
+	}
+	return n
+}
 
-func endsWords(harness string) string {
-	return "attn ends its " + harness + "; u resumes it later"
+// confirmation asks whether f's action goes ahead, on the agent title: where
+// it ends the agent's harness at work, whether to end it or leave it running.
+func (m Model) confirmation(k kit, f form, title string) pop {
+	out := pop{width: popSmall, title: f.action.Label + " “" + title + "”?", leave: "cancel"}
+	if f.action.Name == model.ActionDone {
+		out.title = "Mark “" + title + "” done?"
+	}
+	harness := m.harnessWord(f.agent)
+	if f.busy != "" {
+		out.body = append(k.para("It "+strings.TrimSpace(strings.TrimPrefix(f.busy, "“"+f.agent.Title+"”"))+"."), "",
+			k.row(popRow{cap: keyEndIt, label: "End it", right: k.subtle("its " + harness + " stops; u resumes it later")}, false),
+			k.row(popRow{cap: keyLeaveRunning, label: "Leave it running", right: k.subtle("X in Archived ends it later")}, false))
+		return out
+	}
+	switch {
+	case f.ends:
+		out.body = k.para("Its " + harness + " ends, and it moves to Archived. u resumes it later.")
+	case archives(f.action.Name):
+		out.body = k.para("It moves to Archived. u brings it back.")
+	}
+	out.primary = popKey{cap: "enter", label: strings.ToLower(f.action.Label)}
+	return out
 }
 
 func wrapped(style lipgloss.Style, s string, w int) []string {

@@ -47,14 +47,14 @@ func TestAHostKeyThatChanged(t *testing.T) {
 		t.Errorf("box, rebuilt: %+v", h)
 	}
 	b.send(t, "N")
-	b.waitFor(t, "both keys", showsAll("Replace box's host key", "was "+was, "now "+now, "Type box to trust the new key:", "esc cancel"))
+	b.waitFor(t, "both keys", showsAll("Trust box's new host key?", "was "+was, "now "+now, "Type box to trust the new key:", "esc cancel"))
 	b.send(t, "dev@box\r")
 	b.waitFor(t, "a wrong name typed", showsAll("dev@box", "esc cancel"))
 	if got := s.readKnown(t); got != known {
 		t.Errorf("a wrong name wrote the known hosts file:\n%s", got)
 	}
 	b.send(t, "\x15box")
-	b.waitFor(t, "the right one", showsAll("enter replace it"))
+	b.waitFor(t, "the right one", showsAll("│ box"))
 	b.send(t, "\r")
 	b.waitFor(t, "box connected", showsAll("box connected: N starts an agent there"))
 	b.waitRow(t, "box", "connected")
@@ -95,7 +95,7 @@ func TestAHostKeyThatChanged(t *testing.T) {
 	b.send(t, "A")
 	b.waitFor(t, "the form", showsAll("Add a host"))
 	b.send(t, "box\t\x1b[C\tbox")
-	b.waitFor(t, "the form by ssh", showsAll("‹ one you reach by ssh ›", "destination box"))
+	b.waitFor(t, "the form by ssh", showsAll("one you reach by ssh", "destination box"))
 	b.send(t, "\r")
 	b.waitRow(t, "box", "failed", "needs you: box's host key changed: ")
 	b.waitFor(t, "the status bar", showsAll("A replace its key"))

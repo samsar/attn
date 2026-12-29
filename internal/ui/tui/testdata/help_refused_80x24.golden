@@ -1,24 +1,24 @@
- ┌▌                                                                             
- └▌ Keys        j k  select   /  search   r  rebind   ⌫  default   esc  close % 
- ─▌ / search keys, what they do, where they act                               ─ 
-  ▌                                                                           s 
-  ▌ ON THE BOARD                          IN A TRANSCRIPT                     
-  ▌   h ←     column left                   ⏎          whole output             
- ━▌   l →     column right                  F          follow it again        ━ 
-  ▌   j ↓     move down                     t          timestamps               
- ▕▌   k ↑     move up                       g home     first                  ▏ 
- ▕▌   g home  first                         G end      last, following        ▏ 
- ▕▌   G end   last                                                            ▏ 
-  ▌   !       next that needs you         IN THE ARCHIVED VIEW                  
-  ▌ › d       details →                     /          search as you type       
- ▕▌   t       its transcript →              ctrl+f ⇟   page down              ▏ 
- ▕▌   a       archived →                    ctrl+b ⇞   page up                ▏ 
- ▕▌   /       search as you type            u          bring it back          ▏ 
-  ▌   N       new agent                     d          details →                
-  ▌   ~ `     chief of staff                t          its transcript →         
-  ▌ ▼ 46 more lines                                                             
-  ▌                                                                             
-  ▌ "alt+x" isn't a key attn takes: macOS terminals type a character for        
-  ▌ Option+x (≈) unless set to send Esc+, so attn takes no alt; press another   
- ─▌ key, or esc                                                               ─ 
-  ▌                                                                           s 
+  ╭─ Keys ───────────────────────────────────────────────────────────────────╮
+  │   / a key, what it does, or where it acts                                │
+  │                                                                          │
+  │  ON THE BOARD                        IN A TRANSCRIPT                     │
+  │    h ←     column left                 ⏎          whole output           │
+  │    l →     column right                F          follow it again        │
+  │    j ↓     move down                   t          timestamps             │
+  │    k ↑     move up                     g home     first                  │
+  │    g home  first                       G end      last, following        │
+  │    G end   last                                                          │
+  │    !       next that needs you       IN THE ARCHIVED VIEW                │
+  │  › d       details →                   /          search as you type     │
+  │    t       its transcript →            ctrl+f ⇟   page down              │
+  │    a       archived →                  ctrl+b ⇞   page up                │
+  │    /       search as you type          u          bring it back          │
+  │    N       new agent                   d          details →              │
+  │  ▼ 47 more lines                                                         │
+  │                                                                          │
+  │  "alt+x" isn't a key attn takes: macOS terminals type a character for    │
+  │  Option+x (≈) unless set to send Esc+, so attn takes no alt; press       │
+  │  another key, or esc                                                     │
+  ├──────────────────────────────────────────────────────────────────────────┤
+  │                                                            esc  give up  │
+  ╰──────────────────────────────────────────────────────────────────────────╯

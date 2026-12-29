@@ -138,6 +138,10 @@ type Model struct {
 	// checks, so an answer for a closed picker is dropped.
 	picker  *folderPicker
 	homeDir string
+	// started is where the picker last started an agent, which it opens on
+	// next; keepsStart keeps it for the next board, nil where nothing does.
+	started    Start
+	keepsStart func(Start) error
 	// hosts is every host the daemon holds, this Mac first, as last fetched:
 	// where N starts an agent, how a host's agent is reached, and what Hosts
 	// shows; hostsErr is why the last read of them failed, until one works.

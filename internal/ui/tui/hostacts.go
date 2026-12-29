@@ -3,14 +3,13 @@ package tui
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
@@ -503,29 +502,34 @@ func (a hostAct) status() string {
 // it, its agents as the board shows them now, and that nothing brings it
 // back.
 func (m Model) destroyBox(a hostAct) string {
-	w := min(maxFormWidth, m.w-4)
-	text, subtle := lipgloss.NewStyle().Foreground(m.pal.text), lipgloss.NewStyle().Foreground(m.pal.subtle)
+	k := m.kit(popSmall, 13)
+	out := pop{width: popSmall, danger: true, leave: "keep it"}
 	if a.verb == removeVerb {
-		return m.panel(slices.Concat(
-			[]string{text.Bold(true).Render("Remove an SSH host") + "  " + text.Render(a.host), ""},
-			wrapped(text, "Take attn off "+a.ssh+" and remove "+a.host+" from config.yaml?", w-2),
-			wrapped(subtle, "This stops the node, removes its ~/.attn and undoes attn's hook changes. The machine stays. Hosted sessions must end first.", w-2),
-			[]string{"", m.pal.keyHints("y", "remove", "n/esc", "cancel")},
-		), w, m.pal.errored)
+		out.title = "Remove " + a.host + "?"
+		out.body = slices.Concat(
+			k.fact("attn there", "stops, and its ~/.attn is deleted"),
+			k.fact("hooks there", "attn's changes are undone"),
+			k.fact("config.yaml", a.host+" is taken out"),
+			k.fact("the machine", "stays as it is, at "+a.ssh),
+		)
+		out.note = k.help("Hosted sessions must end first.")
+		out.primary = popKey{cap: "y", label: "remove it"}
+	} else {
+		agents := "none"
+		if n := len(m.agentsOn(a.host)); n > 0 {
+			agents = strconv.Itoa(n) + plural(n, " ends", " end") + " with it"
+		}
+		out.title = "Destroy " + a.host + "?"
+		out.body = slices.Concat(
+			k.fact("machine", a.machine+" at "+a.provider),
+			k.fact("agents", agents),
+			k.fact("files", "all deleted, transcripts too"),
+		)
+		out.note = k.wrong("Nothing brings it back.")
+		out.primary = popKey{cap: "y", label: "destroy it"}
 	}
-	goes := "Everything on it goes, transcripts included."
-	switch n := len(m.agentsOn(a.host)); {
-	case n == 1:
-		goes = "Its agent ends, and everything on it goes, transcripts included."
-	case n > 1:
-		goes = fmt.Sprintf("Its %d agents end, and everything on it goes, transcripts included.", n)
-	}
-	return m.panel(slices.Concat(
-		[]string{lipgloss.NewStyle().Foreground(m.pal.errored).Bold(true).Render("Destroy a host") + "  " + text.Render(a.host), ""},
-		wrapped(text, "Destroy "+a.host+", "+a.provider+"'s machine "+a.machine+"?", w-2),
-		wrapped(subtle, goes+" Nothing brings it back.", w-2),
-		[]string{"", m.pal.keyHints("y", "destroy", "n/esc", "cancel")},
-	), w, m.pal.errored)
+	out.noteRows = len(out.note)
+	return m.popup(out)
 }
 
 // hostVerbKeys are the status bar's keys of the verbs that can be done to r

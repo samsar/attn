@@ -1,5 +1,6 @@
-// Package setup keeps what you answered attn's setup: setup.json in attn's
-// home, which attn setup and the board's setup screen write.
+// Package setup keeps what you answered attn's setup, and what the board
+// remembers for the next one: setup.json in attn's home, which attn setup and
+// the board write.
 package setup
 
 import (
@@ -40,6 +41,15 @@ type Answers struct {
 	Seen string `json:"seen,omitempty"`
 	// Notes are what the next board tells you, once.
 	Notes []string `json:"notes,omitempty"`
+	// Started is where a board last started an agent.
+	Started Started `json:"started,omitzero"`
+}
+
+// Started is the host an agent started on and its harness, by id: this Mac, and
+// the default harness, where "".
+type Started struct {
+	Host    string `json:"host,omitempty"`
+	Harness string `json:"harness,omitempty"`
 }
 
 // Answered reports whether you answered setup, if only to put it off.

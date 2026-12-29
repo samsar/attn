@@ -5,36 +5,36 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background                                                                                         
                                                                                                                                                                 
- ◆ needs you · question                                                                                                              in this state 14m · age 2d 
- M5 weekly digest  Codex's                                                                                                                                      
- proj-1 · gpt-fake · ctx ━━━━ 25% · 138.4k tokens                                                                                                               
+  state      ◆ needs you · question · 14m                                                                                                                       
                                                                                                                                                                 
- NEEDS YOU                                                                                                                                                      
- ▌ it asks you a question (input needed)                                                                                                                        
- ▌ answer it in its session: ⏎ says where it is                                                                                                                 
+  asks you ▌ it has a question (input needed)                                                                                                                   
+           ▌ ⏎ says where it is                                                                                                                                 
                                                                                                                                                                 
- CARD                                                                            SINCE YOU LOOKED  you haven't looked yet                                       
- nothing written yet · e writes it                                               your prompt     fix the lexer  · transcript · 20m ago                          
-                                                                                 its words       The lexer passes.  · transcript · 5m ago                       
-                                                                                 tool calls      7  · transcript                                                
-                                                                                 files edited    2 · go.mod, lexer.go  · transcript                             
-                                                                                 commits         1 · fix: fake lexer  · transcript                              
+  you      ▌ fix the lexer                                                                                                                             20m ago  
                                                                                                                                                                 
- WHERE                                                                           PROCESS                                                                        
- folder       /Users/test/projects/proj-1                                        its TUI      – (attn can't tell which shows it)                                
- terminal     – (attn can't tell)                                                server       pid 801 · up 5h · shared by every Codex session                   
- host         mbp                                                                processes    3: the server, and under it go ×2                                 
-                                                                                 CPU          41% of one core, all 3, over the last 2s                          
-                                                                                 memory       604 MB, all 3                                                     
+  codex    ▌ The lexer passes.                                                                                                                          5m ago  
                                                                                                                                                                 
- SESSION                                                                                                                                                        
- session      01b00000-0000-7000-8000-000000000054                                                                                                              
- conversation 2 of 2                                                                                                                                            
- harness      Codex 0.180.0                                                                                                                                     
+  running  ▌ ● go test ./...  shell · 4m                                                                                                                        
+           ▌ ● look for callers  subagent · 12m                                                                                                                 
                                                                                                                                                                 
                                                                                                                                                                 
                                                                                                                                                                 
                                                                                                                                                                 
                                                                                                                                                                 
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ model     gpt-fake                                 folder    /Users/test/projects/proj-1              its TUI   – attn can't tell                          │ 
+ │ context   ━━━━━━━━ 25% of 258.4k                   terminal  – attn can't tell                        server    801 · 41% · 604 MB                         │ 
+ │ harness   Codex 0.180.0                            host      this machine                             spent     138.4k tokens                              │ 
+ │ chat      2 of 2 · 01b00000                        started   2d ago                                                                                        │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
   ⏎  where is it   esc  board ←   e  edit card   [ ]  previous · next   p  park   w  waiting on…   D  done   X  drop                          ctrl+z  show less 

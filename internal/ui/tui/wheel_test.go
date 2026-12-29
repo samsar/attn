@@ -247,7 +247,7 @@ func TestTheArrowsScrollAsTheWheel(t *testing.T) {
 		{"a column", func(t *testing.T) Model { m, _ := tabsModel(t, 120, 32); return m }, func(m Model) int { return m.rows[m.col] }},
 		{"archived", func(t *testing.T) Model { m, _ := archivedModel(t, 120, 32); return m }, func(m Model) int { return m.archived.table.row }},
 		{"the keys", func(t *testing.T) Model { m, _ := tabsModel(t, 120, 32, "?"); return m }, func(m Model) int { return m.help.row }},
-		{"the overview", func(t *testing.T) Model { m, _ := openModel(t, cardFixture(t), 80, 24, 0, 1); return m }, func(m Model) int { return m.open.scroll }},
+		{"the overview", func(t *testing.T) Model { m, _ := openModel(t, cardFixture(t), 80, 16, 0, 1); return m }, func(m Model) int { return m.open.scroll }},
 		{"a transcript", func(t *testing.T) Model { m, _ := tabsModel(t, 120, 32, "t", "k"); return m }, func(m Model) int { return m.open.transcript.sel }},
 		{"the conversations", func(t *testing.T) Model { m, _ := tabsModel(t, 120, 32, "d", "3"); return m }, func(m Model) int { return m.open.conversations.row }},
 		{"the events", func(t *testing.T) Model { m, _ := tabsModel(t, 120, 32, "d", "4"); return m }, func(m Model) int { return m.open.events.row }},

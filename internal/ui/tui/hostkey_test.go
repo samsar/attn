@@ -48,7 +48,7 @@ func asksKey(t *testing.T, m Model, attn *fakeAttn, key string) Model {
 
 // keyBox is the words of the form that asks to replace a key.
 func keyBox(m Model) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.keyFormBox(*m.keyForm)), "▌", " ")), " ")
+	return wordsIn(m.keyFormBox(*m.keyForm))
 }
 
 // A host whose key changed says so in its STATUS, whole in its details, with
@@ -97,9 +97,10 @@ func TestReplaceAHostKey(t *testing.T) {
 	}
 	attn.last().sayErr(t, "attn: lab: "+fmt.Sprintf(bothOf, "ops@lab.example"))
 	m = endsAct(t, checking, cmd, attn, errExit1)
-	const asks = "Replace lab's host key ops@lab.example's host key changed since ssh last saw it. was ED25519 " + wasKey + " now ED25519 " + vmKey +
-		" A rebuilt machine has a new key; so does someone in between. Check the new one against the host's own before you trust it. Type lab.example to trust the new key:"
-	if m.keyForm == nil || len(m.toasts) != 0 || keyBox(m) != asks+" esc cancel" {
+	const asks = "Trust lab's new host key? ops@lab.example's host key changed since ssh last saw it. A rebuilt machine has a new key; so does someone in between. " +
+		"Check the new one against the host's own before you trust it. was ED25519 " + wasKey + " now ED25519 " + vmKey + " Type lab.example to trust the new key:"
+	const keysThere = " enter trust it esc cancel"
+	if m.keyForm == nil || len(m.toasts) != 0 || keyBox(m) != asks+keysThere {
 		t.Fatalf("asked %+v, toasts %q\n%s\nwant\n%s", m.keyForm, toastTexts(m), keyBox(m), asks)
 	}
 
@@ -110,7 +111,7 @@ func TestReplaceAHostKey(t *testing.T) {
 		}
 	}
 	pasted := run(t, m, func() tea.Msg { return tea.PasteMsg{Content: "lab.example\n"} })
-	if pasted.keyForm == nil || len(attn.ran) != 1 || keyBox(pasted) != asks+" lab.example enter replace it esc cancel" {
+	if pasted.keyForm == nil || len(attn.ran) != 1 || keyBox(pasted) != asks+" lab.example"+keysThere {
 		t.Errorf("pasted: %s, %d commands ran", keyBox(pasted), len(attn.ran))
 	}
 	if at := press(t, typedIn(t, m, "lab.example"), "esc"); at.keyForm != nil || len(attn.ran) != 1 || !at.onHosts() {
@@ -146,7 +147,7 @@ func TestTheKeyFormFits(t *testing.T) {
 		shows bool
 	}{
 		{160, 40, true}, {80, 24, true}, {69, 24, true}, {68, 24, true}, {60, 24, true}, {50, 24, true}, {minWidth, 30, true},
-		{80, 16, true}, {80, 15, false}, {80, 10, false}, {50, 12, false}, {minWidth, minHeight, false}, {minWidth - 1, 40, false},
+		{80, 16, true}, {80, 15, true}, {80, 10, true}, {80, 9, false}, {50, 12, false}, {minWidth, minHeight, false}, {minWidth - 1, 40, false},
 	} {
 		at := asked
 		at.w, at.h = c.w, c.h
@@ -156,14 +157,12 @@ func TestTheKeyFormFits(t *testing.T) {
 		}
 		// The box's own cells, its lines joined, so a wrapped fingerprint is whole.
 		var joined strings.Builder
-		for line := range strings.Lines(screen) {
-			if _, in, ok := strings.Cut(line, "▌"); ok {
-				in, _, _ = strings.Cut(in, "│")
-				joined.WriteString(strings.TrimSpace(in))
-			}
+		box, _ := popupOn(screen)
+		for _, line := range box {
+			joined.WriteString(strings.Trim(line, " │"))
 		}
 		both := strings.Contains(joined.String(), wasKey) && strings.Contains(joined.String(), vmKey) &&
-			strings.Contains(screen, "replace it") && strings.Contains(joined.String(), "Type lab.example to trust")
+			strings.Contains(screen, "trust it") && strings.Contains(joined.String(), "Type lab.example to trust")
 		ran := len(attn.ran)
 		after := press(t, at, "enter")
 		if replaced := len(attn.ran) > ran; both != c.shows || replaced != c.shows || (after.keyForm == nil) != c.shows {

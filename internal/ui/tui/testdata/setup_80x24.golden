@@ -1,24 +1,24 @@
  ┌┐┼┼┌┐                                                                         
- └▌                                                                           % 
- ─▌ Set up attn                                                               ─ 
-  ▌                                                                           s 
-  ▌ Found on this machine                                                     
-  ▌ › [x] Claude Code                   signed in · 3 sessions open             
- ━▌   [x] Codex                         signed in · 1 session open            ━ 
-  ▌    ✓  OpenCode                      not signed in · connected               
- n▌    !  Antigravity                   early support                           
-  ▌       agy has never run here: run agy once                                  
-  ▌                                                                             
-  ▌ attn will                                                                   
-  ▌   [x] add its hooks to these        so it knows the moment one needs you    
-  ▌   [x] start at login                so agents come back after a restart     
-  ▌   [ ] look for new versions daily   asks GitHub, sends nothing else         
-  ▌                                                                             
-  ▌ Changes ~/.claude/settings.json, ~/.codex/hooks.json: each is backed up     
-  ▌ first, and attn uninstall takes it all out.                                 
-  ▌                                                                             
-  ▌  enter  set up   space  toggle   v  exact changes   esc  not now            
-  ▌                                                                             
-                                                                                
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+  ╭─ Set up attn ────────────────────────────────────────────────────────────╮
+  │                                                                          │
+  │  Coding agents                                                           │
+  │  › [x] Claude Code                  3 sessions open                      │
+  │    [x] Codex                        1 session open                       │
+  │     ✓  OpenCode                     connected · not signed in            │
+  │     !  Antigravity                  early support                        │
+  │        agy has never run here: run agy once                              │
+  │                                                                          │
+  │  attn                                                                    │
+  │    [x] add its hooks to these       knows the moment one needs you       │
+  │    [x] start at login               agents come back after a restart     │
+  │    [ ] look for new versions daily  asks GitHub, sends nothing else      │
+  │                                                                          │
+  │  Changes ~/.claude/settings.json, ~/.codex/hooks.json: each is backed    │
+  │  up first, and attn uninstall takes it all out.                          │
+  │                                                                          │
+  ├──────────────────────────────────────────────────────────────────────────┤
+  │   enter  set up    space  tick    v  exact changes         esc  not now  │
+  ╰──────────────────────────────────────────────────────────────────────────╯
  ────────────────────────────────────────────────────────────────────────────── 
   /  search   N  new agent   h/l  ←/→   j/k  ↓/↑              ctrl+z  show less 

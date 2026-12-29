@@ -13,13 +13,14 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/gitcommit"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/textutil"
 )
 
 // Facts are what a conversation says since the user last looked, without
-// a model: the last prompt and Claude's last words, whenever they came, and
+// a model: the first prompt, the last one and Claude's last words, whenever they came, and
 // since then its tool calls, the files they edited and commits they made
 // (from the calls' inputs), and the pull requests it linked (from Claude's
 // pr-link records). Never what a tool returned, only whether it failed. The
@@ -39,8 +40,12 @@ import (
 const (
 	// factItems caps the names a fact lists, keeping the newest.
 	factItems = 5
-	// factRunes caps the prompt's text, and Claude's words, in a fact.
-	factRunes = 1000
+	// recapRunes caps a recap's text.
+	recapRunes = 1000
+	// recapNote is what Claude Code ends each recap with, no part of what it says.
+	recapNote = "(turn off recaps in /config)"
+	// firstBytes is how far into a transcript its first prompt is looked for.
+	firstBytes = 1 << 20
 	// maxFactsReads caps the cached facts reads, one per conversation.
 	maxFactsReads = 64
 )
@@ -149,9 +154,37 @@ func (t *TranscriptReader) Facts(ctx context.Context, q node.FactsQuery) (model.
 		return out, pathless(err)
 	}
 	w.fill(&out)
+	if out.First, err = tf.firstPrompt(ctx); err != nil {
+		return out, pathless(err)
+	}
 	out.Partial = !w.passed && stopped > 0
 	t.keepFacts(q.SessionID, factsRead{file: tf.id, size: tf.size, since: q.Since, facts: out})
 	return copyFacts(out), nil
+}
+
+// firstPrompt is the conversation's first prompt but for commands alone (/clear), which
+// say nothing of what it is for; nil when it isn't within firstBytes of the beginning.
+func (tf *transcriptFile) firstPrompt(ctx context.Context) (*model.Fact, error) {
+	var first *model.Fact
+	err := tf.lines(0, false, func(start, stop int64) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		e, err := tf.entries(start, stop)
+		if err != nil {
+			return false, err
+		}
+		if i := slices.IndexFunc(e.records, func(r model.Record) bool { return r.Kind == model.RecordPrompt && !bareCommand(r.Text) }); i >= 0 {
+			first = harness.PromptFact(e.records[i].Text, e.records[i].At)
+		}
+		return first == nil && stop < firstBytes, nil
+	})
+	return first, err
+}
+
+// bareCommand reports whether a prompt is a slash command with nothing after it.
+func bareCommand(s string) bool {
+	return strings.HasPrefix(s, "/") && len(strings.Fields(s)) == 1
 }
 
 // keptFacts returns a copy of the cached facts of sessionID if they were
@@ -178,17 +211,11 @@ func (t *TranscriptReader) keepFacts(sessionID string, r factsRead) {
 // copyFacts deep-copies f: cached facts are returned again to callers that
 // may modify them.
 func copyFacts(f model.Facts) model.Facts {
-	if f.Prompt != nil {
-		p := *f.Prompt
-		f.Prompt = &p
-	}
-	if f.Words != nil {
-		w := *f.Words
-		f.Words = &w
-	}
-	if f.Recap != nil {
-		r := *f.Recap
-		f.Recap = &r
+	for _, said := range []**model.Fact{&f.First, &f.Prompt, &f.Words, &f.Recap} {
+		if *said != nil {
+			c := **said
+			*said = &c
+		}
 	}
 	for _, fact := range []*model.Fact{&f.ToolCalls, &f.Files, &f.Commits} {
 		fact.Items = slices.Clone(fact.Items)
@@ -289,9 +316,29 @@ func (w *factWalk) line(tf *transcriptFile, start, stop int64) error {
 				return err
 			}
 		}
+		if r.Kind == model.RecordText && w.words == nil {
+			text, err := wholeText(tf, start, stop, i, r)
+			if err != nil {
+				return err
+			}
+			w.words = harness.WordsFact(text, r.At)
+		}
 		w.record(r, e.callIDs[i], commands)
 	}
 	return nil
+}
+
+// wholeText is the text of r, the line [start, stop)'s record i, which itself
+// may hold only how it begins.
+func wholeText(tf *transcriptFile, start, stop int64, i int, r model.Record) (string, error) {
+	if !r.Cut {
+		return r.Text, nil
+	}
+	e, _, err := tf.whole(start, stop)
+	if err != nil || i >= len(e.whole) {
+		return r.Text, err
+	}
+	return e.whole[i].Text, nil
 }
 
 // record takes in r, read walking back, with its tool call's id; commands
@@ -300,11 +347,8 @@ func (w *factWalk) record(r model.Record, callID string, commands map[string]str
 	if !r.At.IsZero() && r.At.Before(w.since) {
 		w.passed = true
 	}
-	switch {
-	case r.Kind == model.RecordPrompt && w.prompt == nil:
-		w.prompt = &model.Fact{Text: cutRunes(r.Text, factRunes), At: r.At, From: model.FromTranscript}
-	case r.Kind == model.RecordText && w.words == nil:
-		w.words = &model.Fact{Text: cutRunes(r.Text, factRunes), At: r.At, From: model.FromTranscript}
+	if r.Kind == model.RecordPrompt && w.prompt == nil {
+		w.prompt = harness.PromptFact(r.Text, r.At)
 	}
 	if w.passed || r.Kind != model.RecordTool {
 		return
@@ -360,7 +404,7 @@ func (w *factWalk) recapped(line []byte) {
 	if json.Unmarshal(line, &r) != nil || r.Type != "system" || r.Subtype != "away_summary" {
 		return
 	}
-	if text, _ := textutil.Text(r.Content, factRunes); text != "" {
+	if text, _ := textutil.Text(strings.TrimSuffix(strings.TrimSpace(r.Content), recapNote), recapRunes); text != "" {
 		w.recap = &model.Fact{Text: text, At: parseTime(r.Timestamp), From: model.FromRecap}
 	}
 }

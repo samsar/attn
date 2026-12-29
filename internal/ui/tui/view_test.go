@@ -277,7 +277,7 @@ func TestPathRule(t *testing.T) {
 		}
 	}
 
-	short, _ := tabsModel(t, 120, 23, "d")
+	short, _ := tabsModel(t, 120, 23, "t")
 	if lines := strings.Split(stripped(short), "\n"); strings.Contains(stripped(short), "─") || !strings.HasPrefix(lines[appBarRows], "  board  ›  agent   ") {
 		t.Errorf("under 24 rows:\n%s", stripped(short))
 	}

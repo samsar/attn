@@ -161,7 +161,7 @@ func TestPaletteOffersFromTheBoard(t *testing.T) {
 	if slices.ContainsFunc(items, func(s string) bool { return strings.HasPrefix(s, "view Board") || strings.Contains(s, "Mark") }) {
 		t.Errorf("the board, or marking read, offered: %q", items)
 	}
-	if s := words(m); !strings.Contains(s, "actions act on “M5 weekly digest”") || !strings.Contains(s, "views, actions, agents, themes, settings") {
+	if s := words(m); !strings.Contains(s, " on “M5 weekly digest” ") || !strings.Contains(s, "views, actions, agents, themes, settings") {
 		t.Errorf("the palette says:\n%s", s)
 	}
 }
@@ -430,7 +430,7 @@ func TestPaletteActionsStayOnTheirAgent(t *testing.T) {
 	if got := offered(m); !slices.Contains(got, "view Transcript (it left the board)") || !slices.Contains(got, "action Go to its iTerm2 tab ↗ (it left the board)") {
 		t.Errorf("offered %q", got)
 	}
-	if note := m.paletteNote(); note != "actions act on “M5 weekly digest”, which left the board" {
+	if note := m.paletteNote(); note != "“M5 weekly digest” left the board" {
 		t.Errorf("note %q", note)
 	}
 	m, cmd := pressCmd(t, m, "enter")
@@ -618,8 +618,8 @@ func TestPaletteFindsWhatWasSaid(t *testing.T) {
 	if got := paletteRows(m); !slices.Equal(got, want) {
 		t.Fatalf("rows %q, want %q", got, want)
 	}
-	if !strings.Contains(ansi.Strip(m.paletteBox()), "curio · the protos h…") {
-		t.Errorf("the line said isn't shown:\n%s", ansi.Strip(m.paletteBox()))
+	if at := press(t, m, "down", "down", "down"); !strings.Contains(wordsIn(at.paletteBox()), " curio · … archived · ended said: the protos have no field for it ") {
+		t.Errorf("the line said isn't shown:\n%s", ansi.Strip(at.paletteBox()))
 	}
 	at := switchBy(t, m, "down", "down", "down", "enter")
 	if a, _ := at.openAgentNow(); a.ID != "a-00000000000d" || at.open.tab != tabOverview {
@@ -886,7 +886,7 @@ func TestPaletteOnADaemonWithoutSettings(t *testing.T) {
 		t.Errorf("on a theme, the note %q", note)
 	}
 	m = press(t, m, "esc", ":")
-	if note := m.paletteNote(); note != "actions act on “M5 weekly digest”" {
+	if note := m.paletteNote(); note != "" {
 		t.Errorf("before typing, on an action, the note %q", note)
 	}
 	if note := press(t, m, "up").paletteNote(); note != olderDaemon {
@@ -1113,7 +1113,7 @@ func TestPaletteNeverCountsNone(t *testing.T) {
 	for h := 6; h <= 60; h++ {
 		m := press(t, boardModel(t, cardFixture(t), 80, h), ":")
 		for range rowLines(m.command.lines) {
-			box := ansi.Strip(strings.Join(m.paletteRows(maxPaletteWidth), "\n"))
+			box := ansi.Strip(strings.Join(m.paletteRows(m.kit(popMid, 0)), "\n"))
 			if strings.Contains(box, " 0 more") || !strings.Contains(box, "›") {
 				t.Fatalf("80x%d, on line %d: a count of none, or no row selected, in %d lines", h, m.command.row, strings.Count(box, "\n")+1)
 			}
@@ -1131,20 +1131,14 @@ func TestPaletteNeverCountsNone(t *testing.T) {
 func paletteOnScreen(m Model) (words, top, bottom int, ok bool) {
 	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
 	for y, l := range lines {
-		before, _, found := strings.Cut(l, "▌ : ")
-		if !found {
-			continue
+		switch {
+		case strings.Contains(l, "╭─ Commands "):
+			top, ok = y, true
+		case ok && words == 0 && strings.Contains(l, "│   : "):
+			words = y
+		case ok && words > 0 && strings.Contains(l, "╰"+strings.Repeat("─", m.popWidth(popMid)-2)+"╯"):
+			return words, top, y, true
 		}
-		x := ansi.StringWidth(before)
-		bar := func(y int) bool { return y >= 0 && y < len(lines) && ansi.Cut(lines[y], x, x+1) == "▌" }
-		top, bottom = y, y
-		for bar(top - 1) {
-			top--
-		}
-		for bar(bottom + 1) {
-			bottom++
-		}
-		return y, top, bottom, true
 	}
 	return 0, 0, 0, false
 }
@@ -1186,7 +1180,7 @@ func TestPaletteKeepsItsSize(t *testing.T) {
 		w, h := size[0], size[1]
 		first := board(t, w, h)
 		wantWords, wantTop, wantBottom, _ := paletteOnScreen(first)
-		if height := wantBottom - wantTop + 1; height != first.paletteRoom()+paletteChrome {
+		if height := wantBottom - wantTop + 1; height != lipgloss.Height(first.paletteBox()) {
 			t.Fatalf("%dx%d: the box %d rows tall, its room %d", w, h, height, first.paletteRoom())
 		}
 		for _, s := range states {
@@ -1215,7 +1209,7 @@ func TestPaletteKeepsItsSize(t *testing.T) {
 		want, _, _, _ := paletteOnScreen(m)
 		for _, typed := range []string{"", "a", "ingest", "zzz"} {
 			m := typePalette(t, m, typed)
-			if words, _, _, _ := paletteOnScreen(m); words != want || lipgloss.Height(m.paletteBox()) != m.paletteRoom()+paletteChrome {
+			if words, _, _, _ := paletteOnScreen(m); words != want || lipgloss.Height(m.paletteBox()) != lipgloss.Height(board(t, 80, h).paletteBox()) {
 				t.Errorf("80x%d, %q typed: the words on row %d, not %d, the box %d rows tall, its room %d", h, typed, words, want, lipgloss.Height(m.paletteBox()), m.paletteRoom())
 			}
 		}

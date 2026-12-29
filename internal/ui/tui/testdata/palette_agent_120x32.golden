@@ -1,32 +1,32 @@
  ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── board › agent  token refresh, safely ────────────────────────────────────────────────────────────────────────────── 
-                  ▌                                                                                    board    ?  keys 
-                  ▌ :   views, actions, agents, themes, settings      ↑ ↓  move   ⏎  run   esc  close 
-  1 Overview   2 T▌                                                                                                     
-                  ▌   ACTIONS                                                                                           
- ◆ needs you · app▌ › action    Go to its Ghostty tab ↗                                            ⏎  tate 32m · age 2d 
- token refresh, sa▌   action    Shell beside the board                                             s                    
- atlas · Ghostty t▌   action    Park                                                               p                    
-                  ▌   action    Waiting on…                                                        w                    
- NEEDS YOU        ▌   action    Done                                                               D                    
- ▌ approve Bash: g▌   action    Drop  asks first                                                   X                    
- ▌ answer it in it▌   action    Edit card                                                          e                    
-                  ▌   action    Move into attn  its tab gets its shell back                                             
- CARD  version 1  ▌   action    New agent                                                                               
- goal            R▌   action    Add a host                                                            script · 40m ago  
-                 t▌   action    Chief of staff                                                        script · 15m ago  
-                 y▌   action    New chief desk  a new conversation, as attn chief --new                                 
- done when       C▌   action    Show less  show the least                                     ctrl+z  .…  · transcript  
-                 p▌ ▼ 37 more                                                                         d…  · transcript  
- where it stands –▌                                                                                   ink               
- next step       –▌ actions act on “token refresh, safely”                                                              
- needs from you  –▌                                                                                                     
- decisions       –                                                                                                      
- links           –                                                                                                      
-                                                                                                                        
- WHERE                                                       PROCESS                                                    
- folder       /Users/test/projects/atlas                     pid          4002 · up 3h                                  
- ▼ 7 more lines · j or ↓ scrolls down                                                                                   
+                      ╭─ Commands ────────────────────────────────── on “token refresh, safely” ─╮  he board    ?  keys 
+                      │                                                                          │
+  1 Overview   2 Tra  │   :   views, actions, agents, themes, settings                           │                      
+                      │                                                                          │                      
+  goal       Refresh  │  ACTIONS                                                                 │                      
+  state      ◆ needs  │  › Go to its Ghostty tab ↗                                           ⏎   │                      
+                      │    Shell beside the board                                            s   │                      
+  approve  ▌ Bash: g  │    Park                                                              p   │                      
+           ▌ ⏎ goes   │    Waiting on…                                                       w   │                      
+                      │    Done                                                              D   │                      
+  you      ▌ the rac  │    Drop  asks first                                                  X   │             40m ago  
+                      │    Edit card                                                         e   │                      
+  claude   ▌ It pass  │    Move into attn  its tab gets its shell back                           │             15m ago  
+                      │    New agent                                                             │                      
+                      │    Add a host                                                            │                      
+                      │    Chief of staff                                                        │                      
+                      │    New chief desk  a new conversation, as attn chief --new               │                      
+                      │    Show less  show the least                                    ctrl+z   │                      
+                      │    ▼ 37 more                                                             │                      
+                      │                                                                          │                      
+                      │                                                                          │                      
+ ╭─ Runtime ────────  │                                                                          │  ──────────────────╮ 
+ │ model     opus-5-  ├──────────────────────────────────────────────────────────────────────────┤  h                 │ 
+ │ context   ━━━━━━━  │   enter  run    ↑↓  move                                     esc  close  │  core              │ 
+ │ harness   Claude   ╰──────────────────────────────────────────────────────────────────────────╯  processes         │ 
+ │ chat      2 of 2 · 00000000           started   2d ago                                                             │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
   ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park           ctrl+z  show less 

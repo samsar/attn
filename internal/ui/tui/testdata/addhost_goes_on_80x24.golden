@@ -1,21 +1,21 @@
  ┌┐┼┼┌┐                                       chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
  ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────── 
-  ▌                                                                             
- ╭▌ Add a host  a new machine, with attn put on it                            ╮ 
- │▌                                                                           │ 
- │▌ name         sb9                                                          │ 
- │▌                                                                           │ 
- │▌ machine      ‹ a new one at exe ›                                         │ 
- │▌ standalone   ◻ billed by the second while it runs, not for CPU and        │ 
- │▌                memory while paused; your plan must allow it               │ 
- │▌ hooks        ◼ attn's hooks in Claude's settings there, so each turn      │ 
- │▌                reaches the board at once                                  │ 
- │▌                                                                           │ 
- │▌ exe's sb9-0a1b2c, which attn made before, goes on: nothing new is made    │ 
- │▌                                                                           │ 
- │▌  enter  add   tab  next   space  toggle   esc  close                      │ 
- │▌                                                                           │ 
+                                                                                
+  ╭─ Add a host ─────────────────────────────────────────────────────────────╮
+  │                                                                          │
+  │  › name          sb9                                                     │
+  │    machine       new at exe   one you reach by ssh                       │
+  │                  made before, so nothing to choose                       │
+  │    hooks         [x] each turn reaches the board at once                 │
+  │                                                                          │
+  │  exe's sb9-0a1b2c, which attn made before, goes on: nothing new is       │
+  │  made.                                                                   │
+  │                                                                          │
+  ├──────────────────────────────────────────────────────────────────────────┤
+  │   enter  add host    tab  next field                        esc  cancel  │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+ │                                                                            │ 
  │                                                                            │ 
  │                                                                            │ 
  │                                                                            │ 

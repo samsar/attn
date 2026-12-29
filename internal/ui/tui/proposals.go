@@ -265,9 +265,9 @@ func (m Model) proposalLines(a model.Agent, w int) []string {
 	case len(mine) == 0 && m.proposals.err == "":
 		return nil
 	case len(mine) == 0:
-		return []string{m.sectionTitle("PROPOSALS"), faint.Render(ansi.Truncate("the chief's proposals can't be read: "+m.proposals.err, w, "…"))}
+		return []string{faint.Render(ansi.Truncate("the chief's proposals can't be read: "+m.proposals.err, w, "…"))}
 	}
-	lines := []string{m.sectionTitle("PROPOSALS")}
+	var lines []string
 	for i, p := range mine {
 		lines = append(lines, m.proposalBlock(p, a.Harness, w, i == 0)...)
 	}

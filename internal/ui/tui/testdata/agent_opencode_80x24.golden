@@ -5,20 +5,20 @@
 
   1 Overview   2 Transcript   3 Conversations   4 Events   5 Background         
                                                                                 
- ◆ needs you · question                              in this state 14m · age 2d 
- M5 weekly digest  OpenCode's                                                   
- proj-1 · iTerm2 ttys001 · opencode/fake-model · ctx ━━━━ 63% · 1.2M tokens · … 
+  state      ◆ needs you · question · 14m                                       
                                                                                 
- NEEDS YOU                                                                      
- ▌ it asks you a question (input needed)                                        
- ▌ answer it in its session: ⏎ goes to its iTerm2 tab ↗                         
+  asks you ▌ it has a question (input needed)                                   
+           ▌ ⏎ goes to its iTerm2 tab ↗                                         
                                                                                 
- CARD                                                                           
- nothing written yet · e writes it                                              
+  you      ▌ fix the parser, then the lexer                            20m ago  
                                                                                 
- SINCE YOU LOOKED  you haven't looked yet                                       
- your prompt     fix the parser, then the lexer  · transcript · 20m ago         
- its words       The parser passes; on to the lexer.  · transcript · 5m ago     
- ▼ 23 more lines · j or ↓ scrolls down                                          
+  opencode ▌ The parser passes; on to the lexer.                        5m ago  
+                                                                                
+  running  ▌ ● fake background task  subagent · 10m                             
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────╮ 
+ │ model     opencode/fake-model        folder    …ers/test/projects/proj-1   │ 
+ │ context   ━━━━━━━━ 63% of 200k       terminal  iTerm2 ttys001 · tab 2 o…   │ 
+ │ its TUI   901 · 3% · 230 MB          host      this machine                │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────── 
   ⏎  go to its iTerm2 tab ↗   esc  board ←   e  edit card     ctrl+z  show less 

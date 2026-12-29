@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/gitcommit"
+	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/textutil"
@@ -46,16 +47,20 @@ const (
 	// caps the messages one page or follow goes through.
 	messageBatch = 64
 	scanMessages = 4096
-	// factItems caps the (newest) names a fact lists; factRunes caps the
-	// prompt's and the reply's text.
+	// factItems caps the (newest) names a fact lists.
 	factItems = 5
-	factRunes = 1000
+	// wordsChars is how much of a reply is read, whose last paragraph counts.
+	wordsChars = 64 << 10
 	// maxFactsReads caps the cached facts reads, one per session.
 	maxFactsReads = 64
 )
 
 // The statements that read a session's facts and work.
 const (
+	// queryFirstPrompt is a session's oldest non-blank prompt, and when.
+	queryFirstPrompt = `SELECT substr(json_extract(data, '$.text'), 1, ?), time_created FROM session_message
+		WHERE session_id = ? AND type = 'user' AND trim(coalesce(json_extract(data, '$.text'), '')) <> ''
+		ORDER BY seq LIMIT 1`
 	// queryLastPrompt is a session's newest non-blank prompt, and when.
 	queryLastPrompt = `SELECT substr(json_extract(data, '$.text'), 1, ?), time_created FROM session_message
 		WHERE session_id = ? AND type = 'user' AND trim(coalesce(json_extract(data, '$.text'), '')) <> ''
@@ -181,7 +186,7 @@ const (
 var statements = []string{
 	queryColumns, querySessions, queryUnder, queryUsage, queryFailures,
 	queryEnds, queryAfter, queryBefore, queryUpdated, queryParts,
-	queryLastPrompt, queryLastWords, queryCalls, queryFiles, queryLabels,
+	queryFirstPrompt, queryLastPrompt, queryLastWords, queryCalls, queryFiles, queryLabels,
 }
 
 // splitTwins maps each statement that reads responses' parts to the one a
@@ -992,7 +997,7 @@ func (a *Adapter) keepFacts(session string, r factsRead) {
 // copyFacts deep-copies f, since cached facts go to callers that may
 // change them.
 func copyFacts(f model.Facts) model.Facts {
-	for _, p := range []**model.Fact{&f.Prompt, &f.Words} {
+	for _, p := range []**model.Fact{&f.First, &f.Prompt, &f.Words} {
 		if *p != nil {
 			c := **p
 			*p = &c
@@ -1005,9 +1010,9 @@ func copyFacts(f model.Facts) model.Facts {
 }
 
 func (l *look) facts(since time.Time, out *model.Facts) error {
-	said := func(q string) (*model.Fact, error) {
+	said := func(q string, chars int, of func(string, time.Time) *model.Fact) (*model.Fact, error) {
 		var fact *model.Fact
-		err := l.r.each(l.ctx, l.tx, q, []any{textChars, l.id}, func(rows *sql.Rows) error {
+		err := l.r.each(l.ctx, l.tx, q, []any{chars, l.id}, func(rows *sql.Rows) error {
 			var (
 				text string
 				at   int64
@@ -1015,18 +1020,21 @@ func (l *look) facts(since time.Time, out *model.Facts) error {
 			if err := rows.Scan(&text, &at); err != nil {
 				return err
 			}
-			if words, _ := textutil.Text(text, recordRunes); words != "" {
-				fact = &model.Fact{Text: cutRunes(words, factRunes), At: time.UnixMilli(at), From: model.FromTranscript}
+			if f := of(text, time.UnixMilli(at)); f.Text != "" {
+				fact = f
 			}
 			return nil
 		})
 		return fact, err
 	}
 	var err error
-	if out.Prompt, err = said(queryLastPrompt); err != nil {
+	if out.First, err = said(queryFirstPrompt, textChars, harness.PromptFact); err != nil {
 		return err
 	}
-	if out.Words, err = said(l.stmt(queryLastWords)); err != nil {
+	if out.Prompt, err = said(queryLastPrompt, textChars, harness.PromptFact); err != nil {
+		return err
+	}
+	if out.Words, err = said(l.stmt(queryLastWords), wordsChars, harness.WordsFact); err != nil {
 		return err
 	}
 	ms := since.UnixMilli()

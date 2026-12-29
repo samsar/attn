@@ -52,6 +52,9 @@ func TestFactsOfTheFixtures(t *testing.T) {
 			s := newShelf(t)
 			s.put(convA, fixture(t, tt.name))
 			got := s.facts(convA, tt.since)
+			if got.First == nil || got.Prompt != nil && got.First.At.After(got.Prompt.At) {
+				t.Errorf("first prompt %+v, prompt %+v", got.First, got.Prompt)
+			}
 			if got.Prompt == nil || !strings.HasPrefix(got.Prompt.Text, tt.prompt) {
 				t.Errorf("prompt %+v", got.Prompt)
 			}
@@ -65,6 +68,21 @@ func TestFactsOfTheFixtures(t *testing.T) {
 	}
 	if got := newShelf(t).facts(convA, time.Time{}); !got.Missing {
 		t.Errorf("without a transcript: %+v", got)
+	}
+}
+
+// The first prompt stands beside the last, and an answer longer than a fact holds
+// is cut and keeps its last paragraph.
+func TestFactsOfALongAnswer(t *testing.T) {
+	s := newShelf(t)
+	s.put(convA, stepLine(0, linePrompt, "DONE", "go")+stepLine(1, lineReply, "DONE", "first")+stepLine(2, linePrompt, "DONE", "go on")+
+		stepLine(3, lineReply, "DONE", strings.Repeat("what I did ", 800)+"\n\nShall I push it?"))
+	got := s.facts(convA, time.Time{})
+	if got.First == nil || got.First.Text != "go" || got.Prompt == nil || got.Prompt.Text != "go on" {
+		t.Errorf("first %+v, prompt %+v", got.First, got.Prompt)
+	}
+	if w := got.Words; w == nil || !w.Cut || w.End != "Shall I push it?" || strings.Contains(w.Text, "push") {
+		t.Errorf("words %+v", w)
 	}
 }
 

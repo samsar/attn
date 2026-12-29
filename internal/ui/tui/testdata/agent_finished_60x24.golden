@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└   claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── board › agent  token refresh, safely ────────────────── 
+                      agent 2 of 12 on the board    ?  keys 
+
+  1 Overview   2   3   4   5                                
+                                                            
+  began as   accept a trailing comma everywhere a list can  
+             end                                            
+  state      ◆ needs you · turn done · 32m                  
+                                                            
+  asks you ▌ Want me to do either of these next, or open    
+           ▌ the pull request as it is?                     
+  you      ▌ run everything, fuzz it for a bit, and tell m… 
+  claude   ▌ Done                                           
+           ▌ … 17 more lines in 2 Transcript                
+  running  ▌ … 2 in 5 Background                            
+ ╭─ Runtime ──────────────────────────────────────────────╮ 
+ │ model     opus-5-5                                     │ 
+ │ context   ━━━━━━━━ 41% of 1M                           │ 
+ │ folder    /Users/test/projects/atlas                   │ 
+ ╰────────────────────────────────────────────────────────╯ 
+ ────────────────────────────────────────────────────────── 
+  esc  board ←                            ctrl+z  show less 

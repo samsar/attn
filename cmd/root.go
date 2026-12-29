@@ -20,6 +20,7 @@ import (
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/procutil"
+	"github.com/samsar/attn/internal/setup"
 	"github.com/samsar/attn/internal/ui/tui"
 	"github.com/samsar/attn/internal/version"
 )
@@ -177,7 +178,11 @@ func openBoard(ctx context.Context, d deps, setUp bool, at tui.Place) error {
 		return err
 	}
 	here, focus := d.boardHere(h, self.Path)
-	err = d.runTUI(ctx, c, tui.Options{Outdated: outdated, Here: here, Focus: focus, Attn: d.attnRunner(self, selfErr), Setup: boardSetup{d}, SetUp: setUp, Reopens: selfErr == nil, At: at})
+	answers, _ := setup.Read(h) // one that can't be read is begun anew
+	err = d.runTUI(ctx, c, tui.Options{Outdated: outdated, Here: here, Focus: focus, Attn: d.attnRunner(self, selfErr), Setup: boardSetup{d}, SetUp: setUp, Reopens: selfErr == nil, At: at,
+		Started: tui.Start(answers.Started), KeepStart: func(at tui.Start) error {
+			return setup.Change(h, func(a *setup.Answers) { a.Started = setup.Started(at) })
+		}})
 	again, ok := errors.AsType[*tui.ReopenError](err)
 	if !ok {
 		return err

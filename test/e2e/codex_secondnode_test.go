@@ -400,7 +400,7 @@ func TestCodexEndsOnASecondNode(t *testing.T) {
 	board := runOn(t, exec.Command(b.bin), withTerm(b.env, "xterm-256color"), cvt.NewSafeEmulator(200, 40))
 	board.waitFor(t, "it on the board", showsAll("e2e second task"))
 	board.send(t, "X")
-	board.waitFor(t, "the question", showsAll("“e2e second task” has 1 other session running"))
+	board.waitFor(t, "the question", showsAll("Drop “e2e second task”?", "It has 1 other session running."))
 	board.send(t, "e")
 	board.waitFor(t, "it ending", showsAll("“e2e second task” → dropped; attn is ending its")) // the toast's first line
 	waitUntil(t, "its first ctrl+c", func() bool { return len(ocLines[int](t, b.home, codexPresses)) > before })

@@ -32,7 +32,7 @@ func plugged(hh *model.HostHarness) { hh.Hooks = true }
 func noModel(hh *model.HostHarness) { hh.SignedIn = new(false) }
 
 // boxPicker is the picker at w×h on box, whose node says also of its
-// harnesses beside Claude, OpenCode on here, tab pressed once.
+// harnesses beside Claude, OpenCode on here, box the next host picked.
 func boxPicker(t *testing.T, w, h int, also ...model.HostHarness) (Model, *fakeAPI) {
 	t.Helper()
 	f := withOpenCode(cardFixture(t), "2.5.1", "2.5.0")
@@ -45,17 +45,17 @@ func boxPicker(t *testing.T, w, h int, also ...model.HostHarness) (Model, *fakeA
 	m = run(t, m, m.fetchCmd())
 	m.homeDir = pickerHome
 	m, cmd := pressCmd(t, m, "N")
-	return press(t, settle(t, m, cmd), "tab"), api
+	return nextHost(t, settle(t, m, cmd)), api
 }
 
-// On a host that has OpenCode, shift+tab picks it, the picker saying before
+// On a host that has OpenCode, → on agent picks it, the picker saying before
 // you press Enter that attn's plugin goes in, where it isn't in it, and that
 // its running server is replaced, as here; Enter starts it there, asking for
 // the plugin only where it is lacking. A host that lacks it names it all the
 // same, and Enter says how it gets there; one whose node runs Claude alone
 // offers no other.
 func TestNewAgentOpenCodeOnAHost(t *testing.T) {
-	const puts = "puts attn's plugin in OpenCode on box, which attn host remove takes out"
+	const puts = "Puts attn's plugin in OpenCode on box, which attn host remove takes out"
 	older := func(hh *model.HostHarness) { hh.ServerVersion = "2.6.6" }
 	for _, c := range []struct {
 		name     string
@@ -66,16 +66,16 @@ func TestNewAgentOpenCodeOnAHost(t *testing.T) {
 		replaces bool
 	}{
 		{"no plugin yet", openCodeThere(), []string{puts}, "replaces", true, false},
-		{"the plugin in it", openCodeThere(plugged), nil, puts, false, false},
+		{"the plugin in it", openCodeThere(plugged), []string{" Starts OpenCode on box. "}, puts, false, false},
 		{"another version's server", openCodeThere(plugged, older), []string{"OpenCode 2.6.7 replaces its running server, 2.6.6, for every session"}, puts, false, true},
 	} {
 		m, api := boxPicker(t, 120, 32, c.hh)
-		if m.picker.host != "box" || m.picker.harness != model.HarnessClaude || strings.Contains(ansi.Strip(m.View().Content), puts) {
+		if m.picker.host != "box" || m.picker.harness != model.HarnessClaude || strings.Contains(pickerWords(m), puts) {
 			t.Fatalf("%s: on box, on %q:\n%s", c.name, m.picker.harness, ansi.Strip(m.View().Content))
 		}
-		m = press(t, m, "shift+tab")
-		plain := ansi.Strip(m.View().Content)
-		for _, says := range append(c.says, "New agent on box  OpenCode in attn's tmux, opened here") {
+		m = nextHarness(t, m)
+		plain := pickerWords(m)
+		for _, says := range c.says {
 			if !strings.Contains(plain, says) {
 				t.Errorf("%s: no %q in\n%s", c.name, says, plain)
 			}
@@ -94,22 +94,22 @@ func TestNewAgentOpenCodeOnAHost(t *testing.T) {
 	}
 
 	m, api := boxPicker(t, 120, 32, openCodeThere(missing))
-	m, cmd := pressCmd(t, press(t, m, "shift+tab"), "enter")
+	m, cmd := pressCmd(t, nextHarness(t, m), "enter")
 	if cmd != nil || m.picker == nil || m.picker.note != "OpenCode isn't on box's login PATH: install it there (https://opencode.ai)" || len(api.starts) != 0 {
 		t.Errorf("Enter where it is missing: %+v, started %+v", m.picker, api.starts)
 	}
-	if m = press(t, m, "shift+tab"); m.picker.note != "" || m.picker.harness != model.HarnessClaude {
-		t.Errorf("shift+tab after: on %q, saying %q", m.picker.harness, m.picker.note)
+	if m = nextHarness(t, m); m.picker.note != "" || m.picker.harness != model.HarnessClaude {
+		t.Errorf("the next after: on %q, saying %q", m.picker.harness, m.picker.note)
 	}
-	// tab to a host that lacks the harness picked goes back to one it has.
-	m = press(t, press(t, press(t, m, "tab"), "shift+tab"), "tab")
+	// A host that lacks the harness picked goes back to one it has.
+	m = nextHost(t, nextHarness(t, nextHost(t, m)))
 	if m.picker.host != "box" || m.picker.harness != model.HarnessClaude {
-		t.Errorf("tab with OpenCode picked here: %q on %s", m.picker.harness, m.picker.host)
+		t.Errorf("box with OpenCode picked here: %q on %s", m.picker.harness, m.picker.host)
 	}
 
 	m, _ = boxPicker(t, 120, 32)
-	if again := press(t, m, "shift+tab"); again.picker.harness != model.HarnessClaude || strings.Contains(ansi.Strip(m.View().Content), "shift+tab") {
-		t.Errorf("a node that runs Claude alone: on %q\n%s", again.picker.harness, ansi.Strip(m.View().Content))
+	if again := press(t, m, "tab"); again.picker.at != atFolder || again.picker.harness != model.HarnessClaude || strings.Contains(pickerWords(m), "OpenCode") {
+		t.Errorf("a node that runs Claude alone: on %q\n%s", again.picker.harness, pickerWords(m))
 	}
 }
 
@@ -119,11 +119,11 @@ func TestNewAgentOpenCodeOnAHost(t *testing.T) {
 func TestNewAgentHooksWaitForYou(t *testing.T) {
 	const says = "attn's plugin in it waits for you: turn it on in OpenCode"
 	m, api := boxPicker(t, 120, 32, openCodeThere(func(hh *model.HostHarness) { hh.HooksWaiting = "turn it on in OpenCode" }))
-	if strings.Contains(ansi.Strip(m.View().Content), says) {
-		t.Errorf("on Claude:\n%s", ansi.Strip(m.View().Content))
+	if strings.Contains(pickerWords(m), says) {
+		t.Errorf("on Claude:\n%s", pickerWords(m))
 	}
-	m = press(t, m, "shift+tab")
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, says) || strings.Contains(plain, "puts attn's plugin") {
+	m = nextHarness(t, m)
+	if plain := pickerWords(m); !strings.Contains(plain, says) || strings.Contains(plain, "Puts attn's plugin") {
 		t.Errorf("on box:\n%s", plain)
 	}
 	m, cmd := pressCmd(t, m, "enter")
@@ -134,11 +134,11 @@ func TestNewAgentHooksWaitForYou(t *testing.T) {
 	m, _ = boxPicker(t, 120, 32, openCodeThere(plugged))
 	i := slices.IndexFunc(m.status.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == model.HarnessOpenCode })
 	m.status.Harnesses[i].Hooks.Waiting = "turn it on in OpenCode"
-	m = press(t, press(t, m, "shift+tab"), "tab")
+	m = nextHarness(t, m)
 	for m.picker.host != model.HostLocal {
-		m = press(t, m, "tab")
+		m = nextHost(t, m)
 	}
-	if plain := ansi.Strip(m.View().Content); m.picker.harness != model.HarnessOpenCode || !strings.Contains(plain, says) {
+	if plain := pickerWords(m); m.picker.harness != model.HarnessOpenCode || !strings.Contains(plain, says) {
 		t.Errorf("on this machine, on %q:\n%s", m.picker.harness, plain)
 	}
 }
@@ -149,9 +149,9 @@ func TestNewAgentOpenCodeOnAHostGolden(t *testing.T) {
 	for _, size := range [][2]int{{120, 32}, {80, 24}} {
 		at := func(state string) string { return fmt.Sprintf("new_agent_host_%s_%dx%d", state, size[0], size[1]) }
 		m, _ := boxPicker(t, size[0], size[1], openCodeThere())
-		golden(t, at("opencode"), press(t, m, "shift+tab"))
+		golden(t, at("opencode"), nextHarness(t, m))
 		m, _ = boxPicker(t, size[0], size[1], openCodeThere(missing))
-		golden(t, at("no_opencode"), press(t, press(t, m, "shift+tab"), "enter"))
+		golden(t, at("no_opencode"), press(t, nextHarness(t, m), "enter"))
 		m, _ = boxPicker(t, size[0], size[1])
 		golden(t, at("claude_alone"), m)
 	}
@@ -199,7 +199,7 @@ func connectedBack(t *testing.T, m Model, then signInFor, had *model.HostAccount
 // says so.
 func TestPickerConnectsAnAccount(t *testing.T) {
 	m, _, here := freshWith(t, 120, 32, new(true), openCodeThere())
-	picker := func(m Model) Model { return press(t, pickerOnFresh(t, m), "shift+tab") }
+	picker := func(m Model) Model { return nextHarness(t, pickerOnFresh(t, m)) }
 	if starting, cmd := pressCmd(t, picker(m), "enter"); starting.picker != nil || cmd == nil || len(here.signIns) != 0 {
 		t.Fatalf("no account: picker %+v, %d sign-ins", starting.picker, len(here.signIns))
 	}
@@ -347,6 +347,7 @@ func TestAddHostNamesEachHarnesssHooks(t *testing.T) {
 			m.status.Harnesses = append(m.status.Harnesses, model.HarnessStatus{ID: id})
 		}
 		m, _ = pressCmd(t, m, "A")
+		m = press(t, m, "shift+tab") // to the hooks' row, whose words are in the note
 		if !strings.Contains(formWords(m), tt.want) {
 			t.Errorf("with %q on, no %q in:\n%s", tt.on, tt.want, formWords(m))
 		}

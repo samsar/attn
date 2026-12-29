@@ -158,7 +158,7 @@ func TestBoardSaysWhoIsBehind(t *testing.T) {
 	f.Board.Columns[0].Rows[0].Restart = &model.Restart{Operation: "o-1", State: model.OperationSaving, Save: true, Version: "2.1.301", Waits: "its save to end"}
 	m, _ := openModel(t, f, 120, 60, 0, 0)
 	view := plain(m.View().Content)
-	for _, want := range []string{"harness      Claude Code 2.1.300 · 2.1.301 installed", "restart      on Claude 2.1.301: saving first, waits for its save to end"} {
+	for _, want := range []string{"harness   Claude 2.1.300 → 2.1.301", "restart   on Claude 2.1.301: saving first, waits for its save to end"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the agent's view lacks %q:\n%s", want, view)
 		}

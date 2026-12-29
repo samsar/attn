@@ -347,7 +347,7 @@ func TestSignInRefused(t *testing.T) {
 }
 
 // pickerOnFresh is m's board with the picker opened there, switched to fresh
-// by tab, and a folder of fresh's typed.
+// on its where, and a folder of fresh's typed.
 func pickerOnFresh(t *testing.T, m Model) Model {
 	t.Helper()
 	m = switchBy(t, press(t, m, "esc"), "N")
@@ -355,9 +355,9 @@ func pickerOnFresh(t *testing.T, m Model) Model {
 		if m.picker.host == "fresh" {
 			return typedIn(t, m, "~/keep")
 		}
-		m = press(t, m, "tab")
+		m = nextHost(t, m)
 	}
-	t.Fatalf("tab never came to fresh: %+v", m.picker.hosts)
+	t.Fatalf("the picker never came to fresh: %+v", m.picker.hosts)
 	return m
 }
 
