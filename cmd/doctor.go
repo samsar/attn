@@ -460,11 +460,14 @@ func checkOpenCode(ctx context.Context, d deps, cfg config.Harnesses, userHome s
 	if why := cantRun(path); why != "" {
 		return finding{verdict: warn, topic: "opencode", text: fmt.Sprintf("%s; it is set in %s", why, setIn(inst.PathFrom, "opencode"))}
 	}
-	version := opencode.InstalledVersion(path)
+	version, err := opencode.InstalledVersion(path), error(nil)
+	if version == "" {
+		version, err = opencode.VersionOf(ctx, d.runCLI, path)
+	}
 	text := fmt.Sprintf("%s (%s)", path, inst.PathFrom)
 	switch {
-	case version == "":
-		text += ", its version unknown (attn reads Homebrew's)"
+	case err != nil:
+		text += ", its version unknown: " + err.Error()
 	case !opencode.V2(version):
 		return finding{verdict: warn, topic: "opencode", text: fmt.Sprintf("%s, OpenCode %s, isn't OpenCode 2, which attn supports alone: upgrade it", text, version)}
 	default:
@@ -515,8 +518,10 @@ func checkPlugin(d deps, userHome string, st model.Status, running bool) finding
 	if r != nil {
 		text += fmt.Sprintf("; %s and %s report", count(r.Servers, "server"), count(r.TUIs, "TUI"))
 	}
+	// OpenCode loads a plugin again once its files change, so a TUI that started
+	// before this one was written may report all the same.
 	tuis, err := d.openCodeTUIs()
-	if err != nil {
+	if err != nil || r != nil && observed && r.TUIs >= len(tuis) {
 		return finding{verdict: pass, topic: "plugin", text: text}
 	}
 	if late := tuisBeforePlugin(tuis, ocConfig); len(late) > 0 {
@@ -524,7 +529,7 @@ func checkPlugin(d deps, userHome string, st model.Status, running bool) finding
 			text, strings.Join(late, ", "))}
 
 	}
-	if r != nil && observed && r.TUIs < len(tuis) {
+	if r != nil && observed {
 		return finding{verdict: warn, topic: "plugin", text: fmt.Sprintf("%s; %s, and where one still doesn't report, OpenCode's log says why it didn't load attn's plugin",
 			text, plural(len(tuis)-r.TUIs, "OpenCode TUI running doesn't report: restart it", "OpenCode TUIs running don't report: restart them"))}
 
@@ -548,7 +553,7 @@ func reportingOf(st model.Status, running bool) (*model.Reporting, bool) {
 }
 
 // tuisBeforePlugin is the ttys of the running OpenCode TUIs that started
-// before attn's plugin in ocConfig was written.
+// before attn's plugin in ocConfig was written, which may not have loaded it.
 func tuisBeforePlugin(tuis []opencode.TUI, ocConfig string) []string {
 	written, err := opencode.PluginWritten(ocConfig)
 	if err != nil {

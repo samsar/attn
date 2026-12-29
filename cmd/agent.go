@@ -88,7 +88,9 @@ func newAgentCmd(d deps) *cobra.Command {
                                      its arguments, as the same agent, once
                                      its turn is done and nothing runs
                                      behind it or asks you anything; its
-                                     tab gets its shell back
+                                     tab gets its shell back. An OpenCode
+                                     session opens in attn's tmux at once,
+                                     and nothing of yours ends
   move <id> --cancel                 call its move off, until attn ends its
                                      Claude
   seen <id>, unread <id>             mark it read or unread

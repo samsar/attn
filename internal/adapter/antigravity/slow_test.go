@@ -822,3 +822,35 @@ func TestScreensOnOneSlowTranscript(t *testing.T) {
 		screens.Wait()
 	})
 }
+
+// A transcript that can't be searched in the time there is, is refused as too long: at
+// first, and as it grows past that. One whose file doesn't answer isn't.
+func TestSearchOfOneTooLong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newShelf(t)
+		text, _ := long("", 0, 1<<20)
+		s.put(convA, text)
+		s.slowly(4 << 20)
+		q := node.SearchQuery{SessionID: convA, Search: "walrus"}
+		found := s.find(q)
+		for range 9 {
+			s.put(convA, text)
+		}
+		for _, after := range []string{"", found.End} {
+			q.After = after
+			begun := time.Now()
+			_, err := s.Search(t.Context(), q)
+			if took := time.Since(begun); !errors.Is(err, node.ErrTooLong) || took >= readLimit {
+				t.Errorf("%v after %s, want it to be too long before %s", err, took, readLimit)
+			}
+		}
+		s.readAt = func(f *os.File, b []byte, at int64) (int, error) {
+			time.Sleep(time.Minute)
+			return f.ReadAt(b, at)
+		}
+		if _, err := s.Search(t.Context(), q); !errors.Is(err, errNoAnswer) {
+			t.Errorf("a file that doesn't answer: %v", err)
+		}
+		time.Sleep(time.Hour)
+	})
+}

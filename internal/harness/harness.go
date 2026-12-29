@@ -152,6 +152,11 @@ type Rules struct {
 	// goes on after its turn. Otherwise (Claude) only a shell command is left of
 	// the turn, which is done.
 	RecordsWork bool
+	// NamesQueued means its hooks name each prompt it takes off its queue
+	// (Queues) by the id it was put there under (model.HookEvent.Queued), and no
+	// other event says that it took one. Otherwise a prompt event says so, by the
+	// hash of the prompt's words.
+	NamesQueued bool
 }
 
 // Listens is a harness that hears each of its hook events before the node
@@ -276,11 +281,14 @@ type TranscriptCopy struct {
 }
 
 // Searched is a harness whose conversations' words attn indexes, to find one
-// by what was said in it (internal/search). It isn't a capability: only this
-// machine's daemon uses it.
+// by what was said in it (internal/search). It isn't a capability of the
+// harness's: a node that gives them says so of itself (model.CapSaid).
 type Searched interface {
 	// Conversations lists the transcripts the harness has now, one per
-	// conversation. With an error, those it lists may not be all.
+	// conversation, without those attn doesn't index where that is known. With an
+	// error, those it lists may not be all: ErrNoTranscripts where nothing says
+	// which there are. One that can't be read is listed, for ReadSaid to fail on:
+	// it holds up no other.
 	Conversations() ([]Spoken, error)
 	// Subagents lists the transcripts of the subagents that c, one of
 	// Conversations', ran.
@@ -300,43 +308,21 @@ type Searched interface {
 	ReadSaidCopy(ctx context.Context, r io.Reader, from int64, take func(SaidPart) error) error
 }
 
-// Spoken is a conversation's transcript as it stands on disk, or, with Item,
-// that of a subagent it ran, by its id.
-type Spoken struct {
-	Session string
-	Item    string
-	Path    string
-	Device  uint64
-	Inode   uint64
-	Size    int64
-	ModTime time.Time
-}
+// What Searched lists and reads, as a node gives them too (node.Speaks).
+type (
+	Spoken   = node.Spoken
+	SaidPart = node.SaidPart
+	Said     = node.Said
+)
 
-// SaidPart is what a stretch of a transcript says, as far as Offset, where
-// the next begins. Title, Named (a title the user gave, which wins) and
-// Folder are as last said there, "" where it doesn't say. LeftOut means the
-// conversation is one attn doesn't show. End marks the last part there is for
-// now. Placed means that a later read goes on from Offset though no part gave the
-// folder.
-type SaidPart struct {
-	Said    []Said
-	Title   string
-	Named   string
-	Folder  string
-	LeftOut bool
-	Offset  int64
-	End     bool
-	Placed  bool
-}
+// ErrNoTranscripts means that nothing says which conversations a harness has: it
+// keeps none here, or where it keeps them is gone. None is taken to be deleted.
+var ErrNoTranscripts = errors.New("it keeps no conversations here")
 
-// Said is one message: a prompt of yours, or words of the harness's. Record
-// is its transcript record's id (model.Record).
-type Said struct {
-	Record string
-	Kind   model.RecordKind
-	At     time.Time
-	Text   string
-}
+// DeletedByYou is a Searched harness that deletes a conversation only when you do,
+// so one it no longer lists leaves attn's index. What was said in another's stays
+// there, as in those Claude Code deletes by their age.
+type DeletedByYou interface{ DeletedByYou() bool }
 
 // Begins is a harness that begins a conversation under an id the node
 // mints (node.RunSpec.Begin), so a run is on the board before its first
@@ -355,8 +341,9 @@ type Interrupts interface {
 	Interrupt(ctx context.Context, session string) (bool, error)
 }
 
-// Readies is a harness the node readies before each start in its runtime,
-// such as a shared server its runs connect to.
+// Readies is a harness the node readies before each start in its runtime, such
+// as a shared server its runs connect to, and before it ends a run there to start
+// it again, unless the harness has a look of its own for that (Replaces).
 type Readies interface {
 	// Ready readies the harness for spec. An error means the run can't start.
 	Ready(ctx context.Context, spec node.RunSpec) error
@@ -400,7 +387,9 @@ type Restarts interface{ Restarts() }
 
 // Moves is a harness whose sessions you started the node moves into its
 // runtime: it ends your process (Ending), then resumes the conversation
-// with the options it carries (Arguments).
+// with the options it carries (Arguments). Where a server runs a session for
+// several clients (model.HarnessFacts' MovesBeside) it ends nothing, and argv is
+// that of the client that shows the session.
 type Moves interface {
 	// Moves says why the session that argv, its process's command line, began
 	// can't be moved, as with an option that no resume could give back; ""
@@ -866,13 +855,11 @@ type TokensError struct {
 func (e *TokensError) Error() string { return e.Err.Error() }
 func (e *TokensError) Unwrap() error { return e.Err }
 
-// ErrPlaceNotOfFile means the file was replaced or cut short, so it is read
-// again from the start.
-var ErrPlaceNotOfFile = errors.New("the place to read on from isn't in this file as it is now")
-
-// ErrTakenBack means that a rewind took back some of what was said before the place
-// to read on from, so the transcript is read again from its start.
-var ErrTakenBack = errors.New("some of what was said before the place to read on from was taken back")
+// Where a read can't go on from, as node says it.
+var (
+	ErrPlaceNotOfFile = node.ErrPlaceNotOfFile
+	ErrTakenBack      = node.ErrTakenBack
+)
 
 // TokenFile is a file a conversation records responses in, identified as it
 // is now by device, inode and size. Subagents marks a subagent's or

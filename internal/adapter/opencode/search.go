@@ -52,7 +52,7 @@ func (a *Adapter) search(ctx context.Context, q node.SearchQuery, limit time.Dur
 					s.next = -1
 				}
 			}
-			batch, err = l.read(queryAfter, []any{l.id, max(s.next, 0), messageBatch}, true)
+			batch, err = l.read(queryAfter, []any{l.id, max(s.next, 0), messageBatch}, takeWhole)
 			return err
 		})
 		switch {

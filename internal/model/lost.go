@@ -6,8 +6,11 @@ import "time"
 // counts as what it was last seen doing, before attn says that it can't tell. A
 // harness may not tell for a look or two in ordinary cases, as Codex can't of a
 // process that macOS is slow to open, and with no board open a look comes every
-// 15 s: two such looks, and 10 s for a late one. Looks that fail turn an agent
-// unknown only once the last good one is too old, and the time runs from then.
+// 15 s: two such looks, and 10 s for a late one. One where every harness takes all
+// the time it may comes a few seconds later still, and then some agent can count as
+// unknown for those: a longer wait would hold back the news of every one that is
+// lost. Looks that fail turn an agent unknown only once the last good one is too
+// old, and the time runs from then.
 const LostAfter = 40 * time.Second
 
 // Lost is what attn last knew of an agent it has lost sight of.

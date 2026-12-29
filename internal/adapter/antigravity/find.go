@@ -19,6 +19,10 @@ import (
 // can go on from there: in time for that answer to be out within readLimit.
 const searchFor = readLimit * 2 / 3
 
+// searchWhole is how long one may take where it can't: a longer one is refused, before
+// it would pass for agy's files not answering.
+const searchWhole = readLimit * 9 / 10
+
 // Search finds the records of q's conversation, or of q.Item, a piece of its work,
 // that hold every word of q.Search.
 func (a *Adapter) Search(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
@@ -60,8 +64,18 @@ func (t *transcripts) Search(ctx context.Context, q node.SearchQuery) (model.Mat
 }
 
 // search has m look at the records of q's transcript, unless nothing has come after
-// from.
-func (t *transcripts) search(ctx context.Context, q node.SearchQuery, from cursor, m *harness.Matcher, out *model.Matches) (err error) {
+// from; or it is node.ErrTooLong.
+func (t *transcripts) search(ctx context.Context, q node.SearchQuery, from cursor, m *harness.Matcher, out *model.Matches) error {
+	within, cancel := context.WithTimeout(ctx, searchWhole)
+	defer cancel()
+	err := t.searchAll(within, q, from, m, out)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return node.ErrTooLong
+	}
+	return err
+}
+
+func (t *transcripts) searchAll(ctx context.Context, q node.SearchQuery, from cursor, m *harness.Matcher, out *model.Matches) (err error) {
 	p, err := t.pages(ctx, q.SessionID, q.Item, q.Cwd)
 	if err != nil {
 		return err

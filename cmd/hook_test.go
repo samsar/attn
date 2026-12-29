@@ -561,6 +561,32 @@ func TestHookOpenCode(t *testing.T) {
 	}
 }
 
+// With what attn hook itself runs on, which is less than the other commands have, a
+// TUI's report reaches the daemon, and says whether the TUI is in attn's tmux: never for
+// one in a tmux of yours.
+func TestHookSaysWhichTUIsAttnHosts(t *testing.T) {
+	marked := t.TempDir()
+	markHome(t, marked)
+	t.Setenv("ATTN_HOME", marked)
+	for env, want := range map[string]bool{
+		filepath.Join(marked, "tmux", "sock") + ",4242,0": true,
+		"/private/tmp/tmux-501/default,4242,0":            false,
+		"":                                                false,
+	} {
+		t.Setenv("TMUX", env)
+		var got []model.HookEvent
+		d := defaultHookDeps()
+		d.stdin = strings.NewReader(`{"tabs":[{"sessionID":"ses_fakeroot0001","active":true}],"screen":"ses_fakeroot0001","version":"2.1.0","pid":950}`)
+		d.sendHook = func(_ context.Context, _ string, e model.HookEvent) error {
+			got = append(got, e)
+			return nil
+		}
+		if err := handHook(t.Context(), d, []string{"opencode", "tabs"}); err != nil || len(got) != 1 || got[0].Hosted != want || got[0].Screen != "ses_fakeroot0001" {
+			t.Errorf("TMUX=%q: %v, handed on %+v; want it hosted %t", env, err, got, want)
+		}
+	}
+}
+
 // Plugin input attn doesn't take is nothing to hand on, and the hook fails
 // open on any error; a spooled event names its harness and keeps none of
 // its ask's words.

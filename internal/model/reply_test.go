@@ -57,14 +57,13 @@ func TestCheckReply(t *testing.T) {
 }
 
 // Text attn would type as keys, or a harness would run, is refused in the words
-// of the agent's harness; for one attn doesn't reply to, by why it doesn't,
-// since no other text would do.
+// of the agent's harness.
 func TestReplyRefusedByHarness(t *testing.T) {
 	const how = "; --command sends it"
 	for harness, want := range map[string]struct{ key, command string }{
 		"":              {"it holds a control character, which would reach Claude as a key", "it begins with ! or /, which Claude takes as a shell command or a slash command" + how},
 		HarnessClaude:   {"it holds a control character, which would reach Claude as a key", "it begins with ! or /, which Claude takes as a shell command or a slash command" + how},
-		HarnessOpenCode: {HarnessWordsOf(HarnessOpenCode).WhyNoReply("OpenCode"), HarnessWordsOf(HarnessOpenCode).WhyNoReply("OpenCode")},
+		HarnessOpenCode: {"it holds a control character, which attn puts on no queue", "it begins with ! or /, which OpenCode may take as a command" + how},
 		"pi":            {"it holds a control character, which would reach pi as a key", "it begins with ! or /, which pi may take as a command" + how},
 	} {
 		if err := CheckReply("a\x1bb", harness); !errors.Is(err, ErrNotReply) || err.Error() != want.key {

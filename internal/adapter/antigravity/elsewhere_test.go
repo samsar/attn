@@ -170,7 +170,7 @@ func TestAnAgyWhoseHomeCantBeTold(t *testing.T) {
 	inWorld(t, func(t *testing.T, w *world) {
 		hang := make(chan struct{})
 		w.statHang = hang
-		if away, err := w.a.elsewhere(t.Context(), t.TempDir()); away || err == nil {
+		if away, err := w.a.elsewhere(t.Context(), w.a.homes, t.TempDir()); away || err == nil {
 			t.Errorf("a home that hangs is another: %t, %v", away, err)
 		}
 		close(hang)

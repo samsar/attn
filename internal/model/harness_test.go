@@ -100,7 +100,7 @@ func TestHarnessWords(t *testing.T) {
 		{"seen without them", func(id string) string { return strconv.FormatBool(model.HarnessFactsOf(id).Polled) }, "true", "false", "false", "false"},
 		{"why it can't be replied to", of(func(w model.HarnessWords, _ string) string { return w.WhyNoReply("Name") }),
 			"attn doesn't reply to Name agents yet: reply in its own window",
-			"attn doesn't reply to Name agents yet: OpenCode takes a reply only on its command line, where other processes and its log would read it; reply in its own window",
+			"attn doesn't reply to Name agents yet: reply in its own window",
 			"attn doesn't reply to Name agents yet: Meridian takes a prompt only from its own window; reply in its own window",
 			"attn doesn't reply to Name agents yet: reply in its own window"},
 		{"no transcript", of(func(w model.HarnessWords, _ string) string { return w.NoTranscript() }),

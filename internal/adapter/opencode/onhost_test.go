@@ -3,13 +3,16 @@ package opencode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/harness"
@@ -200,6 +203,52 @@ func TestAVersionUnsaid(t *testing.T) {
 			t.Errorf("%q read as %q", says, v)
 		}
 	}
+}
+
+// A look waits a moment for a version, and what OpenCode says later the next look has;
+// it is asked once meanwhile. One that took too long is asked again soon, twice as
+// long after each more, and no look waits for it.
+func TestASlowVersion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "opencode")
+		installs(t, path, "x")
+		var takes time.Duration
+		var asked atomic.Int64
+		cfg := onHost(t, &fakeCLI{})
+		cfg.Now = time.Now
+		cfg.Run = func(_ context.Context, cmd procutil.Cmd) ([]byte, error) {
+			asked.Add(1)
+			time.Sleep(min(takes, cmd.Timeout))
+			if takes >= cmd.Timeout {
+				return nil, fmt.Errorf("opencode: %w", procutil.ErrTimeout)
+			}
+			return []byte("2.6.7"), nil
+		}
+		a := New(cfg)
+		look := func(when, want string, waits time.Duration, asks int64) {
+			t.Helper()
+			began := time.Now()
+			v, waited := a.InstalledVersion(path), time.Since(began)
+			synctest.Wait()
+			if v != want || waited != waits || asked.Load() != asks {
+				t.Errorf("%s: %q after %s, asked %d times; want %q after %s, asked %d", when, v, waited, asked.Load(), want, waits, asks)
+			}
+		}
+		takes = time.Minute
+		look("the first look", "", versionWait, 1)
+		look("while it is asked", "", 0, 1)
+		time.Sleep(versionTimeout)
+		look("just after it ran out of time", "", 0, 1)
+		time.Sleep(versionSoon)
+		look("soon", "", 0, 2)
+		time.Sleep(versionTimeout + versionSoon)
+		look("as soon after a second", "", 0, 2)
+		takes = 5 * time.Second
+		time.Sleep(versionSoon)
+		look("twice as long after", "", 0, 3)
+		time.Sleep(takes + time.Second)
+		look("once it has said so", "2.6.7", 0, 3)
+	})
 }
 
 // A running server's version is the file's it runs, asked when that was the

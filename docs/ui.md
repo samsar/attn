@@ -169,11 +169,11 @@ Each row says its title, how it left (its glyph in its state's color), its folde
 
 Enter keeps the search, and it shows at the location bar's left (`/atlas · 4 of 12 match`). `/` edits it again; Esc clears it.
 
-`/` in Archived works the same way, and also searches each agent's goal and done-when, and what was said in its conversations, those before a `/clear` too: Claude's and Antigravity's on this machine, not OpenCode's, Codex's or those on hosts, which it finds by the rest. While an agent was found only by what was said, a SAID column shows the line, the words marked, in place of the goal and done-when. `t` on it opens its transcript at that message, searched for the same words.
+`/` in Archived works the same way, and also searches each agent's goal and done-when, and what was said in its conversations, those before a `/clear` too, on this machine and on your hosts. While an agent was found only by what was said, a SAID column shows the line, the words marked, in place of the goal and done-when. `t` on it opens its transcript at that message, searched for the same words.
 
 ### Every conversation
 
-**Search** (`6`, or `Search conversations…` in the palette) finds what was said in every conversation Claude Code keeps on this machine, and Antigravity, and in those Claude has deleted since attn read them; OpenCode's and Codex's sessions, and those on hosts, aren't searched. Press `/` to type. Until then the number keys switch views. A conversation is found where one message holds every word, each by its start.
+**Search** (`6`, or `Search conversations…` in the palette) finds what was said in every conversation Claude Code, Codex, OpenCode and Antigravity keep, on this machine and on your hosts, and in those Claude has deleted since attn read them. Press `/` to type. Until then the number keys switch views. A conversation is found where one message holds every word, each by its start.
 
 ```
  ╭─ search (5 of 133 conversations) ──────────────────────────────────────────────────────────────────────────────────╮
@@ -185,13 +185,14 @@ Enter keeps the search, and it shows at the location bar's left (`/atlas · 4 of
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-The conversations last spoken in come first, each with up to three of its messages: who said it, and the line, the words marked. `↑`/`↓` move as you type, and Enter keeps the search. Then Enter opens the transcript at the message, searched for the same words:
+The conversations last spoken in come first, each with up to three of its messages: who said it, and the line, the words marked. While any found is on a host, a HOST column says where each is. `↑`/`↓` move as you type, and Enter keeps the search. Then Enter opens the transcript at the message, searched for the same words:
 
 - **An agent's conversation** opens in its agent's view, on the board or archived; `[` and `]` go through the agents found.
 - **One attn never knew** opens one level in (`search › conversation`), with the two commands that go on with it in a terminal.
 - **One Claude deleted** opens from attn's copy, or, without one, as the prompts and replies the index kept, saying it can't be resumed.
+- **One on a host** opens there, or, while attn can't reach the host, as what the index has of it, saying so. A host asleep is searched as attn last read it.
 
-Esc goes back to what was found, then clears the search, then goes to the board. Switching away and back keeps the search and the message selected. Until every conversation is read, and with `search: off`, the box says so.
+Esc goes back to what was found, then clears the search, then goes to the board. Switching away and back keeps the search and the message selected. Until every conversation is read, on each host too, and with `search: off`, the box says so.
 
 ### Inside a transcript
 

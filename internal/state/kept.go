@@ -35,11 +35,16 @@ type LocalConversation struct {
 // LocalConversations returns every conversation attn knows of the agents on
 // this machine, archived ones' too, except the chief of staff's desks'.
 func (s *State) LocalConversations() ([]LocalConversation, error) {
+	return s.ConversationsOn(s.opts.NodeID)
+}
+
+// ConversationsOn is LocalConversations of the agents on host.
+func (s *State) ConversationsOn(host string) ([]LocalConversation, error) {
 	ctx, cancel := storeCtx()
 	defer cancel()
-	convs, err := s.store.TokenConversations(ctx, s.opts.NodeID)
+	convs, err := s.store.TokenConversations(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("read this machine's conversations: %w", err)
+		return nil, fmt.Errorf("read the conversations on %s: %w", host, err)
 	}
 	stored, err := s.loadArchived()
 	if err != nil {

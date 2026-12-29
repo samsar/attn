@@ -43,13 +43,23 @@ type runArgs struct {
 	cantMove string
 }
 
+// startedAs is the key of the process whose arguments and environment r goes by: its
+// own, or, for a session that a move opens beside the client showing it
+// (model.HarnessFacts' MovesBeside), that client's.
+func startedAs(r node.Run) string {
+	if r.PID == 0 && r.Pane.Key != "" && model.HarnessFactsOf(r.Harness).MovesBeside {
+		return r.Pane.Key
+	}
+	return r.Key
+}
+
 // readArgs sets each unhosted interactive run's carried arguments, read
-// when it is first seen, and again only while they read as empty, then kept; a prompt among
-// them is left out. Only the observation loop calls it.
+// when its process is first seen, and again only while they read as empty, then kept; a
+// prompt among them is left out. Only the observation loop calls it.
 func (n *Node) readArgs(runs []node.Run) {
 	live := make(map[string]bool, len(runs))
 	for _, r := range runs {
-		live[r.Key] = true
+		live[startedAs(r)] = true
 	}
 	for key := range n.args {
 		if !live[key] {
@@ -61,10 +71,11 @@ func (n *Node) readArgs(runs []node.Run) {
 		if r.RunID != "" || r.Kind != model.KindInteractive {
 			continue
 		}
-		a, read := n.args[r.Key]
+		key := startedAs(*r)
+		a, read := n.args[key]
 		if !read || a.again {
 			a = n.argsOf(*r)
-			n.args[r.Key] = a
+			n.args[key] = a
 		}
 		r.Args, r.ArgsRead, r.CantMove = a.args, a.read, a.cantMove
 	}
@@ -77,7 +88,7 @@ func (n *Node) readArgs(runs []node.Run) {
 // (npm's install of Claude, run by node) has none read, and a move refuses
 // rather than lose them; its harness may say why too.
 func (n *Node) argsOf(r node.Run) runArgs {
-	pid, start, ok := node.ParseProcessKey(r.Key)
+	pid, start, ok := node.ParseProcessKey(startedAs(r))
 	arguments, has := part[harness.Arguments](n, r.Harness)
 	if !ok || !has {
 		return runArgs{}
@@ -194,13 +205,13 @@ func (n *Node) ReadyEnd(ctx context.Context, run string) error {
 	return r.Replace(ctx, node.RunSpec{Harness: h.ID(), Resume: session}, pid)
 }
 
-// LeftBehind is the sorted names of the variables run's process began with
+// LeftBehind is the sorted names of the variables run's process (startedAs) began with
 // that env lacks or sets differently, skipping leftBehind's exceptions. The
 // pid and start are checked before and after the read. The values are
 // compared here and never returned. A process whose environment can't be
 // found is ErrNoEnv, never taken for one with none.
 func (n *Node) LeftBehind(_ context.Context, run string, env []string) ([]string, error) {
-	pid, start, ok := node.ParseProcessKey(run)
+	pid, start, ok := node.ParseProcessKey(n.startedAs(run))
 	if !ok {
 		return nil, fmt.Errorf("%q names no process: %w", run, node.ErrNoProcess)
 	}
@@ -305,6 +316,18 @@ func (n *Node) harnessOfRun(run string) (h harness.Harness, session string) {
 		}
 	}
 	return n.watches[0].h, ""
+}
+
+// startedAs is startedAs of the run keyed run as last seen, or run itself.
+func (n *Node) startedAs(run string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, r := range n.runs() {
+		if r.Key == run {
+			return startedAs(r)
+		}
+	}
+	return run
 }
 
 // part is harness id as the optional interface P, if it implements it.

@@ -25,3 +25,31 @@ func TestMoveWords(t *testing.T) {
 		}
 	}
 }
+
+// A move that ends nothing says so wherever it is.
+func TestMoveWordsBeside(t *testing.T) {
+	for state, want := range map[OperationState]string{
+		OperationWaiting:  "into attn: about to begin",
+		OperationEnding:   "into attn: opening it in attn's tmux",
+		OperationStarting: "into attn: opening it in attn's tmux",
+	} {
+		if got := (Move{State: state}).Words(HarnessOpenCode); got != want {
+			t.Errorf("%s: Words = %q, want %q", state, got, want)
+		}
+	}
+}
+
+// A restart that replaces the harness's shared server says so while it can still be
+// called off.
+func TestRestartWordsWhatItReplaces(t *testing.T) {
+	const besides = "; it restarts OpenCode's server for every session too: turns there pick up again"
+	for state, want := range map[OperationState]string{
+		OperationWaiting: "on OpenCode 2.6.7, without saving: waits for its turn to end" + besides,
+		OperationSaving:  "on OpenCode 2.6.7: saving first, waits for its turn to end" + besides,
+	} {
+		r := Restart{State: state, Version: "2.6.7", Waits: "its turn to end", Replaces: "2.5.1"}
+		if got := r.Words(HarnessOpenCode); got != want {
+			t.Errorf("%s: Words = %q, want %q", state, got, want)
+		}
+	}
+}

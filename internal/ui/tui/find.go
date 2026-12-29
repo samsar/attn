@@ -39,6 +39,9 @@ const (
 	// findAgain is how soon what was written since the last answer is searched, or
 	// a search that failed made again.
 	findAgain = 2 * time.Second
+	// tooLong is why a transcript isn't searched that the count says itself, so that
+	// no toast does.
+	tooLong = "too long to search"
 )
 
 // place is where to be in a transcript: on record, shown as put says, or, with
@@ -413,7 +416,7 @@ func (m *Model) findShown() tea.Cmd {
 	if f.asking || f.refused || done || len(wordrule.Parse(f.search.words())) == 0 {
 		return nil
 	}
-	q := model.MatchQuery{Search: f.search.words(), Session: tv.session, Item: tv.item}
+	q := model.MatchQuery{Search: f.search.words(), Host: tv.host, Session: tv.session, Item: tv.item}
 	if !f.fresh {
 		q.After = f.found.End
 	}
@@ -541,20 +544,21 @@ func (m *Model) land(tv *transcriptView) tea.Cmd {
 }
 
 // notFound says why a search failed, once, unless it only has to wait or is for
-// what was written since the last answer, and makes it again in a while, where
-// that can help. What the words before these found goes, as it isn't theirs.
+// what was written since the last answer, and makes it again in a while, unless
+// it was refused. What the words before these found goes, as it isn't theirs.
 func (m *Model) notFound(tv *transcriptView, err error) tea.Cmd {
 	f := &tv.find
 	why, refused := whyNotFound(err)
+	f.refused = refused
 	if f.fresh {
-		if why != "" && why != f.said {
+		if why != "" && why != tooLong && why != f.said {
 			m.addToast(toastErr, why)
 			f.said = why
 		}
 		if !f.carried { // the words it was found by stay marked where they show
 			f.query = nil
 		}
-		f.found, f.have, f.err, f.refused = model.Matches{}, false, why, refused
+		f.found, f.have, f.err = model.Matches{}, false, why
 	}
 	if f.refused {
 		return nil
@@ -575,6 +579,8 @@ func whyNotFound(err error) (why string, refused bool) {
 		return "this daemon can't search a transcript: it runs an attn from before that search (attn daemon restart runs this one)", true
 	case ok && (apiErr.Problem.Type == model.ProblemHostOlder || apiErr.Problem.Type == model.ProblemNotSearched):
 		return clean(apiErr.Problem.Detail), true
+	case ok && apiErr.Problem.Type == model.ProblemTooLong:
+		return tooLong, true
 	}
 	return "the transcript can't be searched: " + cleanErr(err), false
 }
@@ -612,6 +618,8 @@ func (tv *transcriptView) foundCount() string {
 	switch {
 	case !f.search.on():
 		return ""
+	case f.err == tooLong:
+		return tooLong
 	case f.err != "":
 		return "not searched"
 	case !f.have:
@@ -634,6 +642,9 @@ func (tv *transcriptView) foundCount() string {
 	}
 	if n := f.found.TooLong; n > 0 {
 		count += fmt.Sprintf(" · %d %s too long to search", n, plural(n, "line", "lines"))
+	}
+	if f.refused {
+		count += " · what's new isn't searched"
 	}
 	if f.note != "" {
 		count += " · " + f.note

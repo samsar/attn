@@ -15,9 +15,9 @@ import (
 	"github.com/samsar/attn/internal/state"
 )
 
-// searchAPI serves an agent marked done, over an index of three
-// conversations: the archived agent's, one of nobody's, and one of nobody's
-// that Claude has deleted.
+// searchAPI serves an agent marked done, over an index of four conversations: the
+// archived agent's, one of nobody's, one of nobody's that Claude has deleted, and one
+// on a host.
 func searchAPI(t *testing.T) (*apitest.Server, *searchtest.Index) {
 	t.Helper()
 	said := searchtest.New(t)
@@ -35,6 +35,7 @@ func searchAPI(t *testing.T) (*apitest.Server, *searchtest.Index) {
 	said.Say(searchtest.Session(2), "/w/my notes", cliNow.Add(-3*24*time.Hour), "write up the token refresh")
 	said.Title(searchtest.Session(2), "Refresh notes")
 	said.Say(searchtest.Session(3), "/w/old", cliNow.Add(-40*24*time.Hour), "an old refresh")
+	said.AddHost("devbox").Say(searchtest.Session(4), "/home/you/atlas", cliNow.Add(-4*24*time.Hour), "refresh the box")
 	said.Update()
 	said.Delete(searchtest.Session(3))
 	said.Update()
@@ -91,10 +92,10 @@ func TestSearchRebuild(t *testing.T) {
 		t.Errorf("with no terminal: exit %d, %q", code, c.stderr.String())
 	}
 	c = &testCLI{t: t, term: true, stdin: "n\n"}
-	if code := c.run("search", "--rebuild"); code == 0 || !strings.Contains(c.stdout.String(), "what was said in 1 conversation, which has no transcript or copy left, is lost, and so are subagents' reports in those attn has only a copy of") {
+	if code := c.run("search", "--rebuild"); code == 0 || !strings.Contains(c.stdout.String(), "what was said in 1 conversation, which has no transcript or copy left, is lost, and so are subagents' reports in those attn has only a copy of; what was said on a host is read again once attn is connected to it") {
 		t.Errorf("declined: exit %d, %q", code, c.stdout.String())
 	}
-	if st := said.Status(); st.Conversations != 3 {
+	if st := said.Status(); st.Conversations != 4 {
 		t.Errorf("declined, and still: %+v", st)
 	}
 	c = &testCLI{t: t}
@@ -102,7 +103,7 @@ func TestSearchRebuild(t *testing.T) {
 		t.Errorf("exit %d, %q %q", code, c.stdout.String(), c.stderr.String())
 	}
 	said.Update()
-	if st := said.Status(); st.Conversations != 2 || st.Alone != 0 {
+	if st := said.Status(); st.Conversations != 3 || st.Alone != 0 {
 		t.Errorf("rebuilt: %+v", st)
 	}
 }
@@ -171,6 +172,9 @@ func TestSearchFinding(t *testing.T) {
 		{"building", func(s *model.SearchStatus) { s.State, s.UpdatedAt = model.SearchBuilding, time.Time{} }, pass, "133 conversations, 11 MB · still reading the transcripts"},
 		{"taking in nothing", func(s *model.SearchStatus) { s.State, s.Why = model.SearchBuilding, "attn can't read it" }, warn,
 			"133 conversations, 11 MB · still reading the transcripts; attn can't read it"},
+		{"hosts", func(s *model.SearchStatus) {
+			s.Hosts = []model.SearchHost{{Host: "devbox", State: model.SearchReady}, {Host: "old", State: model.SearchFailed, Why: "its attn is too old to give what was said there"}}
+		}, pass, "133 conversations, 11 MB · up to date 2s ago · what is said on old isn't searched: its attn is too old to give what was said there"},
 		{"off", func(s *model.SearchStatus) { *s = model.SearchStatus{State: model.SearchTurnedOff} }, pass, "conversations aren't searched: config.yaml says search: off"},
 		{"failed", func(s *model.SearchStatus) {
 			*s = model.SearchStatus{State: model.SearchFailed, Why: "the disk is full"}

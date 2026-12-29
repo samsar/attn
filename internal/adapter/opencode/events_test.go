@@ -62,6 +62,7 @@ func TestReadEvent(t *testing.T) {
 		{"form.created-global", model.HookEvent{}, false},
 		{"form.replied", base(16, EventFormReplied, "ses_fakeroot0001", 69000), true},
 		{"form.cancelled", base(17, EventFormCancelled, "ses_fakeroot0001", 69500), true},
+		{"session.inbox.delivered", with(base(18, EventInboxDelivered, "ses_fakeroot0001", 60000), func(e *model.HookEvent) { e.Queued = "attn-FAKE" }), true},
 	} {
 		got, ok := ReadEvent(eventFixture(t, c.file), now)
 		if ok != c.ok || fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", c.want) {
@@ -74,6 +75,7 @@ func TestReadEvent(t *testing.T) {
 	for name, payload := range map[string]string{
 		"another type":   `{"id":"evt_fake1","type":"session.text.delta","data":{"sessionID":"ses_x"}}`,
 		"not JSON":       `{"id":`,
+		"no message":     `{"id":"evt_fake1","type":"session.inbox.delivered","data":{"sessionID":"ses_x"}}`,
 		"no session":     `{"id":"evt_fake1","type":"session.execution.started","data":{}}`,
 		"a strange id":   `{"id":"not an id","type":"session.execution.started","created":0,"data":{"sessionID":"ses_x"}}`,
 		"a mistyped one": `{"id":"evt_fake1","type":"permission.asked","data":{"sessionID":"ses_x","resources":"git push"}}`,
@@ -127,6 +129,9 @@ func TestReadTabs(t *testing.T) {
 	}
 	if closing, ok := ReadTabs([]byte(`{"tabs":[],"closing":true,"version":"not a version","pid":1}`), now); !ok || closing.Kind != kindClosing || closing.Version != "" || closing.Tabs != nil || closing.PID != 0 {
 		t.Errorf("as it closes: %+v, %v", closing, ok)
+	}
+	if e, ok := ReadTabs([]byte(`{"tabs":[],"replies":true,"pid":901}`), now); !ok || !e.Replies {
+		t.Errorf("a TUI that takes attn's replies: %+v, %v", e, ok)
 	}
 	if _, ok := ReadTabs([]byte(`[`), now); ok {
 		t.Error("a report that doesn't decode was taken")

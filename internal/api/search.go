@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,9 +23,9 @@ type Search interface {
 	// Status is how the index stands, for /v1/status.
 	Status() model.SearchStatus
 	Find(ctx context.Context, query string, limit int) (model.Found, error)
-	Best(ctx context.Context, query string) (map[string]search.Hit, error)
-	In(ctx context.Context, session string) (harnessID, folder string, err error)
-	Said(ctx context.Context, session, item string, q store.SaidQuery) (store.SaidPage, error)
+	Best(ctx context.Context, query string) (map[store.ConversationKey]search.Hit, error)
+	In(ctx context.Context, c store.ConversationKey) (store.SaidIn, error)
+	Said(ctx context.Context, c store.ConversationKey, item string, q store.SaidQuery) (store.SaidPage, error)
 	Rebuild() error
 }
 
@@ -48,32 +49,37 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		s.searchFailed(w, r, err)
 		return
 	}
-	known, err := s.opts.State.LocalConversations()
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	agents := make(map[string]state.LocalConversation, len(known))
-	for _, c := range known {
-		agents[c.SessionID] = c
-	}
+	agents := map[string]map[string]state.LocalConversation{} // by host, then by session
 	for i := range found.Conversations {
 		c := &found.Conversations[i]
 		c.Folder = s.opts.State.FolderName(c.Cwd)
-		if a, ok := agents[c.SessionID]; ok {
+		on, read := agents[c.Host]
+		if !read {
+			known, err := s.opts.State.ConversationsOn(cmp.Or(c.Host, model.HostLocal))
+			if err != nil {
+				s.serverError(w, r, err)
+				return
+			}
+			on = make(map[string]state.LocalConversation, len(known))
+			for _, k := range known {
+				on[k.SessionID] = k
+			}
+			agents[c.Host] = on
+		}
+		if a, ok := on[c.SessionID]; ok {
 			c.Agent, c.AgentTitle, c.OnBoard, c.Current = a.AgentID, a.Title, a.OnBoard, a.Current
-		} else if c.Source == model.SaidInTranscript {
+		} else if c.Source == model.SaidInTranscript && c.Host == "" {
 			c.Resume = model.ResumeCommands(c.Harness, c.SessionID, c.Cwd)
 		}
 	}
 	s.writeJSON(w, r, found)
 }
 
-// said is, by session, the best message of each conversation where one holds
-// every word of query, and why there may be others; none without words. A
+// said is the best message of each conversation where one holds every word of
+// query, and why there may be others; none without words. A
 // search that fails finds none: what asks for it searches on without, as it does
 // for a daemon that indexes no harness's conversations.
-func (s *Server) said(r *http.Request, query string) (map[string]state.Said, string) {
+func (s *Server) said(r *http.Request, query string) (map[store.ConversationKey]state.Said, string) {
 	query = state.CleanSearch(query)
 	if query == "" || s.opts.Search == nil {
 		return nil, ""
@@ -89,11 +95,11 @@ func (s *Server) said(r *http.Request, query string) (map[string]state.Said, str
 		}
 		return nil, model.SearchNote(model.SearchFailed, err.Error())
 	}
-	out := make(map[string]state.Said, len(best))
-	for session, h := range best {
-		out[session] = state.Said{Score: h.Score, At: h.At, Line: h.Line}
+	out := make(map[store.ConversationKey]state.Said, len(best))
+	for c, h := range best {
+		out[c] = state.Said{Score: h.Score, At: h.At, Line: h.Line}
 	}
-	return out, model.SearchNote(st.State, st.Why)
+	return out, st.Note()
 }
 
 // noSearch is what a daemon with no index says of a search.
@@ -131,43 +137,63 @@ func (s *Server) rebuildSearch(w http.ResponseWriter, r *http.Request) {
 // conversationTranscript serves a window of a conversation the index holds, as
 // transcript does of an agent's: one attn never knew the agent of.
 func (s *Server) conversationTranscript(w http.ResponseWriter, r *http.Request) {
-	session := r.PathValue("session")
 	q, err := transcriptQuery(r.URL.Query())
 	if err != nil {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
-	if !s.foundTranscript(w, r, session, &q) {
+	on, ok := s.foundTranscript(w, r, &q)
+	if !ok {
 		return
 	}
-	if tr, ok := s.readTranscript(w, r, s.opts.Node, q, ""); ok {
+	if tr, ok := s.readTranscript(w, r, on, q, ""); ok {
 		s.writeJSON(w, r, tr)
 	}
 }
 
-// foundTranscript has q name session, a conversation the index holds; or
-// answers why it can't, returning false.
-func (s *Server) foundTranscript(w http.ResponseWriter, r *http.Request, session string, q *node.TranscriptQuery) bool {
-	if s.opts.Search == nil {
-		s.searchFailed(w, r, noSearch)
-		return false
-	}
-	harness, folder, err := s.opts.Search.In(r.Context(), session)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeProblem(w, r, http.StatusNotFound, problemNotFound, "attn has indexed no conversation "+session)
-		return false
-	case err != nil:
-		s.searchFailed(w, r, err)
-		return false
-	}
-	q.Harness, q.SessionID, q.Cwd = harness, session, folder
-	return true
+// reader is where a conversation is read: the node, and the host it is on as the
+// search index names it, "" for this machine.
+type reader struct {
+	node.Node
+	host string
 }
 
-// indexedPage reads the page a cursor into the index asks for, failing with
-// node.ErrBadCursor for one it never gave; false for any other query.
-func (s *Server) indexedPage(ctx context.Context, q node.TranscriptQuery) (model.Transcript, bool, error) {
+// foundTranscript has q name the conversation r asks for, one the index holds, and
+// returns where it is read; or answers why it can't, returning false.
+func (s *Server) foundTranscript(w http.ResponseWriter, r *http.Request, q *node.TranscriptQuery) (reader, bool) {
+	if s.opts.Search == nil {
+		s.searchFailed(w, r, noSearch)
+		return reader{}, false
+	}
+	c := store.ConversationKey{Host: r.URL.Query().Get("host"), Session: r.PathValue("session")}
+	on := reader{Node: s.opts.Node, host: c.Host}
+	in, err := s.opts.Search.In(r.Context(), c)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeProblem(w, r, http.StatusNotFound, problemNotFound, "attn has indexed no conversation "+c.Session)
+		return reader{}, false
+	case err != nil:
+		s.searchFailed(w, r, err)
+		return reader{}, false
+	}
+	if c.Host != "" {
+		held := false
+		if s.opts.Hosts != nil {
+			on.Node, held = s.opts.Hosts.For(c.Host)
+		}
+		if !held {
+			s.nodeOfFailed(w, r, fmt.Errorf("%w: conversation %s was on %s, which config.yaml no longer names", ErrNoHost, c.Session, c.Host))
+			return reader{}, false
+		}
+	}
+	q.Harness, q.SessionID, q.Cwd = in.Harness, c.Session, in.Folder
+	return on, true
+}
+
+// indexedPage reads the page a cursor into the index asks for, of a conversation on
+// host, failing with node.ErrBadCursor for one it never gave; false for any other
+// query.
+func (s *Server) indexedPage(ctx context.Context, host string, q node.TranscriptQuery) (model.Transcript, bool, error) {
 	before, isBefore := strings.CutPrefix(q.Before, indexCursor)
 	after, isAfter := strings.CutPrefix(q.After, indexCursor)
 	if s.opts.Search == nil || !isBefore && !isAfter {
@@ -181,22 +207,29 @@ func (s *Server) indexedPage(ctx context.Context, q node.TranscriptQuery) (model
 	if isAfter {
 		ask = store.SaidQuery{After: id, Limit: q.Limit}
 	}
-	tr, err := s.indexed(ctx, q, ask)
+	tr, err := s.indexed(ctx, host, q, ask)
 	if isAfter && len(tr.Records) == 0 {
 		tr.End = q.After
+	}
+	if host != "" && err == nil {
+		var in store.SaidIn
+		if in, err = s.opts.Search.In(ctx, store.ConversationKey{Host: host, Session: q.SessionID}); in.Source == model.SaidInTranscript {
+			tr.Apart = host
+		}
 	}
 	return tr, err == nil, err
 }
 
-// indexedAt reads what the index kept around the record q asks for; false where
-// it has none. A failure is logged: the transcript is missing either way.
-func (s *Server) indexedAt(ctx context.Context, q node.TranscriptQuery) (model.Transcript, bool) {
+// indexedAt reads what the index kept around the record q asks for, of a
+// conversation on host; false where it has none. A failure is logged: the
+// transcript can't be read either way.
+func (s *Server) indexedAt(ctx context.Context, host string, q node.TranscriptQuery) (model.Transcript, bool) {
 	if s.opts.Search == nil {
 		return model.Transcript{}, false
 	}
-	tr, err := s.indexed(ctx, q, store.SaidQuery{Record: q.At, Limit: q.Limit})
+	tr, err := s.indexed(ctx, host, q, store.SaidQuery{Record: q.At, Limit: q.Limit})
 	if err != nil {
-		s.log.Warn("can't read a deleted conversation from the search index", "request_id", requestID(ctx), "err", err)
+		s.log.Warn("can't read a conversation from the search index", "request_id", requestID(ctx), "err", err)
 		return model.Transcript{}, false
 	}
 	return tr, len(tr.Records) > 0
@@ -209,11 +242,11 @@ const (
 	indexedRunes   = 4000
 )
 
-func (s *Server) indexed(ctx context.Context, q node.TranscriptQuery, ask store.SaidQuery) (model.Transcript, error) {
+func (s *Server) indexed(ctx context.Context, host string, q node.TranscriptQuery, ask store.SaidQuery) (model.Transcript, error) {
 	if ask.Limit == 0 {
 		ask.Limit = defaultIndexed
 	}
-	page, err := s.opts.Search.Said(ctx, q.SessionID, q.Item, ask)
+	page, err := s.opts.Search.Said(ctx, store.ConversationKey{Host: host, Session: q.SessionID}, q.Item, ask)
 	if err != nil {
 		return model.Transcript{}, fmt.Errorf("read a conversation from the search index: %w", err)
 	}

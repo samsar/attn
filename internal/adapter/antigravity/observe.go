@@ -417,7 +417,7 @@ func (a *Adapter) lookHome(ctx context.Context, p *agy) {
 		p.untold = nil
 		return
 	}
-	other, err := a.elsewhere(ctx, p.args.home)
+	other, err := a.elsewhere(ctx, a.homes, p.args.home)
 	p.foreign = other || err != nil
 	p.away = other && !p.locked && p.opened == "" && len(p.held.open) == 0
 	if p.untold = err; errors.Is(err, fs.ErrNotExist) {
@@ -430,12 +430,12 @@ func (a *Adapter) lookHome(ctx context.Context, p *agy) {
 // locks and the databases in that: each can be a link to this one's. Such an agy is
 // on no conversation of this one, as attn's own, which it asks for your usage, is on
 // none, unless it is seen to hold one (lookAt). "" is none, or one not named by its
-// full path, and passes for this one.
-func (a *Adapter) elsewhere(ctx context.Context, home string) (bool, error) {
+// full path, and passes for this one. in bounds the call.
+func (a *Adapter) elsewhere(ctx context.Context, in *looks.Looks, home string) (bool, error) {
 	if home == "" {
 		return false, nil
 	}
-	return looks.Do(ctx, a.homes, "home "+home, func() (bool, error) {
+	return looks.Do(ctx, in, "home "+home, func() (bool, error) {
 		for _, dir := range []string{"", stateDir, filepath.Join(stateDir, locksDir), filepath.Join(stateDir, stepsDir)} {
 			its, err := a.cfg.Stat(filepath.Join(home, dir))
 			if dir != "" && errors.Is(err, fs.ErrNotExist) {
@@ -867,6 +867,7 @@ func (a *Adapter) judged(p *agy, id string, got told, run *node.Run) doing {
 	}
 	c := p.past.latest(p.past.live(got.steps[id]), now)
 	d := judge(c, came, now)
+	run.TurnAt = c.turnAt(came)
 	switch {
 	case d.waits():
 		return d

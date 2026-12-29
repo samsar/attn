@@ -62,7 +62,7 @@ func moveAgentCmd(ctx context.Context, d deps, id string, cancel, asJSON bool) e
 // command that resumes the conversation where the harness prints one as it
 // ends (Claude's claude --resume); running that would start a second process
 // on the conversation attn now hosts. A harness that leaves its terminal's modes
-// on, ended so, has you reset it.
+// on, ended so, has you reset it. A move that ends nothing leaves the tab as it is.
 func printMove(w io.Writer, op model.Operation, a model.Agent, preview model.MovePreview) {
 	words := "move into attn"
 	if m := a.Move; m != nil && m.Operation == op.ID {
@@ -73,9 +73,16 @@ func printMove(w io.Writer, op model.Operation, a model.Agent, preview model.Mov
 	if h.PrintsResume {
 		hint = ", not the resume command " + h.Word + " prints there"
 	}
-	fmt.Fprintf(w, "its tab gets its shell back as its %s ends; to open it there then: attn attach %s%s\n", h.Word, op.Agent, hint)
+	if h.Facts.MovesBeside {
+		fmt.Fprintf(w, "nothing ends: its tab goes on showing it; to open the one in attn's tmux: attn attach %s\n", op.Agent)
+	} else {
+		fmt.Fprintf(w, "its tab gets its shell back as its %s ends; to open it there then: attn attach %s%s\n", h.Word, op.Agent, hint)
+	}
 	if h.LeavesModes {
 		fmt.Fprintf(w, "%s leaves that terminal's modes on as it ends so: run reset there first\n", h.Word)
+	}
+	if preview.Replaces != nil {
+		fmt.Fprintf(w, "it %s\n", model.RestartsServer(a.Harness))
 	}
 	switch {
 	case preview.Unknown:

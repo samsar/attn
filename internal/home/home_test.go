@@ -53,6 +53,7 @@ func TestPaths(t *testing.T) {
 		h.DaemonLog():     "/h/logs/daemon.log",
 		h.Chief():         "/h/chief",
 		h.Agy():           "/h/agy",
+		h.OpenCode():      "/h/opencode",
 		h.ChiefConfig():   "/h/chief-config",
 	} {
 		if got != want {

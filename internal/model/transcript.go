@@ -92,7 +92,8 @@ func (r ToolResult) Summary() string {
 // or workflow agent's transcript, or a command's output. KeptAt means
 // Claude deleted the transcript, found so at DeletedAt, and this is attn's
 // copy, made at KeptAt. Indexed means neither is left, and Records are the
-// prompts and replies the search index kept (IndexWords, IndexReport). Agent is "" for a
+// prompts and replies the search index kept; or, with Apart, that the host of that name,
+// which has the transcript, isn't answering (IndexedWords). Agent is "" for a
 // conversation of no agent's.
 type Transcript struct {
 	Agent     string   `json:"agent,omitempty"`
@@ -109,14 +110,17 @@ type Transcript struct {
 	KeptAt    time.Time `json:"kept_at,omitzero"`
 	DeletedAt time.Time `json:"deleted_at,omitzero"`
 	Indexed   bool      `json:"indexed,omitempty"`
+	Apart     string    `json:"apart,omitempty"`
 }
 
 // TranscriptQuery asks for a window before a cursor (or the end), around a
 // record by its ID (At), or after a cursor, waiting up to Wait for something
-// new. An empty Session means the current conversation; Item is a WorkItem's
+// new. An empty Session means the current conversation; Host is the host a
+// conversation of no agent's is on, "" for this machine; Item is a WorkItem's
 // ID to read instead, of that conversation; Limit 0 means the daemon's
 // default.
 type TranscriptQuery struct {
+	Host    string
 	Session string
 	Item    string
 	Before  string

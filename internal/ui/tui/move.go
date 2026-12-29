@@ -23,8 +23,9 @@ import (
 // follows the move, tolerating failed looks while the daemon restarts; once
 // it starts, in iTerm2 it runs attn attach in the tab the move left (once its
 // shell is back at the prompt), so you stay where you were; otherwise a toast
-// says Enter opens it. There is no key: moves are rare, and the palette finds
-// them by name.
+// says Enter opens it. A move that ends nothing (model.HarnessFacts' MovesBeside)
+// begins at once and leaves its tab as it is. There is no key: moves are rare, and the
+// palette finds them by name.
 
 // The palette's move rows, by name; neither has a binding.
 const (
@@ -49,12 +50,14 @@ const (
 
 // moveConfirm is the open move confirmation: the agent, its tab as found when
 // you asked (while its Claude runs), and what the move would leave behind, or
-// that the daemon can't tell (unknown).
+// that the daemon can't tell (unknown); replaces says that it restarts its harness's
+// server.
 type moveConfirm struct {
 	agent     model.Agent
 	tab       terminal.Tab
 	variables []string
 	unknown   bool
+	replaces  bool
 }
 
 // moveFollow is a move the board follows until it ends: its agent, the tab
@@ -104,7 +107,7 @@ type (
 // moveItems is the palette's move rows for its agent: Move into attn (dimmed,
 // saying why, where it doesn't apply), and Call off the move while one is
 // open (dimmed while attn ends its Claude or resumes its conversation). None
-// for a harness attn doesn't move (OpenCode).
+// for a harness attn doesn't move.
 func (m Model) moveItems(a model.Agent, ok bool) []paletteItem {
 	if !ok || !m.harnessCan(a.Harness, model.CapMove) {
 		return nil
@@ -120,6 +123,9 @@ func (m Model) moveItems(a model.Agent, ok bool) []paletteItem {
 	}
 	it := newItem(kindAction, moveRow, "Move into attn", "", moveSynonyms)
 	it.detail = "its tab gets its shell back"
+	if model.HarnessFactsOf(a.Harness).MovesBeside {
+		it.detail = "its tab goes on showing it too"
+	}
 	it.why, it.ofAgent = cantMove(a), true
 	return []paletteItem{it}
 }
@@ -134,7 +140,7 @@ func cantMove(a model.Agent) string {
 		return "attn hosts it already"
 	case !live(a):
 		return "its process has ended: u resumes it in attn's tmux"
-	case a.PID == 0 && model.HarnessWordsOf(a.Harness).Served:
+	case a.PID == 0 && model.HarnessWordsOf(a.Harness).Served && !model.HarnessFactsOf(a.Harness).MovesBeside:
 		return model.HarnessWordsOf(a.Harness).InDaemon()
 	case a.Kind != model.KindInteractive || a.Parent != "":
 		return "it runs as a background job, in no terminal of yours"
@@ -178,7 +184,7 @@ func (m Model) onMovePreview(msg movePreviewMsg) (tea.Model, tea.Cmd) {
 	for _, v := range msg.preview.Variables {
 		vars = append(vars, clean(v))
 	}
-	m.moving = &moveConfirm{agent: msg.agent, tab: msg.tab, variables: vars, unknown: msg.preview.Unknown}
+	m.moving = &moveConfirm{agent: msg.agent, tab: msg.tab, variables: vars, unknown: msg.preview.Unknown, replaces: msg.preview.Replaces != nil}
 	return m, nil
 }
 
@@ -228,10 +234,10 @@ func (m Model) onMoved(msg movedMsg) (tea.Model, tea.Cmd) {
 }
 
 // movesNow reports whether a, as the board saw it, is at the point a move
-// waits for: its turn done, or ended in an error. The daemon also waits for
-// background work.
+// waits for: its turn done, or ended in an error; or its move ends nothing. The
+// daemon also waits for background work.
 func movesNow(a model.Agent) bool {
-	return a.Activity == model.ActivityNeedsYou && (a.Because == model.BecauseTurnDone || a.Because == model.BecauseError)
+	return model.HarnessFactsOf(a.Harness).MovesBeside || a.Activity == model.ActivityNeedsYou && (a.Because == model.BecauseTurnDone || a.Because == model.BecauseError)
 }
 
 // followMove looks at f's move, waiting for it to end.
@@ -244,7 +250,7 @@ func (m Model) followMove(f moveFollow) tea.Cmd {
 }
 
 // onMoveFollowed takes a look at a followed move: still open, it looks again;
-// started, it runs attn attach in the tab left behind; failed, it says why;
+// started, it runs attn attach in the tab left behind, if it left one; failed, it says why;
 // called off, it says nothing more. A failed look is retried shortly (the
 // daemon may be restarting) until moveLookTries fail in a row, or abandoned at
 // once if the daemon says there is no such move; a toast then says Enter
@@ -272,6 +278,9 @@ func (m Model) onMoveFollowed(msg moveFollowedMsg) (tea.Model, tea.Cmd) {
 		return m, m.requestFetch()
 	case msg.op.State != model.OperationStarted:
 		return m, nil
+	case model.HarnessFactsOf(f.agent.Harness).MovesBeside:
+		m.addToast(toastOK, title+" moved into attn · Enter opens it")
+		return m, m.requestFetch()
 	}
 	ctx, here := m.ctx, m.here
 	return m, func() tea.Msg {
@@ -317,7 +326,14 @@ func (m Model) moveBox(c moveConfirm) string {
 		when = "ends in its tab once its turn is done, then resumes in attn's tmux, the same agent with its arguments"
 	}
 	becomes, know := tabWords(c.tab, h)
+	if h.Facts.MovesBeside {
+		when = "goes on; attn opens it in its tmux too, the same agent with its arguments"
+		becomes, know = "goes on showing it, until you close it there", ""
+	}
 	out.body = append(k.fact("its "+h.Word, when), k.fact("its tab", becomes)...)
+	if c.replaces {
+		out.body = append(out.body, k.warn("It "+model.RestartsServer(c.agent.Harness)+".")...)
+	}
 	switch {
 	case c.unknown:
 		out.body = append(out.body, k.fact("left behind", "unknown: attn can't read its environment, and it resumes in your login shell's")...)

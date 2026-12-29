@@ -508,3 +508,52 @@ func TestMoveCutShort(t *testing.T) {
 		t.Errorf("stopped as it put the transcript back: %+v, ended %q", got, h.node.ended)
 	}
 }
+
+// A move of an OpenCode session ends nothing and looks at nothing first: it opens the
+// session in attn's tmux, in your login shell's environment, while your TUI and its turn
+// go on. Asked, it says that OpenCode's server restarts where another version is
+// installed than the one running.
+func TestAMoveOpensAnOpenCodeSessionBeside(t *testing.T) {
+	info := node.HarnessInfo{ID: model.HarnessOpenCode, Name: "OpenCode", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "restart", "move"}}
+	f := newFixture(t, func(o *Options) {
+		n := o.Node.(*fakeNode)
+		n.harnesses, n.transcripts = append(slices.Clone(testHarnesses), info), present{}
+		n.snap.Health.Harnesses = append(n.snap.Health.Harnesses, node.HarnessHealth{Harness: info.ID, LastAttempt: testNow, LastSuccess: testNow, Version: "2.6.7", ServerVersion: "2.5.1"})
+		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) {
+			so.Hosts, so.Log, so.Harnesses = true, o.Log, append(slices.Clone(testHarnesses), info)
+		})
+		o.LoginEnv = func(context.Context) ([]string, error) { return loginEnv, nil }
+	})
+	r := testRun("opencode:ses_a", model.ActivityRunning, "")
+	r.Harness, r.PID, r.Cwd, r.TTY, r.Terminal = info.ID, 0, t.TempDir(), "/dev/ttys030", model.TerminalITerm2
+	r.Pane = node.Pane{Key: "pid:30:30", PID: 30}
+	r.Conversation.SessionID, r.Args, r.ArgsRead = "ses_a", []string{"--auto"}, true
+	f.node.set(r)
+	f.srv.Sync()
+
+	rec := f.do(t, http.MethodGet, "/v1/agents/"+state.AgentID("local", r.Key)+"/move", nil)
+	if got := decode[model.MovePreview](t, rec, "application/json"); got.Replaces == nil || *got.Replaces != (model.ServerReplaced{From: "2.5.1", To: "2.6.7"}) {
+		t.Errorf("GET move: %d %+v", rec.Code, got)
+	}
+	code, op := f.moveAgent(t, r, "k-m1")
+	if code != http.StatusCreated {
+		t.Fatalf("POST move: %d", code)
+	}
+	f.node.start = func(_ context.Context, spec node.RunSpec) (node.Started, error) {
+		beside := r
+		beside.Pane, beside.Terminal, beside.RunID = node.Pane{Key: "pid:31:31", PID: 31, Screen: true}, model.TerminalTmux, spec.ID
+		f.node.set(beside)
+		return node.Started{ID: spec.ID, Key: r.Key}, nil
+	}
+	looks := f.node.looks
+	f.takeMoveSteps(t.Context())
+	if len(f.node.ended) != 0 || f.node.looks != looks {
+		t.Errorf("ended %q, looked %d times; want your TUI left alone", f.node.ended, f.node.looks-looks)
+	}
+	if starts := f.node.Starts(); len(starts) != 1 || starts[0].Resume != "ses_a" || !slices.Equal(starts[0].Args, r.Args) || !slices.Equal(starts[0].Env, loginEnv) {
+		t.Errorf("started %+v", starts)
+	}
+	if got, _ := f.srv.opts.State.Operation(op.ID); got.State != model.OperationStarted {
+		t.Errorf("once attn's TUI shows it: %+v", got)
+	}
+}

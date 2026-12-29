@@ -202,7 +202,7 @@ type message struct {
 	// completed is when a response's step ended.
 	completed time.Time
 	parts     []part
-	// whole says it was read for a search, which has what its texts are the
+	// whole says it was read for a search or the index, which has what its texts are the
 	// beginnings of in uncut, as its parts do.
 	whole bool
 	uncut uncut
@@ -255,21 +255,39 @@ func chars(s string, n int) string {
 	return s
 }
 
-// messageArgs are the cut lengths, in messageColumns' order; whole is for a
-// search.
-func messageArgs(whole bool) []any {
+// extent is how much a read takes of each message and part: what a record shows
+// (takeShown), all a search looks through (takeWhole), or only what was said, for
+// attn's index (takeSaid).
+type extent int
+
+const (
+	takeShown extent = iota
+	takeWhole
+	takeSaid
+)
+
+// messageArgs are the cut lengths, in messageColumns' order.
+func messageArgs(e extent) []any {
 	text, output := textChars, outputChars
-	if whole {
+	switch e {
+	case takeWhole:
 		text, output = wholeChars, wholeChars
+	case takeSaid:
+		text, output = saidRunes+1, 0
+	case takeShown:
 	}
 	return []any{text, text, text, text, text, output}
 }
 
 // partArgs are the cut lengths, in queryParts' order, and whether to read all a
-// tool was given; whole is for a search.
-func partArgs(whole bool) []any {
-	if whole {
+// tool was given.
+func partArgs(e extent) []any {
+	switch e {
+	case takeWhole:
 		return []any{wholeChars, wholeChars, wholeChars, true, wholeChars}
+	case takeSaid:
+		return []any{saidRunes + 1, 0, 0, false, 0}
+	case takeShown:
 	}
 	return []any{textChars, inputChars, outputChars, false, 0}
 }

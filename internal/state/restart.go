@@ -385,7 +385,7 @@ func (s *State) saves(a agent, asked bool) bool {
 // hold mu.
 func (s *State) takeRestart(b *batch, a agent, key, hash string, save bool, now time.Time) (store.Operation, error) {
 	op := store.Operation{
-		ID: operationID(key), Key: key, Kind: model.OperationRestart, AgentID: a.rec.ID, RunKey: a.run, RunID: a.runID,
+		ID: operationID(key), Key: key, Kind: model.OperationRestart, AgentID: a.rec.ID, RunKey: a.proc(), RunID: a.runID,
 		Hash: hash, Save: save, Version: s.healthOf(a.rec.Harness).Version, State: model.OperationWaiting, CreatedAt: now,
 	}
 	b.ops = append(b.ops, op)
@@ -465,7 +465,7 @@ func (s *State) RestartSteps() []RestartStep {
 				s.restarts[r.op.AgentID] = r
 				continue
 			}
-			step.Start, step.Replace = &res, s.agents[r.op.AgentID].run
+			step.Start, step.Replace = &res, s.agents[r.op.AgentID].proc()
 			r.checked, r.replaces = res, step.Replace
 		}
 		r.step = stepTaken
@@ -530,7 +530,7 @@ func (s *State) BeginStart(opID string, now time.Time) (res Resume, replace stri
 		return Resume{}, "", false
 	}
 	res, _ = s.restartResume(r)
-	if ready := s.readyToStart(r, a, now); !ready || !res.asChecked(r.checked) || a.run != r.replaces {
+	if ready := s.readyToStart(r, a, now); !ready || !res.asChecked(r.checked) || a.proc() != r.replaces {
 		r.step = stepNone
 		if ready {
 			r.changes++
@@ -543,7 +543,7 @@ func (s *State) BeginStart(opID string, now time.Time) (res Resume, replace stri
 		return Resume{}, "", false
 	}
 	was := r
-	r.op.State, r.op.RunKey, r.op.RunID, r.op.Deadline = model.OperationStarting, a.run, a.runID, time.Time{}
+	r.op.State, r.op.RunKey, r.op.RunID, r.op.Deadline = model.OperationStarting, a.proc(), a.runID, time.Time{}
 	r.began, r.left = now, false
 	b := newBatch()
 	b.ops = append(b.ops, r.op)
@@ -563,7 +563,7 @@ func (s *State) BeginStart(opID string, now time.Time) (res Resume, replace stri
 	}
 	s.settle(true, now)
 	res, _ = s.restartResume(r)
-	return res, a.run, true
+	return res, r.op.RunKey, true
 }
 
 // PutOff puts back the step of the move or restart opID, handed out and not
@@ -656,7 +656,7 @@ func (s *State) StartTaken(opID string, err error, now time.Time) model.Operatio
 		return s.operationOf(opID)
 	}
 	r.step = stepNone
-	if errors.Is(err, node.ErrNotExited) && s.agents[r.op.AgentID].run == r.op.RunKey && !r.outlived {
+	if errors.Is(err, node.ErrNotExited) && s.agents[r.op.AgentID].proc() == r.op.RunKey && !r.outlived {
 		r.outlived = true
 		s.logOutlived(r)
 	}
@@ -710,7 +710,7 @@ func (s *State) logOutlived(r restart) {
 // process (attn exec-run) gave up waiting for it. Callers hold mu.
 func (s *State) restartOutlives(h store.Hosted) bool {
 	r, ok := s.restarts[h.AgentID]
-	return ok && r.op.State == model.OperationStarting && r.op.RunID == h.RunID && s.agents[h.AgentID].run == r.op.RunKey
+	return ok && r.op.State == model.OperationStarting && r.op.RunID == h.RunID && s.agents[h.AgentID].proc() == r.op.RunKey
 }
 
 // restartOutlived notes, once, that the restart starting on ended run h finds
@@ -799,7 +799,7 @@ func (s *State) restartWaiting(r restart, a agent, now time.Time) {
 	}
 	if r.op.Save {
 		save := saveReply(r, a, s.savePrompt(a.rec.ID), now)
-		r.op.State, r.op.RunKey, r.op.RunID, r.op.Deadline = model.OperationSaving, a.run, a.runID, now.Add(SaveWait)
+		r.op.State, r.op.RunKey, r.op.RunID, r.op.Deadline = model.OperationSaving, a.proc(), a.runID, now.Add(SaveWait)
 		b := newBatch()
 		b.ops = append(b.ops, r.op, save)
 		if err := s.commit(b, now); err != nil {
@@ -836,7 +836,7 @@ func saveID(opID string) string { return operationID(saveKeyPrefix + opID) }
 func (s *State) restartSaving(r restart, a agent, now time.Time) {
 	switch {
 	case r.step != stepNone:
-	case a.run != r.op.RunKey:
+	case !a.unshown && a.proc() != r.op.RunKey:
 		s.endRestart(r, model.OperationSkipped, Reason{Text: whyOtherRun}, store.SourcePoll, now)
 	case r.save.ID == "":
 		// Claude hasn't taken it yet, and its wait hasn't ended.
@@ -883,19 +883,19 @@ func (s *State) saveFailure(save store.Operation, harness string) string {
 // unended, or a desk's new Claude misses DeskComesBack. Callers hold mu.
 func (s *State) restartStarting(r restart, a agent, now time.Time) {
 	switch {
-	case a.run != "" && a.runID == r.op.RunID && a.run != r.op.RunKey:
+	case a.run != "" && a.runID == r.op.RunID && a.proc() != r.op.RunKey:
 		s.endRestart(r, model.OperationStarted, Reason{}, store.SourcePoll, now)
-	case r.outlived && a.run != r.op.RunKey:
+	case r.outlived && a.proc() != r.op.RunKey:
 		s.endRestart(r, model.OperationFailed, Reason{Cause: CauseNotExited, Text: fmt.Sprintf(whyRestartOutlived, model.HarnessWord(a.rec.Harness))}, store.SourcePoll, now)
-	case !r.answered.IsZero() && now.Sub(r.answered) >= exitWait && a.run == r.op.RunKey:
+	case !r.answered.IsZero() && now.Sub(r.answered) >= exitWait && a.proc() == r.op.RunKey:
 		s.endRestart(r, model.OperationFailed, Reason{Cause: CauseNoAnswer, Text: fmt.Sprintf(whyNeverCame, model.HarnessWord(a.rec.Harness))}, store.SourcePoll, now)
-	case r.step == stepNone && r.left && a.run == r.op.RunKey && a.runID == r.op.RunID:
+	case r.step == stepNone && r.left && a.proc() == r.op.RunKey && a.runID == r.op.RunID:
 		why := whyLeft
 		if s.harnessCan(a.rec.Harness, model.CapQuit) {
 			why = whyLeftQuitting
 		}
 		s.endRestart(r, model.OperationFailed, Reason{Cause: CauseDaemonStopped, Text: fmt.Sprintf(why, model.HarnessWord(a.rec.Harness))}, store.SourcePoll, now)
-	case r.desk && a.run != r.op.RunKey && r.gone.IsZero():
+	case r.desk && a.proc() != r.op.RunKey && r.gone.IsZero():
 		r.gone = now
 		s.restarts[r.op.AgentID] = r
 	case r.desk && !r.gone.IsZero() && now.Sub(r.gone) >= DeskComesBack:
@@ -1091,12 +1091,12 @@ func (s *State) restartExited(h store.Hosted) string {
 	return why + harness.SeeWhy(h.Dir, rec.SessionID, false)
 }
 
-// restartEnds reports whether a's live run is the process a starting restart
-// ends: attn hangs it up, and nothing it does as it exits counts as you ending
-// it. Callers hold mu.
+// restartEnds reports whether a's live run ends with the process a starting
+// restart ends: attn hangs it up, and nothing it does as it exits counts as you
+// ending it. Callers hold mu.
 func (s *State) restartEnds(a agent) bool {
 	r, ok := s.restarts[a.rec.ID]
-	return ok && r.op.State == model.OperationStarting && a.run != "" && a.run == r.op.RunKey
+	return ok && r.op.State == model.OperationStarting && a.endsWith(r.op.RunKey)
 }
 
 // restartingNow reports whether attn has a restart of agent id open. Callers
@@ -1187,6 +1187,11 @@ func (s *State) restartView(a agent) *model.Restart {
 		return nil
 	}
 	v := &model.Restart{Operation: r.op.ID, State: r.op.State, Save: r.op.Save, Version: r.op.Version}
+	if h := s.healthOf(a.rec.Harness); r.op.State != model.OperationStarting {
+		if server, ok := (model.HarnessStatus{Version: r.op.Version, ServerVersion: h.ServerVersion}).Replacing(); ok {
+			v.Replaces = server.From
+		}
+	}
 	switch r.op.State {
 	case model.OperationWaiting:
 		v.Waits = cmp.Or(s.restartWaits(a, r.op.Save), s.lookWaits(r.op.AgentID, r.putOff))

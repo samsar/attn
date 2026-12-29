@@ -8,11 +8,14 @@
 // where the fixture has them, its sessions and the models it has loaded
 // for each folder, noting each sync the plugin asks for. A TUI fixture may
 // also give the TUI's argv, whether its tabs are on (tabsEnabled), its
-// location, which it has only after locationAfter ms, and how long to run
+// location, which it has only after locationAfter ms, a client that takes
+// prompts, or refuses them as refuses says, the replies left for it in
+// ATTN_HOME by file name, PID standing for its own, and how long to run
 // before it unloads the plugin (wait, in ms). It cleans the plugin up, as
 // OpenCode does as it unloads one, then prints what setup returned, how
-// long it took, its own pid and the syncs asked for, and exits.
-import { readFileSync, readdirSync } from "node:fs"
+// long it took, its own pid, the syncs asked for and the prompts sent, and
+// exits.
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -55,14 +58,29 @@ if (mode === "server") {
       location: { sync: sync("location"), model: { list: (location) => location && tabs.models[location.directory], sync: sync("model") } },
     }
   }
+  if (tabs.client) {
+    const prompt = async (input) => {
+      prompted.push(input)
+      if (tabs.client.refuses) throw Object.assign(new Error("PLANTED"), tabs.client.refuses)
+    }
+    ctx.client = { session: { prompt } }
+  }
+  if (tabs.left) {
+    const folder = path.join(process.env.ATTN_HOME, "opencode")
+    mkdirSync(folder)
+    for (const [name, reply] of Object.entries(tabs.left)) {
+      writeFileSync(path.join(folder, name.replace("PID", process.pid)), JSON.stringify(reply))
+    }
+  }
   if (tabs.wait) setTimeout(drained, tabs.wait)
   else drained()
 }
 
 const synced = []
+const prompted = []
 const began = performance.now()
 const cleanup = plugin.setup(ctx)
 const took = performance.now() - began
 await done
 cleanup()
-console.log(JSON.stringify({ id: plugin.id, returned: typeof cleanup, took, pid: process.pid, synced }))
+console.log(JSON.stringify({ id: plugin.id, returned: typeof cleanup, took, pid: process.pid, synced, prompted }))

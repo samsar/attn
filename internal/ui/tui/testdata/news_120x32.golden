@@ -1,32 +1,32 @@
- ┌┐┼┼┌┐                                                                                                                 
- └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────────────────────────────────────────────── 
-                                                                                   ~  chief    a  archived →    ?  keys 
-                      ╭─ What's new  v0.5.0 ─────────────────────────────────────────────────────╮
+ ┌┐┼┼┌┐               ╭─ What's new  v0.6.0 ─────────────────────────────────────────────────────╮                      
+ └┴└└┘└               │  Search on every agent and host, and a new look                          │  2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agent  │                                                                          │  ─────────────────── 
+                      │  · Search (6) finds what was said in Codex and OpenCode too, and on      │  chived →    ?  keys 
+                      │    your hosts.                                                           │
   ◆ NEEDS YOU         │                                                                          │                  0   
- ━━━━━━━━━━━━━━━━━━━  │  Setup, upgrades by themselves, and Linux                                │  ━━━━━━━━━━━━━━━━━━━ 
+ ━━━━━━━━━━━━━━━━━━━  │  · attn reply reaches OpenCode agents. They restart onto a new version,  │  ━━━━━━━━━━━━━━━━━━━ 
+                      │    and a session of yours opens in attn beside your own window.          │                      
+      nothing needs   │                                                                          │  thing parked        
+                      │  · An agent's Overview is one column: its goal first, then what you      │                      
+                      │    asked and what it answered.                                           │                      
                       │                                                                          │                      
-      nothing needs   │  · attn finds the coding agents you have by itself, with nothing to      │  thing parked        
+                      │  · Every popup looks and works the same, and New agent remembers the     │                      
+                      │    last host and agent you chose.                                        │                      
+                      │                                                                          │                      
+                      │  v0.5.0                                                                  │                      
+                      │  Setup, upgrades by themselves, and Linux                                │                      
+                      │  · attn finds the coding agents you have by itself, with nothing to      │                      
                       │    turn on in config.yaml. S on the board, or attn setup, connects       │                      
                       │    them.                                                                 │                      
-                      │                                                                          │                      
                       │  · After an upgrade the daemon and an open board move to the new attn    │                      
                       │    by themselves, and attn's hooks follow.                               │                      
-                      │                                                                          │                      
                       │  · attn upgrade brings the newest version, however attn was installed;   │                      
                       │    --check only looks.                                                   │                      
-                      │                                                                          │                      
                       │  · attn runs on Linux, installed by a script. Enter goes to your kitty   │                      
                       │    and WezTerm tabs.                                                     │                      
-                      │                                                                          │                      
                       │  · An agent can install and check attn for you: attn setup --plan --     │                      
                       │    json, attn doctor --json, attn docs agents.                           │                      
-                      │                                                                          │                      
                       ├──────────────────────────────────────────────────────────────────────────┤                      
                       │                                                              esc  close  │                      
-                      ╰──────────────────────────────────────────────────────────────────────────╯                      
-                                                                                                                        
-                                                                                                                        
-                                                                                                                        
- ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+ ───────────────────  ╰──────────────────────────────────────────────────────────────────────────╯  ─────────────────── 
   /  search   N  new agent   h/l  ←/→   j/k  ↓/↑   !  next ◆   q  quit                                ctrl+z  show less 

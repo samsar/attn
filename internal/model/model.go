@@ -442,6 +442,9 @@ const (
 	CapMove    = "move"
 	CapReply   = "reply"
 	CapQueue   = "queue"
+	// CapSaid is a node's: it gives what was said in its harnesses' conversations,
+	// for the index a search goes through.
+	CapSaid = "said"
 )
 
 // HarnessStatus is a harness the daemon runs. Default means runs start on

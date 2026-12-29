@@ -24,37 +24,63 @@ type SearchIndex interface {
 	// afresh it takes the place of all read of f before, as a subagent's always
 	// does. A part that leaves the conversation out drops all said in it.
 	PutSaid(ctx context.Context, f SearchFile, part harness.SaidPart, afresh bool) error
-	// KeepHarnesses deletes all that is of any harness but ids.
+	// KeepHarnesses deletes all that is of any harness but ids, on every machine,
+	// and KeepHosts all that was said on any host but names: this machine's stays.
 	KeepHarnesses(ctx context.Context, ids []string) error
-	// PutSources records where each conversation can be read now, by session:
-	// those not named, nowhere when sources are all there are, else where they
-	// could be before.
-	PutSources(ctx context.Context, sources map[string]model.SaidSource, all bool) error
-	// PutWhole records that every transcript had been read at at, and
+	KeepHosts(ctx context.Context, names []string) error
+	// PutSources records where each of host's conversations can be read now, by
+	// session. One not named is as unlisted says of its harness, or, of a harness
+	// that isn't in it, where it was before.
+	PutSources(ctx context.Context, host string, sources map[string]model.SaidSource, unlisted map[string]Unlisted) error
+	// PutWhole records that every transcript on host had been read at at, and
 	// SearchStats returns it with the index's numbers.
-	PutWhole(ctx context.Context, at time.Time) error
+	PutWhole(ctx context.Context, host string, at time.Time) error
 	SearchStats(ctx context.Context) (SearchStats, error)
 	// FindSaid returns the messages that match, an FTS5 query (memory.Match),
 	// up to each of a conversation's, the best first, of up to limit
 	// conversations (0 for all), the last spoken in first; and how many
 	// conversations match.
 	FindSaid(ctx context.Context, match string, each, limit int) ([]SaidHit, int, error)
-	// SaidIn returns the harness and folder of session, a conversation the index
-	// holds, or ErrNotFound.
-	SaidIn(ctx context.Context, session string) (harnessID, folder string, err error)
-	// SaidAround returns a page of what was said in session, or in item, a
-	// subagent of its: up to limit messages before one, after one, or around
+	// SaidIn returns what the index holds of c, or ErrNotFound.
+	SaidIn(ctx context.Context, c ConversationKey) (SaidIn, error)
+	// SaidAround returns a page of what was said in c, or in item, a subagent of its: up to limit messages before one, after one, or around
 	// record, else the last.
-	SaidAround(ctx context.Context, session, item string, q SaidQuery) (SaidPage, error)
+	SaidAround(ctx context.Context, c ConversationKey, item string, q SaidQuery) (SaidPage, error)
 	Close() error
 }
 
+// ConversationKey names a conversation the index holds: its harness's id for it, and
+// the host it is on, "" for this machine. A home folder kept on two machines has the
+// same ids on both.
+type ConversationKey struct{ Host, Session string }
+
+// SaidIn is a conversation the index holds: its harness and folder, and where it can
+// be read.
+type SaidIn struct {
+	Harness string
+	Folder  string
+	Source  model.SaidSource
+}
+
+// Unlisted is what a harness's list of its conversations, whole, says of one that
+// isn't in it.
+type Unlisted string
+
+const (
+	// UnlistedKept: its harness deletes them by age, so the index keeps its words,
+	// alone.
+	UnlistedKept Unlisted = "kept"
+	// UnlistedDeleted: you deleted it, so it leaves the index.
+	UnlistedDeleted Unlisted = "deleted"
+)
+
 // SearchFile is how far a transcript, a conversation's or its subagent Item's,
 // was read: the file, its size when last looked at, and Place, where the next
-// read begins. A copy attn keeps has no Device or Inode. Placed says that the
-// conversation's folder was read, and with it whether it is left out; LeftOut
-// marks one the index leaves out.
+// read begins. Host is where it is, "" for this machine. A copy attn keeps has no
+// Device or Inode. Placed says that the conversation's folder was read, and with
+// it whether it is left out; LeftOut marks one the index leaves out.
 type SearchFile struct {
+	Host    string
 	Harness string
 	Session string
 	Item    string
@@ -67,20 +93,22 @@ type SearchFile struct {
 }
 
 // SearchStats is the index's numbers: its conversations, those among them
-// whose text it alone still has, its messages, its size on disk, and when
-// every transcript had been read, zero before the first time.
+// whose text it alone still has, its messages, its size on disk, and by host, ""
+// for this machine, when every transcript there had been read, absent before the
+// first time.
 type SearchStats struct {
 	Conversations int
 	Alone         int
 	Messages      int
 	Bytes         int64
-	WholeAt       time.Time
+	WholeAt       map[string]time.Time
 }
 
 // SaidHit is a message found, with its conversation: its title and folder,
 // when it was last spoken in, where it can be read, and how many of its
 // messages match. Score is how well this one does: the lower, the better.
 type SaidHit struct {
+	Host    string
 	Harness string
 	Session string
 	Title   string

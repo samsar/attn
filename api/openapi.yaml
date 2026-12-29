@@ -385,7 +385,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: The agent is of a harness the daemon doesn't run (`no-harness`), or on a host whose attn is older and can't search a transcript (`urn:attn:problem:host-older`), or of a harness whose transcripts attn can't search yet (`urn:attn:problem:not-searched`).
+          description: The agent is of a harness the daemon doesn't run (`no-harness`), or on a host whose attn is older and can't search a transcript (`urn:attn:problem:host-older`), or of a harness whose transcripts attn can't search yet (`urn:attn:problem:not-searched`), or its transcript is too long to search, and would be again (`urn:attn:problem:too-long-to-search`).
           content:
             application/problem+json:
               schema:
@@ -411,18 +411,24 @@ paths:
   /v1/conversations/{session}/transcript:
     get:
       operationId: conversationTranscript
-      summary: A window of a conversation on this machine, as records
+      summary: A window of a conversation, as records
       description: |
         A conversation the search index holds (GET /v1/search), whether or
         not attn knows an agent it is of, read as
-        GET /v1/agents/{id}/transcript reads an agent's: from Claude's
-        transcript, attn's copy of one Claude deleted, or, asked for `at` a
-        message with neither left, what the index kept.
+        GET /v1/agents/{id}/transcript reads an agent's: from its harness's
+        transcript, on the host it is on; attn's copy of one Claude deleted;
+        or, asked for `at` a message with neither left, or whose host isn't
+        answering, what the index kept.
       parameters:
         - name: session
           in: path
           required: true
           description: The conversation's session id.
+          schema:
+            type: string
+        - name: host
+          in: query
+          description: The host the conversation is on, as GET /v1/search names it; this machine when absent.
           schema:
             type: string
         - name: item
@@ -475,7 +481,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "404":
-          description: The index holds no such conversation.
+          description: The index holds no such conversation, or attn no longer has its host.
           content:
             application/problem+json:
               schema:
@@ -501,7 +507,7 @@ paths:
   /v1/conversations/{session}/transcript/matches:
     get:
       operationId: conversationMatches
-      summary: Where a conversation on this machine holds the words searched for
+      summary: Where a conversation holds the words searched for
       description: |
         A conversation the search index holds, searched as
         GET /v1/agents/{id}/transcript/matches searches an agent's.
@@ -510,6 +516,11 @@ paths:
           in: path
           required: true
           description: The conversation's session id.
+          schema:
+            type: string
+        - name: host
+          in: query
+          description: The host the conversation is on, as GET /v1/search names it; this machine when absent.
           schema:
             type: string
         - name: q
@@ -543,13 +554,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         "404":
-          description: The index holds no such conversation.
+          description: The index holds no such conversation, or attn no longer has its host.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "409":
-          description: "`search: off` in config.yaml (`urn:attn:problem:search-off`): there is no index."
+          description: "`search: off` in config.yaml (`urn:attn:problem:search-off`): there is no index. Or as for an agent's."
           content:
             application/problem+json:
               schema:
@@ -2382,13 +2393,15 @@ paths:
       operationId: search
       summary: The conversations where something was said
       description: |
-        Every conversation Claude Code keeps on this machine, and Antigravity
-        where it is on (`harnesses` of the status's `search` names them), and
-        those deleted that attn has a copy of or had read, is searched by what
-        was said in it: your prompts, the agent's replies, and the report of
-        each subagent it ran. Tool calls and what they gave back, thinking and
-        attachments aren't, nor are `claude -p` conversations, the chief of
-        staff's, and what a rewind of Antigravity's took back.
+        Every conversation the harnesses that are on keep, on this machine and
+        on each host (`harnesses` and `hosts` of the status's `search` name
+        them), and those Claude deleted that attn has a copy of or had read, is
+        searched by what was said in it: your prompts, the agent's replies, and
+        the report of each subagent it ran. Tool calls and what they gave back,
+        thinking and attachments aren't, nor are `claude -p` and `codex exec`
+        conversations, the chief of staff's, and what a rewind or a revert took
+        back. What was said on a host attn isn't connected to is searched as
+        attn had read it; attn connects to none for it.
 
         A conversation is found where one message holds every word, each by
         its start, whatever the case and accents. The conversations last
@@ -3570,6 +3583,7 @@ components:
             - urn:attn:problem:host-not-answering
             - urn:attn:problem:host-older
             - urn:attn:problem:not-searched
+            - urn:attn:problem:too-long-to-search
             - urn:attn:problem:signed-out
             - urn:attn:problem:no-hooks
             - urn:attn:problem:bad-stats
@@ -5101,7 +5115,10 @@ components:
           description: When attn found that Claude had deleted the transcript; absent for one read from Claude's own.
         indexed:
           type: boolean
-          description: The transcript is gone and attn has no copy; the records are the prompts and replies the search index kept, all there is, and the conversation can't be resumed.
+          description: The transcript is gone and attn has no copy, or, with `apart`, its host isn't answering; the records are the prompts and replies the search index kept.
+        apart:
+          type: string
+          description: The host that has the transcript, which isn't answering; absent for one read, or gone.
     Matches:
       type: object
       description: The records of a conversation, or of a piece of its background work, that hold every word searched for.
@@ -5143,7 +5160,7 @@ components:
           description: There is no transcript attn can find, as GET /v1/agents/{id}/transcript says.
         indexed:
           type: boolean
-          description: The transcript is gone and attn has no copy; the prompts and replies the search index kept were searched.
+          description: The transcript is gone and attn has no copy, or its host isn't answering; the prompts and replies the search index kept were searched.
     Match:
       type: object
       required: [record]
@@ -6635,13 +6652,16 @@ components:
       type: object
       required: [harness, session_id, title, folder, cwd, source, matches, said]
       properties:
+        host:
+          type: string
+          description: The host it is on; absent for this machine.
         harness:
           type: string
         session_id:
           type: string
         title:
           type: string
-          description: Yours, else Claude's; empty for one with neither.
+          description: Yours, else its harness's; empty for one with neither.
         folder:
           type: string
           description: "What to call the folder in `cwd`: its last element, `~` for the home directory, `?` where it isn't known."
@@ -6655,7 +6675,7 @@ components:
         source:
           type: string
           enum: [transcript, copy, index]
-          description: "Where it can be read: Claude's `transcript`; attn's `copy`, Claude having deleted it; or the `index` alone, which has only its prompts and replies: it can't be resumed."
+          description: "Where it can be read: its harness's `transcript`; attn's `copy`, Claude having deleted it; or the `index` alone, which has only its prompts and replies: it can't be resumed."
         agent:
           type: string
           description: The agent it is of; absent for one attn never knew.
@@ -6677,7 +6697,7 @@ components:
             $ref: "#/components/schemas/SaidLine"
         resume:
           type: array
-          description: The commands that go on with one attn never knew, for you to run; attn runs neither. Absent for an agent's, and where nothing is left to resume.
+          description: The commands that go on with one attn never knew, for you to run; attn runs neither. Absent for an agent's, for one on a host, and where nothing is left to resume.
           items:
             type: string
     SearchState:
@@ -6716,6 +6736,25 @@ components:
           items:
             type: string
           description: The harnesses whose conversations it takes in, by id.
+        hosts:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchHost"
+          description: How it stands with what was said on each host; absent without one.
+    SearchHost:
+      type: object
+      description: How the search index stands with a host's conversations.
+      required: [host, state]
+      properties:
+        host:
+          type: string
+        state:
+          type: string
+          enum: [ready, building, failed]
+          description: "`ready` once each was read, though attn is no longer connected to it; `building` until then; `failed` where its attn is too old to give them."
+        why:
+          type: string
+          description: What keeps it from `ready`; absent while attn reads them.
     Left:
       type: object
       description: How and when an agent left the board; present while it is off it.

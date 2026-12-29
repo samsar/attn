@@ -22,7 +22,9 @@ import (
 // may wait long; DELETE cancels it while it waits. RunMoves takes each move's
 // step when due: once your login shell, the agent's folder and its
 // transcript say it can be resumed here, it ends your Claude (node.End) and
-// resumes the conversation in attn's tmux as recovery does, a few at a time.
+// resumes the conversation in attn's tmux as recovery does, a few at a time. A
+// move of a harness whose server runs a session for several clients ends nothing,
+// and waits for nothing.
 
 const (
 	// maxMoveBody caps a move's request, which takes no body.
@@ -40,11 +42,12 @@ const (
 
 // movePreview answers what moving agent id into attn's tmux now would leave
 // behind: 200 with the variable names, read from its Claude's process, or
-// unknown when the node finds no environment to read; 409 cant-move saying
+// unknown when the node finds no environment to read, and the server that
+// starting it there replaces; 409 cant-move saying
 // why, for an agent attn can't move or whose process has ended.
 func (s *Server) movePreview(w http.ResponseWriter, r *http.Request) {
 	s.refresh(r)
-	run, err := s.opts.State.MoveSource(r.PathValue("id"))
+	run, harness, err := s.opts.State.MoveSource(r.PathValue("id"))
 	if err != nil {
 		s.moveRefused(w, r, err)
 		return
@@ -62,14 +65,15 @@ func (s *Server) movePreview(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, node.ErrNoProcess):
 		writeProblem(w, r, http.StatusConflict, problemCantMove, "its process has ended: resume brings it back, in attn's tmux")
 		return
-	case errors.Is(err, node.ErrNoEnv):
-		s.writeJSON(w, r, model.MovePreview{Variables: []string{}, Unknown: true})
-		return
-	case err != nil:
+	case err != nil && !errors.Is(err, node.ErrNoEnv):
 		s.serverError(w, r, err)
 		return
 	}
-	s.writeJSON(w, r, model.MovePreview{Variables: append([]string{}, names...)})
+	preview := model.MovePreview{Variables: append([]string{}, names...), Unknown: err != nil}
+	if replaces, ok := s.replacing(model.HostLocal, harness); ok {
+		preview.Replaces = &replaces
+	}
+	s.writeJSON(w, r, preview)
 }
 
 // move takes a move of agent id into attn's tmux: 201 with its waiting
@@ -176,6 +180,7 @@ func (s *Server) takeMoveSteps(ctx context.Context, g *errgroup.Group) {
 // or a turn begun meanwhile would end with it. It stays ending while that
 // Claude outlives End's wait, which the poll settles. Otherwise it resumes as
 // recovery does. Cut short by the daemon stopping, it is left for the next daemon.
+// A step that ends nothing (state.MoveStep's Beside) only resumes.
 func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string, envErr error) {
 	switch {
 	case cutShort(ctx):
@@ -193,7 +198,8 @@ func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string
 		s.opts.State.MoveFailed(step.Op.ID, why, s.opts.Now())
 		return
 	}
-	if r, ok := s.opts.Node.(node.Readier); ok && !step.Gone {
+	ends := !step.Gone && !step.Beside
+	if r, ok := s.opts.Node.(node.Readier); ok && ends {
 		err := r.ReadyEnd(ctx, step.Run)
 		switch {
 		case cutShort(ctx):
@@ -204,7 +210,7 @@ func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string
 			return
 		}
 	}
-	if !step.Gone && !s.seenAnew(ctx, step.Op.ID, step.Resume.Harness) {
+	if ends && !s.seenAnew(ctx, step.Op.ID, step.Resume.Harness) {
 		return
 	}
 	run, ok := s.opts.State.BeginEnd(step.Op.ID, s.opts.Now())
@@ -215,7 +221,7 @@ func (s *Server) moveStep(ctx context.Context, step state.MoveStep, env []string
 	var err error
 	if run != "" {
 		err = s.opts.Node.End(ctx, run)
-	} else if !s.hasEnded(step) {
+	} else if !step.Beside && !s.hasEnded(step) {
 		return
 	}
 	res, ok := s.opts.State.MoveEnded(step.Op.ID, err, s.opts.Now())

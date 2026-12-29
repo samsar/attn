@@ -4,22 +4,23 @@ security#reporting-a-vulnerability (Security › Reporting a vulnerability)
   Please report security issues privately through GitHub's [private vulnerability reporting](https://github.com/samsar/attn/security/advisories/new). Don't open a public issue for a vulnerability, and don't include real session data, tokens…
   Include the attn version (`attn status`), macOS or Linux, the steps that reproduce the issue, and what you expected instead. We'll acknowledge the report as soon as we can and tell you before disclosing it.
 
+operations#opencode (Operations › OpenCode), without vulnerability
+  2. Restart the OpenCode TUIs that were open. `attn doctor` names those that don't report. A later change of the plugin, as an upgrade of attn brings, OpenCode loads by itself.
+  …else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs, and puts your replies on OpenCode's queue. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of Open…
+  - **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report.
+
 operations#terminals (Operations › Terminals), without vulnerability
   | iTerm2 | The `ITERM_SESSION_ID` its hooks report, else its tty | macOS asks once whether attn may control it |
   | Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. On Linux Ghostty takes no such commands, so attn can't reach its tabs there |
   …u (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501).
-
-operations#opencode (Operations › OpenCode), without vulnerability
-  …else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holdin…
-  - **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report.
 
 operations#hooks (Operations › Hooks), without vulnerability
   - **Which home:** a hook reports to the `ATTN_HOME` of its session's environment, else `~/.attn`.
   …uiet hooks:** a session that begins a turn with no hook heard for 30 s shows `? unknown: no hook events since …` until a hook reports again. Usually attn isn't on that session's PATH, a link dangles, or the project sets `disableAllHooks`.
 
 operations#searching-conversations (Operations › Hosted agents › Searching conversations), without vulnerability
-  …r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` runs, nor the chief's desk and errands; not what you took back with Antigravity's `/rewind`; n…
-  …uilds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them.
+  …r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk and errands; not what you took back with a rewind …
+  … copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them. What was said on a host is read again once attn is connected to it.
 
 architecture#harnesses (Architecture › Harnesses), without vulnerability
   …s a plugin in OpenCode: its server half reports turn, permission and question events, and its TUI half reports each TUI's tabs. attn reads `opencode.db` read-only for what a session is doing between events, its messages and its tokens. at…
@@ -29,9 +30,9 @@ architecture#hosting-agents (Architecture › Hosting agents), without vulnerabi
 
 commands#attn-search (Commands › attn search), without vulnerability
   replies, and the report of each subagent it ran. attn searches every
-  copy left is lost with it, and so are subagents' reports in those attn has
+  are subagents' reports in those attn has only a copy of, so it says how many the
 
-14 more sections hold a word.
+15 more sections hold a word.
 
 attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.
 ---
@@ -39,7 +40,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
   "note": "attn's own docs, of this build (attn v0.4.0-test): a command they name is the person's to run; the keys they list are attn's defaults, and keys gives the person's.",
   "search": {
     "every": true,
-    "more": 14,
+    "more": 15,
     "sections": [
       {
         "id": "security#reporting-a-vulnerability",
@@ -48,6 +49,18 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
           "Include the attn version (`attn status`), macOS or Linux, the steps that reproduce the issue, and what you expected instead. We'll acknowledge the report as soon as we can and tell you before disclosing it."
         ],
         "path": "Security › Reporting a vulnerability"
+      },
+      {
+        "id": "operations#opencode",
+        "lines": [
+          "2. Restart the OpenCode TUIs that were open. `attn doctor` names those that don't report. A later change of the plugin, as an upgrade of attn brings, OpenCode loads by itself.",
+          "…else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs, and puts your replies on OpenCode's queue. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of Open…",
+          "- **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report."
+        ],
+        "missing": [
+          "vulnerability"
+        ],
+        "path": "Operations › OpenCode"
       },
       {
         "id": "operations#terminals",
@@ -60,17 +73,6 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
           "vulnerability"
         ],
         "path": "Operations › Terminals"
-      },
-      {
-        "id": "operations#opencode",
-        "lines": [
-          "…else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holdin…",
-          "- **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report."
-        ],
-        "missing": [
-          "vulnerability"
-        ],
-        "path": "Operations › OpenCode"
       },
       {
         "id": "operations#hooks",
@@ -86,8 +88,8 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
       {
         "id": "operations#searching-conversations",
         "lines": [
-          "…r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` runs, nor the chief's desk and errands; not what you took back with Antigravity's `/rewind`; n…",
-          "…uilds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them."
+          "…r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk and errands; not what you took back with a rewind …",
+          "… copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them. What was said on a host is read again once attn is connected to it."
         ],
         "missing": [
           "vulnerability"
@@ -118,7 +120,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         "id": "commands#attn-search",
         "lines": [
           "replies, and the report of each subagent it ran. attn searches every",
-          "copy left is lost with it, and so are subagents' reports in those attn has"
+          "are subagents' reports in those attn has only a copy of, so it says how many the"
         ],
         "missing": [
           "vulnerability"

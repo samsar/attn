@@ -48,6 +48,10 @@ const (
 	// maxLate is how many reads of one conversation may be out past readLimit
 	// before no more is asked of it: where it hangs, the others keep their places.
 	maxLate = 2
+	// indexLimit is how long the index's read of one may take, which nobody waits
+	// for, and maxIndexReads how many of those may be out.
+	indexLimit    = 30 * time.Second
+	maxIndexReads = 2
 )
 
 // busy is a node.ErrBusy, after which a retry may work, in words of its own.
@@ -70,7 +74,9 @@ type transcripts struct {
 	// readAt reads one, and is where they make one slow.
 	readAt func(f *os.File, b []byte, at int64) (int, error)
 	reads  *looks.Looks
-	asked  atomic.Uint64
+	// indexing makes the index's reads.
+	indexing *looks.Looks
+	asked    atomic.Uint64
 	// opens counts the reads of tallies, to tell which began later.
 	opens atomic.Uint64
 	// lookLimit is how long a read may take that a look at the agents waits for,
@@ -103,7 +109,7 @@ type transcripts struct {
 func newTranscripts(cfg Config) *transcripts {
 	return &transcripts{
 		brain: filepath.Join(cfg.Home, stateDir, brainDir), log: cfg.Log, openFile: openRegular, stat: cfg.Stat, readAt: (*os.File).ReadAt,
-		reads: looks.New(cfg.Log, readLimit, maxReads), lookLimit: cfg.lookLimit, late: map[string]int{},
+		reads: looks.New(cfg.Log, readLimit, maxReads), indexing: looks.New(cfg.Log, indexLimit, maxIndexReads), lookLimit: cfg.lookLimit, late: map[string]int{},
 		tallies: map[string]tally{}, heads: map[string]head{}, earlier: map[string]earlier{}, odd: map[string]oddRun{}, copies: map[string]copied{},
 	}
 }
@@ -123,10 +129,15 @@ func ask[T any](ctx context.Context, t *transcripts, id string, call func(contex
 // askOnce is ask, but makes no call while another about what is out: a look
 // that comes every few seconds leaves one behind where files hang, not all.
 func askOnce[T any](ctx context.Context, t *transcripts, id, what string, call func(context.Context) (T, error)) (T, error) {
-	within, cancel := context.WithTimeout(ctx, readLimit)
+	return askWithin(ctx, t, t.reads, readLimit, id, what, call)
+}
+
+// askWithin is askOnce through reads, whose calls may each take limit.
+func askWithin[T any](ctx context.Context, t *transcripts, reads *looks.Looks, limit time.Duration, id, what string, call func(context.Context) (T, error)) (T, error) {
+	within, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	got, err := looks.Do(within, t.reads, what, func() (T, error) {
-		late := time.AfterFunc(readLimit, func() { t.addLate(id, 1) })
+	got, err := looks.Do(within, reads, what, func() (T, error) {
+		late := time.AfterFunc(limit, func() { t.addLate(id, 1) })
 		defer func() {
 			if !late.Stop() {
 				t.addLate(id, -1)
@@ -143,7 +154,7 @@ func askOnce[T any](ctx context.Context, t *transcripts, id, what string, call f
 		return got, node.ErrBusy // the rest answer
 	case looks.Unanswered(err), errors.Is(err, context.DeadlineExceeded):
 		return got, errNoAnswer
-	case errors.Is(err, node.ErrBusy):
+	case errors.Is(err, node.ErrBusy), errors.Is(err, node.ErrTooLong):
 		return got, err // of one it made itself, in its words
 	case errors.Is(err, fs.ErrNotExist):
 		return got, fs.ErrNotExist

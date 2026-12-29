@@ -90,6 +90,10 @@ func (h Home) ChiefConfig() string { return filepath.Join(h.Path, "chief-config"
 // usage there, so that the question writes nothing in yours.
 func (h Home) Agy() string { return filepath.Join(h.Path, "agy") }
 
+// OpenCode is where attn leaves a reply for its plugin in OpenCode's TUIs to
+// send, which looks for the folder under this name.
+func (h Home) OpenCode() string { return filepath.Join(h.Path, "opencode") }
+
 // Stats is the folder of the attn.db copy that attn mcp's sql reads. The
 // daemon removes it at startup.
 func (h Home) Stats() string { return filepath.Join(h.Path, "stats") }

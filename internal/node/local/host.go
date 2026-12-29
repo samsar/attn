@@ -1,6 +1,7 @@
 package local
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -138,15 +139,7 @@ func (n *Node) ready(ctx context.Context, spec node.RunSpec) (_ node.RunSpec, _ 
 	if err != nil {
 		return spec, tmux.Spec{}, "", err
 	}
-	if r, ok := part[harness.Readies](n, spec.Harness); ok {
-		readied := spec
-		readied.Env = n.completed(spec.Harness, spec.Env)
-		if err := r.Ready(ctx, readied); err != nil {
-			return spec, run, says, err
-		}
-		n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
-	}
-	return spec, run, says, nil
+	return spec, run, says, n.readies(ctx, spec)
 }
 
 // runSpec builds the runtime spec from the command spec's harness launches, and
@@ -196,13 +189,35 @@ func (n *Node) ReadyRestart(ctx context.Context, spec node.RestartSpec) (func(co
 	if err != nil {
 		return nil, err
 	}
-	if r, ok := part[harness.Replaces](n, spec.Harness); ok {
-		if err := r.Replace(ctx, spec.RunSpec, pid); err != nil {
-			return nil, err
-		}
+	if err := n.readyToReplace(ctx, spec.RunSpec, pid); err != nil {
+		return nil, err
 	}
 	run.Replaces = tmux.Process{PID: pid, Start: start}
 	return func(ctx context.Context) (node.Started, error) { return n.replace(ctx, spec, run, says) }, nil
+}
+
+// readyToReplace has spec's harness say whether spec can go on in a new process
+// once pid has ended, in its own look for that where it has one
+// (harness.Replaces), else as before any start (harness.Readies).
+func (n *Node) readyToReplace(ctx context.Context, spec node.RunSpec, pid int) error {
+	if r, ok := part[harness.Replaces](n, spec.Harness); ok {
+		return r.Replace(ctx, spec, pid)
+	}
+	return n.readies(ctx, spec)
+}
+
+// readies has spec's harness ready what its runs need (harness.Readies).
+func (n *Node) readies(ctx context.Context, spec node.RunSpec) error {
+	r, ok := part[harness.Readies](n, spec.Harness)
+	if !ok {
+		return nil
+	}
+	spec.Env = n.completed(spec.Harness, spec.Env)
+	if err := r.Ready(ctx, spec); err != nil {
+		return err
+	}
+	n.log.Debug("its harness is ready", "run", spec.ID, "harness", spec.Harness)
+	return nil
 }
 
 // replace is Restart once it is ready: run replaces the process it names.
@@ -531,13 +546,13 @@ func (n *Node) runOf(id string) (node.Run, bool) {
 	return runs[i], true
 }
 
-// hostedRun is the key of the run the last observation saw as run id,
-// other than but, or "".
+// hostedRun is the key of the run the last observation saw as run id, in
+// another process than but, or "".
 func (n *Node) hostedRun(id, but string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, r := range n.runs() {
-		if r.RunID == id && r.Key != but {
+		if r.RunID == id && cmp.Or(r.Process(), r.Key) != but {
 			return r.Key
 		}
 	}

@@ -25,7 +25,7 @@ var refused = []struct {
 	why   string
 }{
 	{[]string{"--session", "-s", "--continue", "-c"}, "attn chooses the session: leave out "},
-	{[]string{"--standalone", "--server"}, "attn starts OpenCode on its shared server, so its turns outlive the TUI: leave out "},
+	{ownServer, "attn starts OpenCode on its shared server, so its turns outlive the TUI: leave out "},
 	{[]string{"--print-logs"}, "it would write OpenCode's log into the agent's pane: leave out "},
 	{[]string{"-h", "--help", "-v", "--version", "--wizard", "--completions"}, "it starts no TUI: leave out "},
 }

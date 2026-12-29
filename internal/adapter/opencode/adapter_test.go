@@ -245,6 +245,30 @@ func TestATUIInRex(t *testing.T) {
 	}
 }
 
+// The TUI in attn's tmux is the pane of the session on its screen, whatever TUI of
+// yours has it in front too, and of no other.
+func TestTheTUIAttnHostsComesFirst(t *testing.T) {
+	path, _ := openCodeDB(t)
+	a, _ := testAdapter(t, path, nil)
+	tuiShows(a, tuiKey, "ses_fakedone0002", "ses_fakefail0004")
+	hosted := model.HookEvent{V: 1, Harness: ID, Event: ReportTabs, At: time.Now(), Hosted: true,
+		Tabs: []model.HookTab{{SessionID: "ses_fakedone0002", Active: true}}, Screen: "ses_fakedone0002"}
+	a.Take(withReporter(hosted, otherTUIKey))
+	runs := byKey(observe(t, a).Runs)
+	if r := runs["opencode:ses_fakedone0002"]; r.Pane.Key != otherTUIKey || !r.Pane.Screen {
+		t.Errorf("the session both show: pane %+v, want attn's", r.Pane)
+	}
+	if r := runs["opencode:ses_fakefail0004"]; r.Pane.Key != tuiKey {
+		t.Errorf("one that yours alone shows: pane %+v", r.Pane)
+	}
+	tuiCloses(a, otherTUIKey)
+	hosted.At, hosted.Tabs, hosted.Screen = time.Now(), []model.HookTab{{SessionID: "ses_fakefail0004", Active: true}}, "ses_fakefail0004"
+	a.Take(withReporter(hosted, otherTUIKey))
+	if r := byKey(observe(t, a).Runs)["opencode:ses_fakedone0002"]; r.Pane.Key != tuiKey {
+		t.Errorf("once attn's shows another: pane %+v, want yours", r.Pane)
+	}
+}
+
 // When two TUIs show a session, its pane is the TUI where its tab is in
 // front; one TUI can be the pane of several runs.
 func TestTwoTUIsOneSession(t *testing.T) {
@@ -724,19 +748,15 @@ func TestShows(t *testing.T) {
 	}
 }
 
-// OpenCode's rules: events route by session, the database keeps no wait,
-// and it reports how runs end. It has hooks, transcripts and versions only,
-// and starts nothing.
+// OpenCode's rules: events route by session, the database keeps no wait, it
+// reports how runs end, and names what it takes off a queue.
 func TestTheHarness(t *testing.T) {
 	a := New(Config{})
-	if a.Rules() != (harness.Rules{}) {
+	if a.Rules() != (harness.Rules{NamesQueued: true}) {
 		t.Errorf("rules %+v", a.Rules())
 	}
-	if got := strings.Join(harness.Capabilities(a), ","); got != "hooks,transcripts,end,arguments,versions,served,begin,interrupt" {
+	if got := strings.Join(harness.Capabilities(a), ","); got != "hooks,transcripts,end,arguments,versions,served,begin,interrupt,restart,move,reply,queue" {
 		t.Errorf("capabilities %s", got)
-	}
-	if model.HarnessWordsOf(a.ID()).NoReply == "" {
-		t.Error("attn doesn't reply to it, and doesn't say why")
 	}
 	if a.ID() != model.HarnessOpenCode || a.Name() != "OpenCode" {
 		t.Errorf("%s, %s", a.ID(), a.Name())

@@ -32,7 +32,7 @@ func benchModel(b *testing.B, nAgents int) Model {
 			Since:     now.Add(-time.Duration(i*3+5) * time.Minute),
 			CreatedAt: now.Add(-time.Duration(i+1) * time.Hour),
 			Model:     "claude-opus-4-6",
-			Detail:    "working on step 3 of the plan",
+			Detail:    "working on the parser",
 			Display: model.Display{
 				Glyph: cols[ci].Glyph,
 				Label: "turn done",

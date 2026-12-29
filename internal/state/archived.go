@@ -34,9 +34,8 @@ type Said struct {
 // Archived returns every agent off the board, except the chief's desk, most
 // recent to leave first, narrowed by search: each search word must appear, in
 // any case, in its title, Claude's title, folder, goal or done-when, or one of
-// its conversations be in said, by session. Those found only so come with the
-// best line said.
-func (s *State) Archived(search string, said map[string]Said) (model.Archived, error) {
+// its conversations be in said. Those found only so come with the best line said.
+func (s *State) Archived(search string, said map[store.ConversationKey]Said) (model.Archived, error) {
 	search = CleanSearch(search)
 	words := searchWords(search)
 	best, err := s.bestSaid(said)
@@ -48,7 +47,7 @@ func (s *State) Archived(search string, said map[string]Said) (model.Archived, e
 		return model.Archived{}, err
 	}
 	for _, a := range out.Agents {
-		if b, ok := best[a.ID]; ok {
+		if b, ok := best[agentOn{a.ID, a.Host}]; ok {
 			if out.Said == nil {
 				out.Said = map[string]model.SaidLine{}
 			}
@@ -60,7 +59,7 @@ func (s *State) Archived(search string, said map[string]Said) (model.Archived, e
 
 // archivedView is Archived without the lines said, which are made without
 // holding mu. It drops from best the agents that words find by themselves.
-func (s *State) archivedView(search string, words []string, best map[string]Said) (model.Archived, error) {
+func (s *State) archivedView(search string, words []string, best map[agentOn]Said) (model.Archived, error) {
 	stored, err := s.loadArchived()
 	if err != nil {
 		return model.Archived{}, err
@@ -80,10 +79,10 @@ func (s *State) archivedView(search string, words []string, best map[string]Said
 	}
 	matching := slices.DeleteFunc(slices.Clone(archived), func(a model.Agent) bool {
 		if matchesArchived(a, words) {
-			delete(best, a.ID)
+			delete(best, agentOn{a.ID, a.Host})
 			return false
 		}
-		_, ok := best[a.ID]
+		_, ok := best[agentOn{a.ID, a.Host}]
 		return !ok
 	})
 	slices.SortFunc(matching, func(a, b model.Agent) int {
@@ -101,17 +100,27 @@ type conversationAgentLookup interface {
 	ConversationAgentsOf(ctx context.Context, sessions []string) (map[string]string, error)
 }
 
-// bestSaid returns the best of said among each agent's conversations, by agent
-// id: of equals the last said, then by session, so that a refresh shows the
-// same. It reads the store without holding mu.
-func (s *State) bestSaid(said map[string]Said) (map[string]Said, error) {
-	best := make(map[string]Said, len(said))
+// agentOn is an agent whose conversation something was said in, and the host that
+// conversation is on: the agent's own, but where a session id is on two machines.
+type agentOn struct{ id, host string }
+
+// bestSaid returns the best of said among each agent's conversations: of equals the
+// last said, then by session, so that a refresh shows the same. It reads the store
+// without holding mu.
+func (s *State) bestSaid(said map[store.ConversationKey]Said) (map[agentOn]Said, error) {
+	best := make(map[agentOn]Said, len(said))
 	if len(said) == 0 {
 		return best, nil
 	}
 	ctx, cancel := storeCtx()
 	defer cancel()
-	sessions := slices.Sorted(maps.Keys(said))
+	conversations := slices.SortedFunc(maps.Keys(said), func(a, b store.ConversationKey) int {
+		return cmp.Or(cmp.Compare(a.Session, b.Session), cmp.Compare(a.Host, b.Host))
+	})
+	sessions := make([]string, len(conversations))
+	for i, c := range conversations {
+		sessions[i] = c.Session
+	}
 	var (
 		agents map[string]string
 		err    error
@@ -124,14 +133,15 @@ func (s *State) bestSaid(said map[string]Said) (map[string]Said, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read whose conversations these are: %w", err)
 	}
-	for _, session := range sessions {
-		h := said[session]
-		id, ok := agents[session]
+	for _, c := range conversations {
+		h := said[c]
+		id, ok := agents[c.Session]
 		if !ok {
 			continue
 		}
-		if b, found := best[id]; !found || cmp.Or(cmp.Compare(h.Score, b.Score), b.At.Compare(h.At)) < 0 {
-			best[id] = h
+		on := agentOn{id, cmp.Or(c.Host, s.opts.NodeID)}
+		if b, found := best[on]; !found || cmp.Or(cmp.Compare(h.Score, b.Score), b.At.Compare(h.At)) < 0 {
+			best[on] = h
 		}
 	}
 	return best, nil

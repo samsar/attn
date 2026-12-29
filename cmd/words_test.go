@@ -105,8 +105,8 @@ func TestCommandsInTheHarnesssOwnWords(t *testing.T) {
 }
 
 // What attn's commands say of an OpenCode agent is true of OpenCode: its server
-// runs on without a TUI, --session opens its session, and attn sends it no
-// reply, whatever it begins with.
+// runs on without a TUI, --session opens its session, and its queue takes words
+// alone.
 func TestCommandsOfAnOpenCodeAgent(t *testing.T) {
 	session := func(key string, a model.Activity) node.Run {
 		r := boardRuns()[1]
@@ -119,7 +119,7 @@ func TestCommandsOfAnOpenCodeAgent(t *testing.T) {
 	s := harnessAPI(t, model.HarnessOpenCode, working, background, yours)
 	s.Node.SetTranscripts(&cliTranscripts{missing: 10})
 	id := func(session string) string { return state.AgentID("local", "opencode:"+session) }
-	const noReply = "attn doesn't reply to OpenCode agents yet: OpenCode takes a reply only on its command line, where other processes and its log would read it; reply in its own window\n"
+	const noCommand = "it begins with ! or /, and OpenCode's queue takes words, not commands: give it the command in its session\n"
 	for _, tt := range []struct {
 		code int
 		want string
@@ -127,10 +127,10 @@ func TestCommandsOfAnOpenCodeAgent(t *testing.T) {
 	}{
 		{exitFailure, id("ses_b") + " is in no TUI attn can find: cd " + background.Cwd + " && opencode --session ses_b opens it\n", []string{"attach", id("ses_b")}},
 		{exitFailure, "is working: --end ends its OpenCode anyway, and --keep-running leaves it running\n", []string{"agent", "done", id("ses_a")}},
-		{exitFailure, "reply to " + id("ses_c") + ": " + noReply, []string{"reply", id("ses_c"), "/new"}},
-		{exitFailure, "reply to " + id("ses_c") + ": " + noReply, []string{"reply", id("ses_c"), "/new", "--command"}},
-		{exitFailure, "reply to " + id("ses_c") + ": " + noReply, []string{"reply", id("ses_c"), "a\x1bb"}},
-		{exitFailure, "reply to " + id("ses_c") + ": " + noReply, []string{"reply", id("ses_c"), "go on"}},
+		{exitFailure, "reply to " + id("ses_c") + ": " + noCommand, []string{"reply", id("ses_c"), "/new"}},
+		{exitFailure, "reply to " + id("ses_c") + ": " + noCommand, []string{"reply", id("ses_c"), "/new", "--command"}},
+		{exitFailure, "reply to " + id("ses_c") + ": it holds a control character, which attn puts on no queue\n", []string{"reply", id("ses_c"), "a\x1bb"}},
+		{exitFailure, "reply to " + id("ses_c") + ": it runs in a terminal of yours, which attn doesn't type into", []string{"reply", id("ses_c"), "go on"}},
 		{0, "", []string{"agent", "edit", id("ses_c"), "--title", "mine"}},
 		{0, "mine (yours; OpenCode's is “design attn”)", []string{"agent", "show", id("ses_c")}},
 		{0, "design attn (OpenCode's)", []string{"agent", "edit", id("ses_c"), "--title", ""}},

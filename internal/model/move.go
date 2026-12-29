@@ -29,9 +29,12 @@ func (m Move) CanCallOff() bool {
 // the environment variables the Claude began with that your login shell
 // lacks or sets differently, which the moved Claude would go without.
 // Unknown means that environment can't be read, and Variables says nothing.
+// Replaces is the harness's server that starting the moved one replaces, for every
+// session of the harness.
 type MovePreview struct {
-	Variables []string `json:"variables"`
-	Unknown   bool     `json:"unknown,omitempty"`
+	Variables []string        `json:"variables"`
+	Unknown   bool            `json:"unknown,omitempty"`
+	Replaces  *ServerReplaced `json:"replaces,omitempty"`
 }
 
 // ProblemCantMove refuses a move into attn's tmux, or calling one off,
@@ -42,6 +45,9 @@ const ProblemCantMove = "urn:attn:problem:cant-move"
 // it.
 func (m Move) Words(harness string) string {
 	word := HarnessWord(harness)
+	if HarnessFactsOf(harness).MovesBeside && (m.State == OperationEnding || m.State == OperationStarting) {
+		return "into attn: opening it in attn's tmux"
+	}
 	switch m.State {
 	case OperationEnding:
 		if m.NotExited {

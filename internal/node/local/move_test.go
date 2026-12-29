@@ -369,3 +369,71 @@ func TestLeftBehind(t *testing.T) {
 		t.Errorf("LeftBehind of a process with no environment to read = %q, %v; want ErrNoEnv", got, err)
 	}
 }
+
+// shared is OpenCode as far as these tests go: a session is its server's, which ready
+// readies, and a TUI shows it.
+type shared struct {
+	*fakeObserver
+	ready func(node.RunSpec) error
+}
+
+func (shared) ID() string                     { return model.HarnessOpenCode }
+func (shared) Carried(argv []string) []string { return argv[1:] }
+
+func (s shared) Observe(ctx context.Context) (harness.Observation, error) {
+	obs, err := s.fakeObserver.Observe(ctx)
+	for i := range obs.Runs {
+		obs.Runs[i].Harness = model.HarnessOpenCode
+	}
+	return obs, err
+}
+
+func (s shared) Ready(_ context.Context, spec node.RunSpec) error { return s.ready(spec) }
+
+// run runs a node of s until the test ends.
+func (s shared) run(t *testing.T, opts Options) *Node {
+	t.Helper()
+	opts.Log = slog.New(slog.DiscardHandler)
+	n := New(harness.NewRegistry(s), opts)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = n.Run(ctx) // it ends with ctx
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	synctest.Wait()
+	return n
+}
+
+// An OpenCode session has no process of its own: what a move of it carries and leaves
+// behind is what the TUI that shows it began with, read again as another shows it.
+func TestAMoveGoesByTheTUIThatShowsASession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.UnixMicro(1_700_000_000_000_000)
+		procs := &fakeProcesses{
+			procs: []platform.Proc{{PID: 4242, Start: began}, {PID: 4300, Start: began}},
+			args:  map[int][]string{4242: {"opencode", "--auto"}, 4300: {"opencode"}},
+			env:   map[int][]string{4242: {"AWS_PROFILE=dev", "HOME=/Users/test"}},
+		}
+		session := node.Run{
+			Key: "opencode:ses_a", Harness: model.HarnessOpenCode, Kind: model.KindInteractive, Terminal: model.TerminalITerm2,
+			Pane: node.Pane{Key: node.ProcessKey(4242, began), PID: 4242},
+		}
+		obs := &fakeObserver{runs: []node.Run{session}}
+		n := shared{fakeObserver: obs}.run(t, Options{Processes: procs})
+		if args, read := runArgsOf(t, n, session.Key); !read || !slices.Equal(args, []string{"--auto"}) {
+			t.Errorf("its arguments %q, read %t; want its TUI's", args, read)
+		}
+		if got, err := n.LeftBehind(t.Context(), session.Key, []string{"HOME=/Users/test"}); err != nil || !slices.Equal(got, []string{"AWS_PROFILE"}) {
+			t.Errorf("left behind %q, %v; want what its TUI has", got, err)
+		}
+		session.Pane.Key, session.Pane.PID = node.ProcessKey(4300, began), 4300
+		obs.setRuns(session)
+		time.Sleep(idleInterval)
+		synctest.Wait()
+		if args, read := runArgsOf(t, n, session.Key); !read || len(args) != 0 {
+			t.Errorf("shown by another: %q, read %t; want that one's", args, read)
+		}
+	})
+}

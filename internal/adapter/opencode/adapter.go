@@ -5,9 +5,10 @@
 // transcripts come from OpenCode's database, read-only (db.go, messages.go,
 // transcripts.go). It starts TUIs in attn's tmux (launch.go), and runs no
 // other opencode but `service start` before each and `api` to interrupt a
-// turn, and, on a host, what tells its version and which accounts are
-// connected (version.go, accounts.go). It writes nothing of OpenCode's but
-// attn's plugin folder, and never opens a credential.
+// turn or take a reply back, and, on a host, what tells its version and which
+// accounts are connected (version.go, accounts.go). Replies go through attn's
+// plugin (queue.go). It writes nothing of OpenCode's but attn's plugin folder,
+// and never opens a credential.
 package opencode
 
 import (
@@ -56,6 +57,7 @@ var (
 	_ harness.Served      = (*Adapter)(nil)
 	_ harness.Transcripts = (*Adapter)(nil)
 	_ harness.Finds       = (*Adapter)(nil)
+	_ harness.Searched    = (*Adapter)(nil)
 	_ harness.Versioned   = (*Adapter)(nil)
 	_ harness.Connected   = (*Adapter)(nil)
 	_ harness.InLogin     = (*Adapter)(nil)
@@ -79,9 +81,8 @@ type Config struct {
 	// report before saying what sessions are doing. Zero waits for none.
 	Warmup time.Duration
 	// OnHost says attn serves a host's agents here: its OpenCode is the one
-	// the login shell finds (Login), whose version is asked for where its path
-	// names none, and what a start lacks is for the Mac to say how to put
-	// right. UserHome is the user's home there, under which OpenCode keeps what
+	// the login shell finds (Login), and what a start lacks is for the Mac to
+	// say how to put right. UserHome is the user's home there, under which OpenCode keeps what
 	// the login shell doesn't place.
 	OnHost   bool
 	UserHome string
@@ -91,6 +92,9 @@ type Config struct {
 	// WorkDir is a folder of attn's, which commands not about a project run
 	// in.
 	WorkDir string
+	// Replies is the folder of attn's where attn's plugin looks for a reply to
+	// put on a session's queue.
+	Replies string
 
 	LookPath func(string) (string, error)
 	// ProcInfo tells whether a reporting TUI or server is still alive, by
@@ -143,6 +147,9 @@ type Adapter struct {
 	// claimed sessions under each.
 	runs map[string]run
 	work map[string]model.WorkCounts
+	// answers is where the plugin's word on each reply it was left goes, by the
+	// reply's id.
+	answers map[string]chan string
 	// windows is each model's context window as a TUI last reported it;
 	// servedBy is the server that passed each root session's latest event.
 	windows  map[string]int64
@@ -154,6 +161,8 @@ type Adapter struct {
 	waiting    atomic.Int32
 	warned     atomic.Int64
 	lockWarned atomic.Int64
+	// swept: the first look has dropped the replies an earlier node left.
+	swept sync.Once
 	// facts caches the last read of each session's facts (transcripts.go).
 	factsMu sync.Mutex
 	facts   map[string]factsRead
@@ -170,6 +179,10 @@ type Adapter struct {
 	// so unchanged followOnce ticks skip opening SQLite and scanning tables.
 	followMu   sync.Mutex
 	followEnds map[followKey]followEnd
+
+	// spokenLast is what there was to index as it was last listed.
+	spokenMu   sync.Mutex
+	spokenLast spokenSessions
 
 	// pluginSeen and its answers cache the last look at attn's plugin:
 	// installed that OpenCode's config holds one, of any attn; current that
@@ -191,7 +204,8 @@ type Adapter struct {
 // so its tabs stand until its process goes. missed means an observation
 // found it gone without a closing report. waiting is the session it waits
 // on its home screen to begin, under the id it was started with, since
-// waitingSince.
+// waitingSince. replies says that its plugin puts replies on a session's queue,
+// hosted that it runs in attn's tmux.
 type tui struct {
 	key          string
 	pid          int
@@ -205,6 +219,8 @@ type tui struct {
 	terminalID   string
 	closing      bool
 	missed       bool
+	replies      bool
+	hosted       bool
 	place        *locate.Place
 }
 
@@ -272,6 +288,7 @@ func New(cfg Config) *Adapter {
 		learned:  map[string]string{},
 		runs:     map[string]run{},
 		work:     map[string]model.WorkCounts{},
+		answers:  map[string]chan string{},
 		windows:  map[string]int64{},
 		servedBy: map[string]string{},
 		facts:    map[string]factsRead{},
@@ -289,17 +306,18 @@ func (*Adapter) Matches(argv []string) bool { return Matches(argv) }
 
 func (*Adapter) Interpret(e model.HookEvent) harness.Signal { return Interpret(e) }
 
-// Rules are all false for OpenCode: events match by session, its database
-// keeps no wait on you, and the adapter reports how each run ended.
-func (*Adapter) Rules() harness.Rules { return harness.Rules{} }
+// Rules: events match by session, its database keeps no wait on you, the
+// adapter reports how each run ended, and an event names each prompt taken off
+// a session's queue.
+func (*Adapter) Rules() harness.Rules { return harness.Rules{NamesQueued: true} }
 
 // Recheck does nothing: every observation reads the database afresh.
 func (*Adapter) Recheck(string) {}
 
-// InstalledVersion is the version the path of the OpenCode at path names,
-// or, on a host, where few installs name one, what it says itself.
+// InstalledVersion is the version the path of the OpenCode at path names, as
+// Homebrew's does, else what it says itself.
 func (a *Adapter) InstalledVersion(path string) string {
-	if v := InstalledVersion(path); v != "" || !a.cfg.OnHost {
+	if v := InstalledVersion(path); v != "" {
 		return v
 	}
 	return a.versions.of(path)
@@ -401,6 +419,9 @@ func (a *Adapter) Take(e model.HookEvent) (model.HookEvent, bool) {
 	case ReportServer:
 		a.noteServer(e)
 		return e, false
+	case ReportReply:
+		a.answered(e)
+		return e, false
 	}
 	server, served := a.noteServer(e)
 	if e.Event == EventCreated && e.Parent != "" && e.Parent != e.SessionID {
@@ -427,7 +448,7 @@ func (a *Adapter) reportTabs(e model.HookEvent) {
 		return
 	}
 	t.at = e.At
-	t.closing = e.Kind == kindClosing
+	t.closing, t.replies, t.hosted = e.Kind == kindClosing, e.Replies, e.Hosted
 	if !t.closing {
 		t.tabs, t.screen = e.Tabs, e.Screen
 		if e.Waiting != nil && (t.waiting == nil || *t.waiting != *e.Waiting) {
@@ -592,6 +613,7 @@ func (a *Adapter) Reporting() model.Reporting {
 // returns harness.NotYet. A missing database is empty unless sessions were
 // expected; then, or if it isn't OpenCode 2's or stays locked, Observe fails.
 func (a *Adapter) Observe(ctx context.Context) (harness.Observation, error) {
+	a.swept.Do(a.dropReplies)
 	obs := harness.Observation{Path: a.Path()}
 	if installed, _ := a.plugin(); !installed {
 		a.mu.Lock()
@@ -867,9 +889,15 @@ func (a *Adapter) shows(got sessions) map[string][]*tui {
 // isRoot reports whether s can be a run: not a subagent's, not archived.
 func isRoot(s session) bool { return s.Parent == "" && s.Archived.IsZero() }
 
-// paneOf picks root's pane from ts: the TUI with root in front or on
-// screen, else the first. Callers hold mu.
+// paneOf picks root's pane from ts: the TUI attn hosts with root on screen, whatever
+// TUIs of yours show it too, else one with root in front or on screen, else the
+// first. Callers hold mu.
 func (a *Adapter) paneOf(root string, ts []*tui) *tui {
+	for _, t := range ts {
+		if t.hosted && a.rootOf(t.onScreen()) == root {
+			return t
+		}
+	}
 	for _, t := range ts {
 		if a.rootOf(t.onScreen()) == root {
 			return t
@@ -1014,7 +1042,7 @@ func (a *Adapter) serverVersion() string {
 			if argv, err := a.cfg.ProcArgs(s.pid); err == nil && len(argv) > 0 {
 				v = VersionOfPath(argv[0])
 			}
-			if v == "" && a.cfg.OnHost {
+			if v == "" {
 				if info, err := a.cfg.ProcFile(s.pid); err == nil {
 					v = a.versions.known(info)
 				}

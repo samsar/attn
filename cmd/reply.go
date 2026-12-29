@@ -48,12 +48,13 @@ agent show --json), and refused once the agent has moved on. Text that
 begins with ! or /, which Claude runs as a shell command or a slash
 command, needs --command; Claude doesn't say when it takes a command.
 
-To a Codex agent, attn puts the text on Codex's own queue rather than type
-it, whether or not a terminal shows the agent. Codex looks there every 10 s;
-what it hasn't taken in 30 s, attn takes back. Its queue takes words, not
-commands, and nothing after a turn you interrupted, until you prompt it in
-its session. For a Codex on a host, the attn there does this, also while the
-host is out of reach, and says how it ended once the host answers.
+To a Codex or an OpenCode agent, attn puts the text on the queue the harness
+keeps for the session rather than type it, whether or not a terminal shows
+the agent. OpenCode takes it at once, and Codex looks there every 10 s; what
+isn't taken in 30 s, attn takes back. A queue takes words, not commands, and
+Codex takes nothing from it after a turn you interrupted, until you prompt it
+in its session. For an agent on a host, the attn there does this, also while
+the host is out of reach, and says how it ended once the host answers.
 
 attn never sends a reply twice. It exits 0 once the reply was taken, and 1
 otherwise, saying why, or that it still waits, which attn agent events <id>

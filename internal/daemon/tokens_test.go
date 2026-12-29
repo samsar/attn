@@ -45,17 +45,17 @@ func TestNewSearch(t *testing.T) {
 	h := home.Home{Path: t.TempDir()}
 	ks := config.Load(h.Config(), nil, log, time.Now)
 	read := registryNode{harnesses: harness.NewRegistry(claude.New(claude.Config{ConfigDir: t.TempDir(), Log: log}))}
-	if newSearch(h, read, true, &state.State{}, ks, nil, nil, nil, log) == nil {
+	if newSearch(h, read, true, nil, &state.State{}, ks, nil, nil, nil, log) == nil {
 		t.Error("no index of Claude's conversations")
 	}
 	both := registryNode{harnesses: harness.NewRegistry(
 		claude.New(claude.Config{ConfigDir: t.TempDir(), Log: log}), antigravity.New(antigravity.Config{Bin: "/nowhere/agy", Home: t.TempDir(), OnHost: true, Log: log}),
 	)}
-	if ix := newSearch(h, both, true, &state.State{}, ks, nil, nil, nil, log); ix == nil || !slices.Equal(ix.Status().Harnesses, []string{claude.ID, antigravity.ID}) {
+	if ix := newSearch(h, both, true, nil, &state.State{}, ks, nil, nil, nil, log); ix == nil || !slices.Equal(ix.Status().Harnesses, []string{claude.ID, antigravity.ID}) {
 		t.Error("no index of Claude's and Antigravity's")
 	}
-	unread := registryNode{harnesses: harness.NewRegistry(opencode.New(opencode.Config{Log: log}))}
-	if newSearch(h, unread, true, &state.State{}, ks, nil, nil, nil, log) != nil {
-		t.Error("an index of OpenCode's")
+	mute := registryNode{harnesses: harness.NewRegistry(struct{ harness.Harness }{claude.New(claude.Config{ConfigDir: t.TempDir(), Log: log})})}
+	if newSearch(h, mute, true, nil, &state.State{}, ks, nil, nil, nil, log) != nil {
+		t.Error("an index of a harness that gives no conversations")
 	}
 }

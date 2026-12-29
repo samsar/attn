@@ -51,11 +51,12 @@ func (s *Server) conversationMatches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var of node.TranscriptQuery
-	if !s.foundTranscript(w, r, r.PathValue("session"), &of) {
+	on, ok := s.foundTranscript(w, r, &of)
+	if !ok {
 		return
 	}
 	q.Harness, q.SessionID, q.Cwd = of.Harness, of.SessionID, of.Cwd
-	if m, ok := s.findMatches(w, r, s.opts.Node, q, ""); ok {
+	if m, ok := s.findMatches(w, r, on, q, ""); ok {
 		s.writeJSON(w, r, m)
 	}
 }
@@ -73,14 +74,14 @@ func matchQuery(v url.Values) (node.SearchQuery, error) {
 
 // findMatches has n search for q, for agent id or, with none, in a conversation
 // of no agent's; or answers why it can't, returning false. A transcript that is
-// gone is searched in what the index kept of it.
-func (s *Server) findMatches(w http.ResponseWriter, r *http.Request, n node.Node, q node.SearchQuery, id string) (model.Matches, bool) {
+// gone, or whose host isn't answering, is searched in what the index kept of it.
+func (s *Server) findMatches(w http.ResponseWriter, r *http.Request, n reader, q node.SearchQuery, id string) (model.Matches, bool) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	stopWatching := context.AfterFunc(s.stopping, cancel)
 	defer stopWatching()
 	if s.opts.Search != nil && strings.HasPrefix(q.After, indexCursor) {
-		m, err := s.indexedMatches(ctx, q)
+		m, err := s.indexedMatches(ctx, n.host, q)
 		switch {
 		case errors.Is(err, node.ErrBadCursor):
 			writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
@@ -92,6 +93,16 @@ func (s *Server) findMatches(w http.ResponseWriter, r *http.Request, n node.Node
 	began := time.Now()
 	m, err := n.Search(ctx, q)
 	s.noteSearch(ctx, id, q.After == "", time.Since(began), m, err)
+	apart := n.host != "" && errors.Is(err, node.ErrNotAnswering)
+	if s.opts.Search != nil && (err == nil && m.Missing || apart) {
+		kept, failed := s.indexedMatches(ctx, n.host, q)
+		switch {
+		case failed != nil:
+			s.log.Debug("can't search what the search index kept of a conversation", "request_id", textutil.LogValue(requestID(ctx)), "err", textutil.LogError(failed))
+		case !apart, !kept.Missing:
+			return kept, true
+		}
+	}
 	switch {
 	case err != nil && r.Context().Err() == nil && s.stopping.Err() != nil:
 		writeProblem(w, r, http.StatusServiceUnavailable, problemShuttingDown, "the daemon is shutting down")
@@ -102,16 +113,12 @@ func (s *Server) findMatches(w http.ResponseWriter, r *http.Request, n node.Node
 	case errors.Is(err, node.ErrNotSearched):
 		writeProblem(w, r, http.StatusConflict, problemNotSearched, "attn can't search "+s.harnessName(q.Harness)+"'s transcripts yet")
 		return m, false
+	case errors.Is(err, node.ErrTooLong):
+		writeProblem(w, r, http.StatusConflict, problemTooLong, "this transcript is too long to search")
+		return m, false
 	case err != nil:
 		s.transcriptFailed(w, r, id, q.Harness, err)
 		return m, false
-	}
-	if m.Missing && s.opts.Search != nil {
-		kept, err := s.indexedMatches(ctx, q)
-		if err == nil {
-			return kept, true
-		}
-		s.log.Debug("can't search what the search index kept of a conversation", "request_id", textutil.LogValue(requestID(ctx)), "err", textutil.LogError(err))
 	}
 	return m, true
 }
@@ -138,10 +145,10 @@ func (s *Server) noteSearch(ctx context.Context, id string, first bool, took tim
 // index kept of it reads at a time.
 const indexedPageSize = 200
 
-// indexedMatches searches what the index kept of a conversation, its prompts and
-// replies: missing where that is nothing. A cursor into the transcript, gone
+// indexedMatches searches what the index kept of a conversation on host, its prompts
+// and replies: missing where that is nothing. A cursor into the transcript, gone
 // since, is answered with all of them, reset.
-func (s *Server) indexedMatches(ctx context.Context, q node.SearchQuery) (model.Matches, error) {
+func (s *Server) indexedMatches(ctx context.Context, host string, q node.SearchQuery) (model.Matches, error) {
 	out := model.Matches{SessionID: q.SessionID, Item: q.Item, Matches: []model.Match{}, Reset: q.After != ""}
 	ask := store.SaidQuery{First: true, Limit: indexedPageSize}
 	if after, ok := strings.CutPrefix(q.After, indexCursor); ok {
@@ -154,7 +161,7 @@ func (s *Server) indexedMatches(ctx context.Context, q node.SearchQuery) (model.
 	}
 	found := harness.NewMatcher(q.Search, harness.SearchTime)
 	for later := true; later; {
-		page, err := s.opts.Search.Said(ctx, q.SessionID, q.Item, ask)
+		page, err := s.opts.Search.Said(ctx, store.ConversationKey{Host: host, Session: q.SessionID}, q.Item, ask)
 		if err != nil {
 			return out, fmt.Errorf("search a conversation in the search index: %w", err)
 		}

@@ -50,14 +50,14 @@ var ErrNotV2 = errors.New("opencode.db isn't OpenCode 2's")
 var ErrNoDatabase = errors.New("no opencode.db")
 
 // tables lists the columns each read needs, checked first; session_v2's
-// are in sessionColumns' order.
+// are in sessionColumns' order, but for time_updated, which only querySpoken reads.
 var tables = []struct {
 	name    string
 	columns []string
 }{
 	{"session_v2", []string{
 		"id", "parent_id", "directory", "title", "model", "agent",
-		"time_created", "time_compacting", "time_archived", "time_suspended", "time_idle", "idle_outcome",
+		"time_created", "time_updated", "time_compacting", "time_archived", "time_suspended", "time_idle", "idle_outcome",
 		"tokens_input", "tokens_output", "tokens_reasoning", "tokens_cache_read", "tokens_cache_write", "cost",
 	}},
 	{"session_message", []string{"id", "session_id", "type", "seq", "time_created", "time_updated", "data"}},

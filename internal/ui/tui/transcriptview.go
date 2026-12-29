@@ -83,17 +83,15 @@ func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 }
 
 // copyLines says over tv what it is where it isn't an agent's own: what the
-// search index alone kept, a conversation no agent had, with how to go on with
+// search index has of it, a conversation no agent had, with how to go on with
 // it, or attn's copy, Claude having deleted the transcript, with resume's key
 // where that goes on from it: of the current conversation of an agent attn can
 // bring back.
 func (m Model) copyLines(tv transcriptView, w int) []string {
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	switch {
-	case tv.indexed && tv.item != "":
-		return wrapped(subtle, model.IndexReport, w)
 	case tv.indexed:
-		return wrapped(subtle, model.IndexWords, w)
+		return wrapped(subtle, model.IndexedWords(tv.item, tv.apart), w)
 	case tv.agent == "" && len(m.said.of.Resume) > 0:
 		lines := wrapped(subtle, "attn doesn't know this conversation · to go on with it, in a terminal:", w)
 		for _, l := range m.said.of.Resume {

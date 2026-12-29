@@ -131,6 +131,7 @@ func TestTheForbiddenTablesAreNeverRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = append(got, fmt.Sprintf("%+v", work), fmt.Sprintf("%+v %+v %+v", facts, facts.Prompt, facts.Words))
+	got = append(got, everythingSaid(t, a)...)
 	mu.Lock()
 	defer mu.Unlock()
 	for _, q := range statements {

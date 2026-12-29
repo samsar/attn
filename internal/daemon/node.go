@@ -148,6 +148,9 @@ func ServeNode(ctx context.Context, opts NodeOptions) error {
 	if s, ok := n.(interface{ SetTakes(ids []string) }); ok {
 		srv.SetTakes(s.SetTakes)
 	}
+	if s, ok := n.(node.Speaks); ok {
+		srv.SetSpeaks(s)
+	}
 	ln, err := listen(ctx, socket)
 	if err != nil {
 		return refusal(err, errNotASocket)

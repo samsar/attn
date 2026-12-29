@@ -286,7 +286,10 @@ type content struct {
 	Text string `json:"text"`
 }
 
-// textOf joins the texts of parts, with "[image]" for each image.
+// imageMark stands for an image in a message's text.
+const imageMark = "[image]"
+
+// textOf joins the texts of parts, with imageMark for each image.
 func textOf(parts []content) string {
 	var texts []string
 	for _, c := range parts {
@@ -294,7 +297,7 @@ func textOf(parts []content) string {
 		case c.Text != "":
 			texts = append(texts, c.Text)
 		case strings.Contains(strings.ToLower(c.Type), "image"):
-			texts = append(texts, "[image]")
+			texts = append(texts, imageMark)
 		}
 	}
 	return strings.Join(texts, "\n")

@@ -1,0 +1,14 @@
+{
+  "id": "evt_fake0000000018",
+  "type": "session.inbox.delivered",
+  "created": 1792500060000,
+  "data": {
+    "sessionID": "ses_fakeroot0001",
+    "inboxID": "msg_attn-FAKE"
+  },
+  "durable": {
+    "aggregateID": "ses_fakeroot0001",
+    "seq": 18,
+    "version": 1
+  }
+}

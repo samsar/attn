@@ -348,14 +348,14 @@ func TestReady(t *testing.T) {
 
 	var ran procutil.Cmd
 	cfg.Run = func(_ context.Context, c procutil.Cmd) ([]byte, error) { ran = c; return nil, nil }
-	if err := New(cfg).Ready(t.Context(), node.RunSpec{Begin: minted, Dir: dir}); err != nil || ran.Timeout != 5*time.Second || ran.MaxStdout != 4<<10 || ran.Dir != dir {
+	if err := New(cfg).Ready(t.Context(), node.RunSpec{Begin: minted, Dir: dir}); err != nil || ran.Timeout != 7*time.Second || ran.MaxStdout != 4<<10 || ran.Dir != dir {
 		t.Errorf("bounds: %+v, %v", ran, err)
 	}
 	cfg.Run = func(context.Context, procutil.Cmd) ([]byte, error) {
-		return nil, fmt.Errorf("%w after 5s: %w", procutil.ErrTimeout, context.DeadlineExceeded)
+		return nil, fmt.Errorf("%w after 7s: %w", procutil.ErrTimeout, context.DeadlineExceeded)
 	}
 	if err := New(cfg).Ready(t.Context(), node.RunSpec{Begin: minted, Dir: dir}); !errors.Is(err, node.ErrCantStart) ||
-		!strings.HasSuffix(err.Error(), ": OpenCode's server took longer than 5s to start: try again in a moment") {
+		!strings.HasSuffix(err.Error(), ": OpenCode's server took longer than 7s to start: try again in a moment") {
 		t.Errorf("out of time: %v", err)
 	}
 	cfg.ConfigDir = t.TempDir()
@@ -377,7 +377,7 @@ func TestReadyInItsScope(t *testing.T) {
 	}{
 		{nil, ""},
 		{&procutil.ExitError{Code: 1, Stderr: "Failed to connect to user scope bus"}, "OpenCode's server can't start in a scope of its own (systemd-run): exit status 1: Failed to connect to user scope bus"},
-		{fmt.Errorf("%w after 5s: %w", procutil.ErrTimeout, context.DeadlineExceeded), "OpenCode's server took longer than 5s to start: try again in a moment"},
+		{fmt.Errorf("%w after 7s: %w", procutil.ErrTimeout, context.DeadlineExceeded), "OpenCode's server took longer than 7s to start: try again in a moment"},
 		{&procutil.ExitError{Code: 1, Stderr: "Invalid service config at"}, "OpenCode's server didn't start: Invalid service config at"},
 	} {
 		cfg.Run = func(_ context.Context, c procutil.Cmd) ([]byte, error) { ran = c; return nil, tt.fail }
@@ -453,5 +453,25 @@ func TestInterrupt(t *testing.T) {
 func TestEnd(t *testing.T) {
 	if sig, wait := New(Config{}).End(); sig.String() != "terminated" || wait != 12*time.Second {
 		t.Errorf("End = %v, %v", sig, wait)
+	}
+}
+
+// A session is opened in attn's tmux beside your TUI, but for one that another server
+// than the shared one runs.
+func TestMoves(t *testing.T) {
+	const elsewhere = ", and attn would open it on OpenCode's shared server, where a turn could run twice: quit it there, and u resumes the session in attn's tmux"
+	for _, tt := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"opencode"}, ""},
+		{[]string{"/opt/homebrew/bin/opencode", "--session", "ses_fakeroot0001", "--auto"}, ""},
+		{[]string{"opencode", "--standalone"}, "it was started with --standalone" + elsewhere},
+		{[]string{"opencode", "--server=http://127.0.0.1:4096"}, "it was started with --server" + elsewhere},
+		{[]string{"node", "opencode.js"}, "attn can't tell how its OpenCode was started"},
+	} {
+		if got := (*Adapter)(nil).Moves(tt.argv); got != tt.want {
+			t.Errorf("Moves(%q) = %q, want %q", tt.argv, got, tt.want)
+		}
 	}
 }

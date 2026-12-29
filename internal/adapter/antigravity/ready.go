@@ -44,9 +44,10 @@ type readying struct {
 	// turn is held by the one that looks: two at once would keep each other's calls
 	// from being asked (looks.ErrStuck).
 	turn chan struct{}
-	// programs, files and steps bound its calls, apart from those of the other looks:
-	// steps those about a conversation's own file, which agys that hang leave alone.
-	programs, files, steps *looks.Looks
+	// programs, homes, files and steps bound its calls, apart from those of the other
+	// looks, which may ask the same just then: steps those about a conversation's own
+	// file, which agys that hang leave alone.
+	programs, homes, files, steps *looks.Looks
 
 	mu sync.Mutex
 	// ended is when attn ended each process.
@@ -57,6 +58,7 @@ func newReadying(cfg Config) readying {
 	return readying{
 		turn:     make(chan struct{}, 1),
 		programs: looks.New(cfg.Log, cfg.lookLimit, maxStuck),
+		homes:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		files:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		steps:    looks.New(cfg.Log, cfg.lookLimit, maxStuck),
 		ended:    map[int]time.Time{},
@@ -365,7 +367,7 @@ func (a *Adapter) heldBy(ctx context.Context, proc platform.Proc) (files, error)
 // isElsewhere reports whether home, which an agy's command line names, is known to be
 // another than the one attn follows.
 func (a *Adapter) isElsewhere(ctx context.Context, home string) bool {
-	other, err := a.elsewhere(ctx, home)
+	other, err := a.elsewhere(ctx, a.readying.homes, home)
 	return other && err == nil || errors.Is(err, fs.ErrNotExist)
 }
 

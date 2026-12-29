@@ -299,7 +299,7 @@ func (s *State) commit(b *batch, now time.Time) error {
 		s.noteChief(h)
 	}
 	for _, r := range b.args {
-		s.argsKept[r.key] = true
+		s.argsKept[r.key] = r.args
 	}
 	for _, r := range b.ended {
 		delete(s.argsKept, r.key)

@@ -46,7 +46,7 @@ func noneFound(cfg config.Harnesses) string { return model.NoneInstalledWords(ha
 func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, log *slog.Logger) *harness.Registry {
 	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, false, log)}
 	if cfg.Runs(opencode.ID) {
-		cc := openCodeHere(cfg, getenv, userHome, false, log)
+		cc := openCodeHere(cfg, getenv, h, userHome, false, log)
 		attn, err := executable.Path()
 		if err != nil {
 			// With no executable to compare, Launch takes the plugin for
@@ -81,7 +81,7 @@ func daemonHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Ho
 func hostHarnesses(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, on *hostNode, log *slog.Logger) *harness.Registry {
 	hs := []harness.Harness{claudeAdapter(cfg.Install(claude.ID, getenv, userHome), h, userHome, true, log)}
 	if on.installed {
-		cc := openCodeHere(cfg, getenv, userHome, true, log)
+		cc := openCodeHere(cfg, getenv, h, userHome, true, log)
 		cc.OnHost, cc.UserHome, cc.Attn, cc.WorkDir, cc.Scope = true, userHome, h.Bin(), h.Path, on.openCode
 		hs = append(hs, opencode.New(cc), codexThere(getenv, h, userHome, log), antigravityThere(cfg, getenv, h, userHome, log))
 	}
@@ -113,13 +113,14 @@ func antigravityThere(cfg config.Harnesses, getenv func(string) string, h home.H
 // paths from its environment variables, and a wait for attn's plugins to
 // report. Attn, the attn whose plugin an agent it starts must run, is the
 // caller's to set.
-func openCodeHere(cfg config.Harnesses, getenv func(string) string, userHome string, onHost bool, log *slog.Logger) opencode.Config {
+func openCodeHere(cfg config.Harnesses, getenv func(string) string, h home.Home, userHome string, onHost bool, log *slog.Logger) opencode.Config {
 	return opencode.Config{
 		Bin:       cfg.Install(opencode.ID, getenv, userHome).Path,
 		Env:       completing(onHost)(opencode.ID, os.Environ()),
 		Database:  opencode.DatabasePath(getenv, userHome),
 		ConfigDir: opencode.ConfigDir(getenv, userHome),
 		Warmup:    opencode.Warmup,
+		Replies:   h.OpenCode(),
 		Log:       log,
 	}
 }

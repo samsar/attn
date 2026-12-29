@@ -22,26 +22,40 @@ import (
 )
 
 // search.db, the index of what was said in every conversation: a database
-// apart from attn.db, so nothing the board reads waits on it, and one that can
-// be deleted at any time. It has no migrations: another version's is damaged
-// to this attn, and is built again.
+// apart from attn.db, so nothing the board reads waits on it. It alone has the
+// words of conversations whose transcripts are gone, so one of an earlier version
+// is brought up to this one in place; one that can't be read as either is
+// damaged, and is built again.
 
 // searchSchema is search.db's version, its user_version: raise it with any
-// change to searchTables, or to what is read of a transcript.
-const searchSchema = 1
+// change to searchTables, and carry the earlier ones over to it (carry).
+const searchSchema = 2
 
-const searchTables = `
+// conversationsTable is keyed by the host a conversation is on, "" for this
+// machine, and its id there: a home folder kept on two machines has the same ids
+// on both.
+const conversationsTable = `
 CREATE TABLE conversations (
 	id       INTEGER PRIMARY KEY,
+	host     TEXT    NOT NULL DEFAULT '',
 	harness  TEXT    NOT NULL,
-	session  TEXT    NOT NULL UNIQUE,
+	session  TEXT    NOT NULL,
 	title    TEXT    NOT NULL DEFAULT '',
 	named    TEXT    NOT NULL DEFAULT '',
 	folder   TEXT    NOT NULL DEFAULT '',
 	last_at  INTEGER NOT NULL DEFAULT 0,
 	source   TEXT    NOT NULL DEFAULT 'transcript' CHECK (source IN ('transcript', 'copy', 'index')),
-	left_out INTEGER NOT NULL DEFAULT 0 CHECK (left_out IN (0, 1))
+	left_out INTEGER NOT NULL DEFAULT 0 CHECK (left_out IN (0, 1)),
+	UNIQUE (host, session)
 ) STRICT;
+`
+
+// wholeTable is when every transcript of a host's had been read.
+const wholeTable = `
+CREATE TABLE whole (host TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+`
+
+const searchTables = conversationsTable + wholeTable + `
 CREATE TABLE files (
 	conversation INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
 	item         TEXT    NOT NULL,
@@ -61,7 +75,6 @@ CREATE TABLE messages (
 	text         TEXT    NOT NULL
 ) STRICT;
 CREATE INDEX messages_of ON messages (conversation, item, id);
-CREATE TABLE whole (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL) STRICT;
 CREATE VIRTUAL TABLE words USING fts5 (
 	text, content = 'messages', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2'
 );
@@ -134,6 +147,10 @@ func (d *SearchDB) ready(ctx context.Context) error {
 			_, err := tx.ExecContext(ctx, searchTables+fmt.Sprintf(`PRAGMA user_version = %d;`, searchSchema))
 			return err
 		})
+	case version == 1:
+		if err := d.carry(ctx); err != nil {
+			return err
+		}
 	case version != searchSchema:
 		return fmt.Errorf("%w: it is version %d, and this attn makes %d", store.ErrSearchDamaged, version, searchSchema)
 	}
@@ -145,6 +162,35 @@ func (d *SearchDB) ready(ctx context.Context) error {
 		return fmt.Errorf("%w: SQLite's check of it failed", store.ErrSearchDamaged)
 	}
 	return nil
+}
+
+// carry brings an index of version 1, which had this machine's conversations
+// alone, up to version 2: their table is made again with a host, and everything
+// else, their messages above all, stays as it is.
+func (d *SearchDB) carry(ctx context.Context) (err error) {
+	const what = "bring the search index up to date"
+	// Dropping a table others refer to must not delete their rows, and SQLite
+	// takes this only outside a transaction. The writer has one connection.
+	if _, err := d.writer.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return searchErr(what, err)
+	}
+	defer func() {
+		if _, on := d.writer.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys = ON`); on != nil {
+			err = errors.Join(err, searchErr(what, on))
+		}
+	}()
+	return d.write(ctx, what, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, strings.Replace(conversationsTable, "TABLE conversations", "TABLE carried", 1)+`
+			INSERT INTO carried (id, harness, session, title, named, folder, last_at, source, left_out)
+				SELECT id, harness, session, title, named, folder, last_at, source, left_out FROM conversations;
+			DROP TABLE conversations;
+			ALTER TABLE carried RENAME TO conversations;
+			ALTER TABLE whole RENAME TO whole_was;`+wholeTable+`
+			INSERT INTO whole (host, at) SELECT '', at FROM whole_was;
+			DROP TABLE whole_was;
+			PRAGMA user_version = 2;`)
+		return err
+	})
 }
 
 // RemoveSearch deletes the index at path, which nothing has open, and its
@@ -209,7 +255,7 @@ func rollback(tx *sql.Tx) error {
 
 func (d *SearchDB) SearchFiles(ctx context.Context) ([]store.SearchFile, error) {
 	const what = "read what the search index has read"
-	rows, err := d.reader.QueryContext(ctx, `SELECT c.harness, c.session, f.item, f.device, f.inode, f.size, f.place, c.folder != '', c.left_out
+	rows, err := d.reader.QueryContext(ctx, `SELECT c.host, c.harness, c.session, f.item, f.device, f.inode, f.size, f.place, c.folder != '', c.left_out
 		FROM files f JOIN conversations c ON c.id = f.conversation`)
 	if err != nil {
 		return nil, searchErr(what, err)
@@ -221,7 +267,7 @@ func (d *SearchDB) SearchFiles(ctx context.Context) ([]store.SearchFile, error) 
 			f          store.SearchFile
 			dev, inode int64
 		)
-		if err := rows.Scan(&f.Harness, &f.Session, &f.Item, &dev, &inode, &f.Size, &f.Place, &f.Placed, &f.LeftOut); err != nil {
+		if err := rows.Scan(&f.Host, &f.Harness, &f.Session, &f.Item, &dev, &inode, &f.Size, &f.Place, &f.Placed, &f.LeftOut); err != nil {
 			return nil, searchErr(what, err)
 		}
 		f.Device, f.Inode = uint64(dev), uint64(inode) //nolint:gosec // G115: stored as the same bits
@@ -240,14 +286,14 @@ func (d *SearchDB) PutSaid(ctx context.Context, f store.SearchFile, part harness
 	}
 	return d.write(ctx, "index a transcript", func(tx *sql.Tx) error {
 		var id int64
-		if err := tx.QueryRowContext(ctx, `INSERT INTO conversations (harness, session, title, named, folder, last_at, left_out)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (session) DO UPDATE SET
+		if err := tx.QueryRowContext(ctx, `INSERT INTO conversations (host, harness, session, title, named, folder, last_at, left_out)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (host, session) DO UPDATE SET
 				title = COALESCE(NULLIF(excluded.title, ''), title), named = COALESCE(NULLIF(excluded.named, ''), named),
 				folder = COALESCE(NULLIF(excluded.folder, ''), folder), last_at = MAX(last_at, excluded.last_at),
 				left_out = MAX(left_out, excluded.left_out)
 			RETURNING id`,
-			f.Harness, f.Session, part.Title, part.Named, part.Folder, last, part.LeftOut).Scan(&id); err != nil {
+			f.Host, f.Harness, f.Session, part.Title, part.Named, part.Folder, last, part.LeftOut).Scan(&id); err != nil {
 			return err
 		}
 		if afresh || part.LeftOut {
@@ -297,7 +343,7 @@ func fromEpoch(at int64) time.Time {
 }
 
 func (d *SearchDB) KeepHarnesses(ctx context.Context, ids []string) error {
-	keep, err := json.Marshal(ids)
+	keep, err := json.Marshal(append([]string{}, ids...)) // none is [], not null
 	if err != nil {
 		return err
 	}
@@ -307,31 +353,61 @@ func (d *SearchDB) KeepHarnesses(ctx context.Context, ids []string) error {
 	})
 }
 
-func (d *SearchDB) PutSources(ctx context.Context, sources map[string]model.SaidSource, all bool) error {
+func (d *SearchDB) KeepHosts(ctx context.Context, names []string) error {
+	keep, err := json.Marshal(append([]string{}, names...))
+	if err != nil {
+		return err
+	}
+	return d.write(ctx, "delete the conversations of a host that was removed", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE host != '' AND host NOT IN (SELECT value FROM json_each(?))`, string(keep)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM whole WHERE host != '' AND host NOT IN (SELECT value FROM json_each(?))`, string(keep))
+		return err
+	})
+}
+
+func (d *SearchDB) PutSources(ctx context.Context, host string, sources map[string]model.SaidSource, unlisted map[string]store.Unlisted) error {
 	return d.write(ctx, "record where conversations can be read", func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT session, source FROM conversations`)
+		rows, err := tx.QueryContext(ctx, `SELECT id, harness, session, source FROM conversations WHERE host = ?`, host)
 		if err != nil {
 			return err
 		}
-		moved := map[string]model.SaidSource{}
+		moved := map[int64]model.SaidSource{}
+		var deleted []int64
 		for rows.Next() {
-			var session, was string
-			if err := rows.Scan(&session, &was); err != nil {
+			var (
+				id                    int64
+				harness, session, was string
+			)
+			if err := rows.Scan(&id, &harness, &session, &was); err != nil {
 				return errors.Join(err, rows.Close())
 			}
 			now, named := sources[session]
-			if !named {
+			switch {
+			case named:
+			case unlisted[harness] == store.UnlistedDeleted:
+				deleted = append(deleted, id)
+				continue
+			case unlisted[harness] == store.UnlistedKept:
 				now = model.SaidInIndex
+			default:
+				continue
 			}
-			if (named || all) && string(now) != was {
-				moved[session] = now
+			if string(now) != was {
+				moved[id] = now
 			}
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
-		for session, now := range moved {
-			if _, err := tx.ExecContext(ctx, `UPDATE conversations SET source = ? WHERE session = ?`, string(now), session); err != nil {
+		for id, now := range moved {
+			if _, err := tx.ExecContext(ctx, `UPDATE conversations SET source = ? WHERE id = ?`, string(now), id); err != nil {
+				return err
+			}
+		}
+		for _, id := range deleted {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE id = ?`, id); err != nil {
 				return err
 			}
 		}
@@ -339,26 +415,38 @@ func (d *SearchDB) PutSources(ctx context.Context, sources map[string]model.Said
 	})
 }
 
-func (d *SearchDB) PutWhole(ctx context.Context, at time.Time) error {
+func (d *SearchDB) PutWhole(ctx context.Context, host string, at time.Time) error {
 	return d.write(ctx, "record a whole pass", func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO whole (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at`, ms(at))
+		_, err := tx.ExecContext(ctx, `INSERT INTO whole (host, at) VALUES (?, ?) ON CONFLICT (host) DO UPDATE SET at = excluded.at`, host, ms(at))
 		return err
 	})
 }
 
 func (d *SearchDB) SearchStats(ctx context.Context) (store.SearchStats, error) {
 	const what = "read the search index's numbers"
-	var (
-		s     store.SearchStats
-		whole sql.NullInt64
-	)
+	s := store.SearchStats{WholeAt: map[string]time.Time{}}
 	if err := d.reader.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE source = 'index'),
-		(SELECT COUNT(*) FROM messages), (SELECT at FROM whole) FROM conversations WHERE left_out = 0`).
-		Scan(&s.Conversations, &s.Alone, &s.Messages, &whole); err != nil {
+		(SELECT COUNT(*) FROM messages) FROM conversations WHERE left_out = 0`).
+		Scan(&s.Conversations, &s.Alone, &s.Messages); err != nil {
 		return s, searchErr(what, err)
 	}
-	if whole.Valid {
-		s.WholeAt = fromMS(whole.Int64)
+	rows, err := d.reader.QueryContext(ctx, `SELECT host, at FROM whole`)
+	if err != nil {
+		return s, searchErr(what, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			host string
+			at   int64
+		)
+		if err := rows.Scan(&host, &at); err != nil {
+			return s, searchErr(what, err)
+		}
+		s.WholeAt[host] = fromMS(at)
+	}
+	if err := rows.Err(); err != nil {
+		return s, searchErr(what, err)
 	}
 	for _, name := range []string{d.path, d.path + "-wal"} {
 		switch info, err := os.Stat(name); {
@@ -390,7 +478,7 @@ func (d *SearchDB) FindSaid(ctx context.Context, match string, each, limit int) 
 			SELECT id, DENSE_RANK() OVER (ORDER BY last_at DESC, id) AS nth, COUNT(*) OVER () AS total
 			FROM conversations WHERE id IN (SELECT conversation FROM placed)
 		)
-		SELECT c.harness, c.session, COALESCE(NULLIF(c.named, ''), c.title), c.folder, c.last_at, c.source, p.matches, p.score, l.total,
+		SELECT c.host, c.harness, c.session, COALESCE(NULLIF(c.named, ''), c.title), c.folder, c.last_at, c.source, p.matches, p.score, l.total,
 			m.item, m.record, m.kind, m.at, m.text
 		FROM listed l JOIN conversations c ON c.id = l.id JOIN placed p ON p.conversation = l.id JOIN messages m ON m.id = p.id
 		WHERE p.place <= ? AND (? < 0 OR l.nth <= ?) ORDER BY l.nth, p.place`, match, each, limit, limit)
@@ -406,7 +494,7 @@ func (d *SearchDB) FindSaid(ctx context.Context, match string, each, limit int) 
 			source, kind string
 			last, at     int64
 		)
-		if err := rows.Scan(&h.Harness, &h.Session, &h.Title, &h.Folder, &last, &source, &h.Matches, &h.Score, &total,
+		if err := rows.Scan(&h.Host, &h.Harness, &h.Session, &h.Title, &h.Folder, &last, &source, &h.Matches, &h.Score, &total,
 			&h.Item, &h.Record, &kind, &at, &h.Text); err != nil {
 			return nil, 0, searchErr(what, err)
 		}
@@ -419,21 +507,27 @@ func (d *SearchDB) FindSaid(ctx context.Context, match string, each, limit int) 
 	return out, total, nil
 }
 
-func (d *SearchDB) SaidIn(ctx context.Context, session string) (harnessID, folder string, err error) {
-	err = d.reader.QueryRowContext(ctx, `SELECT harness, folder FROM conversations WHERE session = ? AND left_out = 0`, session).Scan(&harnessID, &folder)
+func (d *SearchDB) SaidIn(ctx context.Context, c store.ConversationKey) (store.SaidIn, error) {
+	var (
+		in     store.SaidIn
+		source string
+	)
+	err := d.reader.QueryRowContext(ctx, `SELECT harness, folder, source FROM conversations WHERE host = ? AND session = ? AND left_out = 0`, c.Host, c.Session).
+		Scan(&in.Harness, &in.Folder, &source)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", "", store.ErrNotFound
+		return store.SaidIn{}, store.ErrNotFound
 	case err != nil:
-		return "", "", searchErr("find a conversation in the search index", err)
+		return store.SaidIn{}, searchErr("find a conversation in the search index", err)
 	}
-	return harnessID, folder, nil
+	in.Source = model.SaidSource(source)
+	return in, nil
 }
 
-func (d *SearchDB) SaidAround(ctx context.Context, session, item string, q store.SaidQuery) (store.SaidPage, error) {
+func (d *SearchDB) SaidAround(ctx context.Context, c store.ConversationKey, item string, q store.SaidQuery) (store.SaidPage, error) {
 	const what = "read what the search index kept"
 	var conversation int64
-	err := d.reader.QueryRowContext(ctx, `SELECT id FROM conversations WHERE session = ? AND left_out = 0`, session).Scan(&conversation)
+	err := d.reader.QueryRowContext(ctx, `SELECT id FROM conversations WHERE host = ? AND session = ? AND left_out = 0`, c.Host, c.Session).Scan(&conversation)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return store.SaidPage{}, nil

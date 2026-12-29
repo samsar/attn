@@ -13,6 +13,10 @@ const ProblemHostOlder = "urn:attn:problem:host-older"
 // can't search yet. The detail names it.
 const ProblemNotSearched = "urn:attn:problem:not-searched"
 
+// ProblemTooLong refuses a search of a transcript that is too long to search in the
+// time there is. The same search again would be refused too.
+const ProblemTooLong = "urn:attn:problem:too-long-to-search"
+
 // MaxMatches is the most matches a search of a transcript answers with.
 const MaxMatches = 10_000
 
@@ -61,10 +65,11 @@ type Passage struct {
 }
 
 // MatchQuery searches a transcript for Search's words, as a search of the
-// conversations does, from its beginning or from After, an End. Session and
-// Item are as a TranscriptQuery's.
+// conversations does, from its beginning or from After, an End. Host, Session
+// and Item are as a TranscriptQuery's.
 type MatchQuery struct {
 	Search  string
+	Host    string
 	Session string
 	Item    string
 	After   string

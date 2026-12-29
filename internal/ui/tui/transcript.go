@@ -43,8 +43,10 @@ type transcriptView struct {
 	// agent is whose, "" for a conversation no agent had; session the
 	// conversation ("" for the current one, which /clear changes); item a piece
 	// of its background work read instead; gen tells this opening from earlier
-	// ones, whose answers are dropped.
+	// ones, whose answers are dropped. host is where a conversation no agent had
+	// is, "" for this machine.
 	agent, session, item string
+	host                 string
 	gen                  int
 	// at is where it is going, on a record that isn't loaded, until the records
 	// around that are read: the message it opens at, or a match (find.go).
@@ -61,9 +63,10 @@ type transcriptView struct {
 	// keptAt and deletedAt are when attn copied the transcript and Claude
 	// deleted it, where the copy is what is read; zero otherwise.
 	keptAt, deletedAt time.Time
-	// indexed: neither is left, and what is read is what the search index kept,
-	// which nothing is added to.
+	// indexed: neither is left, or the host that has it, apart, isn't answering,
+	// and what is read is what the search index kept, which nothing is added to.
 	indexed bool
+	apart   string
 	err     string
 	// fetching: a page (the end's or one back) is in flight; polling: a read past
 	// the end is in flight or due.
@@ -124,10 +127,10 @@ func (m *Model) newItemTranscript(agent, item string) transcriptView {
 }
 
 // newTranscriptAt is the unread transcript that said is in, of agent's or, with
-// "", of no agent's, opening at it, searched for the words it was found by.
-func (m *Model) newTranscriptAt(agent string, said model.SaidLine, found string) transcriptView {
+// "", of no agent's on host, opening at it, searched for the words it was found by.
+func (m *Model) newTranscriptAt(agent, host string, said model.SaidLine, found string) transcriptView {
 	tv := m.newTranscript(agent, said.Session)
-	tv.item = said.Item
+	tv.item, tv.host = said.Item, host
 	m.openFound(&tv, said.Record, found)
 	return tv
 }
@@ -137,7 +140,7 @@ func (m *Model) newTranscriptAt(agent string, said model.SaidLine, found string)
 // (follow), waiting for it where nothing does yet.
 func (m Model) readTranscript(tv transcriptView, back, follow bool) tea.Cmd {
 	ctx, api := m.ctx, m.api
-	q := model.TranscriptQuery{Session: tv.session, Item: tv.item}
+	q := model.TranscriptQuery{Host: tv.host, Session: tv.session, Item: tv.item}
 	switch {
 	case back:
 		q.Before = tv.start
@@ -343,9 +346,9 @@ func (m *Model) pageBackCmd() tea.Cmd {
 // or truncated. It no longer goes to a record.
 func (tv *transcriptView) reset(t model.Transcript) {
 	*tv = transcriptView{
-		agent: tv.agent, session: tv.session, item: tv.item, gen: tv.gen, polling: tv.polling,
+		agent: tv.agent, session: tv.session, item: tv.item, host: tv.host, gen: tv.gen, polling: tv.polling,
 		records: t.Records, start: t.Start, end: t.End, loaded: true, following: true,
-		more: t.More, keptAt: t.KeptAt, deletedAt: t.DeletedAt, indexed: t.Indexed, find: tv.find,
+		more: t.More, keptAt: t.KeptAt, deletedAt: t.DeletedAt, indexed: t.Indexed, apart: t.Apart, find: tv.find,
 	}
 	tv.sel = max(len(tv.records)-1, 0)
 }

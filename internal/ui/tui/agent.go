@@ -225,7 +225,7 @@ func (m Model) openAgentAt(a model.Agent, tab agentTab, said *model.SaidLine, fo
 		m.open.tab = tabTranscript
 		m.openFound(&m.open.transcript, said.Record, found)
 	default:
-		m.open.tab, m.open.drill, m.open.conversations.selID = tabConversations, m.newTranscriptAt(a.ID, *said, found), said.Session
+		m.open.tab, m.open.drill, m.open.conversations.selID = tabConversations, m.newTranscriptAt(a.ID, "", *said, found), said.Session
 		list = m.fetchConversations()
 	}
 	ctx, api := m.ctx, m.api

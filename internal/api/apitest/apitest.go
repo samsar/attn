@@ -320,7 +320,7 @@ func (n *Node) Info() node.Info {
 // Start, which reads the handshake.
 func (n *Node) WithOpenCode() {
 	n.WithHarness(node.HarnessInfo{ID: "opencode", Name: "OpenCode",
-		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}})
+		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt", "restart", "move", "reply", "queue"}})
 }
 
 // WithHarness has the node run h beside Claude. Call it before Start, which

@@ -3,7 +3,6 @@ package model
 import (
 	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 )
@@ -58,37 +57,72 @@ const (
 // SearchStatus is how the search index stands: its conversations, those whose
 // text it alone still has (Alone), its size on disk, when it last took in what
 // was written (UpdatedAt), and how many transcripts it couldn't read, which it
-// tries again. Harnesses are those whose conversations it takes in.
+// tries again. Harnesses are those whose conversations it takes in, and Hosts how it
+// stands with what was said on each host.
 type SearchStatus struct {
-	State         SearchState `json:"state"`
-	Why           string      `json:"why,omitempty"`
-	Conversations int         `json:"conversations"`
-	Alone         int         `json:"alone"`
-	Messages      int         `json:"messages"`
-	Bytes         int64       `json:"bytes"`
-	UpdatedAt     time.Time   `json:"updated_at,omitzero"`
-	Unread        int         `json:"unread,omitempty"`
-	Harnesses     []string    `json:"harnesses,omitempty"`
+	State         SearchState  `json:"state"`
+	Why           string       `json:"why,omitempty"`
+	Conversations int          `json:"conversations"`
+	Alone         int          `json:"alone"`
+	Messages      int          `json:"messages"`
+	Bytes         int64        `json:"bytes"`
+	UpdatedAt     time.Time    `json:"updated_at,omitzero"`
+	Unread        int          `json:"unread,omitempty"`
+	Harnesses     []string     `json:"harnesses,omitempty"`
+	Hosts         []SearchHost `json:"hosts,omitempty"`
 }
 
-// Searched says which conversations a search goes through, by its harnesses that
-// are installed, or all of them where none is.
+// SearchHost is how the search index stands with a host's conversations: ready once
+// each was read, though attn is no longer connected to it, building until then, and
+// failed where its attn is too old to give them.
+type SearchHost struct {
+	Host  string      `json:"host"`
+	State SearchState `json:"state"`
+	Why   string      `json:"why,omitempty"`
+}
+
+// Note is what a search of conversations may have missed, and why; "" where it
+// missed nothing.
+func (s SearchStatus) Note() string {
+	var notes []string
+	if note := SearchNote(s.State, s.Why); note != "" {
+		notes = append(notes, note)
+	}
+	if s.State == SearchReady || s.State == SearchBuilding {
+		notes = append(notes, s.hostNotes()...)
+	}
+	return strings.Join(notes, "; ")
+}
+
+// hostNotes are what isn't searched of each host's.
+func (s SearchStatus) hostNotes() []string {
+	var notes []string
+	for _, h := range s.Hosts {
+		switch h.State {
+		case SearchBuilding:
+			notes = append(notes, "not every conversation on "+h.Host+" is searched yet: "+cmp.Or(h.Why, "attn is still reading them"))
+		case SearchFailed:
+			notes = append(notes, "what is said on "+h.Host+" isn't searched: "+h.Why)
+		case SearchReady, SearchTurnedOff:
+		}
+	}
+	return notes
+}
+
+// Searched says which conversations a search goes through: those of every harness
+// that is on, and of each host.
 func (s *Status) Searched() string {
-	ids := []string{HarnessClaude}
-	if s.Search != nil && len(s.Search.Harnesses) > 0 {
-		ids = s.Search.Harnesses
+	const all = "every conversation"
+	if s.Search == nil {
+		return all
 	}
-	missing := func(id string) bool {
-		return slices.ContainsFunc(s.Harnesses, func(h HarnessStatus) bool { return h.ID == id && h.Missing })
+	switch hosts := s.Search.Hosts; len(hosts) {
+	case 0:
+		return all
+	case 1:
+		return all + ", on " + hosts[0].Host + " too"
 	}
-	if here := slices.DeleteFunc(slices.Clone(ids), missing); len(here) > 0 {
-		ids = here
-	}
-	words := make([]string, len(ids))
-	for i, id := range ids {
-		words[i] = HarnessWord(id)
-	}
-	return "every " + strings.Join(words, " and ") + " conversation on this machine"
+	return all + ", on your hosts too"
 }
 
 // SearchNote is what a search of conversations may have missed, and why; ""
@@ -135,10 +169,12 @@ func (s SaidLine) Who(harness string) string {
 // for one attn never knew, and AgentTitle and OnBoard are that agent's; Current
 // means it is the one that agent is in, not one before it. Folder is what a
 // card calls the one it was in, whose path is Cwd.
-// Matches counts its messages that match, and Said has the best of them.
+// Matches counts its messages that match, and Said has the best of them. Host is
+// the host it is on, "" for this machine.
 // Resume is how to go on with one attn never knew, for you to run; empty where
 // attn's agent is what to resume, or nothing is left to.
 type FoundConversation struct {
+	Host       string     `json:"host,omitempty"`
 	Harness    string     `json:"harness"`
 	SessionID  string     `json:"session_id"`
 	Title      string     `json:"title"`
@@ -178,9 +214,9 @@ type Found struct {
 }
 
 // ResumeCommands are the shell commands that resume a harness's conversation
-// session in folder; none for a harness attn can't say it of.
+// session in folder; none for a harness attn doesn't say it of (HarnessWords.ByHand).
 func ResumeCommands(harness, session, folder string) []string {
-	if harness != HarnessClaude || folder == "" {
+	if HarnessWordsOf(harness).ByHand() == "" || folder == "" {
 		return nil
 	}
 	return Agent{Harness: harness, SessionID: session, Cwd: folder}.PickUp()
@@ -193,11 +229,11 @@ func (s SearchStatus) Words(now time.Time) string {
 		return SearchNote(s.State, s.Why)
 	}
 	words := fmt.Sprintf("%d conversations, %s", s.Conversations, FormatBytes(uint64(max(s.Bytes, 0))))
-	if s.State == SearchBuilding {
-		return words + " · still reading the transcripts"
-	}
-	if !s.UpdatedAt.IsZero() {
+	switch {
+	case s.State == SearchBuilding:
+		words += " · still reading the transcripts"
+	case !s.UpdatedAt.IsZero():
 		words += " · up to date " + FormatSince(now.Sub(s.UpdatedAt)) + " ago"
 	}
-	return words
+	return strings.Join(append([]string{words}, s.hostNotes()...), " · ")
 }

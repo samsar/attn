@@ -27,25 +27,27 @@ func newSearchCmd(d deps) *cobra.Command {
 		Short: "Find conversations by what was said in them",
 		Long: `Find conversations by what was said in them: your prompts, the agent's
 replies, and the report of each subagent it ran. attn searches every
-conversation Claude Code keeps on this machine, and Antigravity where it is on,
-whether or not attn ran it, and those deleted since attn read them; not
-claude -p's, nor the chief of staff's. Tool calls and their output aren't
-searched.
+conversation Claude Code keeps, and Codex, OpenCode and Antigravity where they
+are on, on this machine and on your hosts, whether or not attn ran it, and those
+Claude deleted since attn read them; not claude -p's, codex exec's, nor the chief
+of staff's. Tool calls and their output aren't searched. A host attn isn't
+connected to is searched as attn last read it.
 
 A conversation is found where one message holds every word, each by its
 start, whatever the case and accents. The 50 last spoken in are listed, the
 latest first, each with up to three of its messages and, below them, the
-agent to open (attn agent log <id> --session <session>), or for one of
-Claude's attn never knew, the commands that resume it. attn runs neither. One Claude
-deleted, with no copy in attn's home, says it can't be resumed.
+agent to open (attn agent log <id> --session <session>), or for one on this
+machine that attn never knew, the commands that resume it, where attn knows
+them. attn runs neither. One that was deleted, with no copy in attn's home, says
+it can't be resumed.
 
 --json prints what was found as the API serves it.
 
 --rebuild deletes the index and builds it again in the background from the
-transcripts there are. What was said in conversations with no transcript or
-copy left is lost with it, and so are subagents' reports in those attn has
-only a copy of, so it says how many the first are and asks first; --yes
-answers it.
+transcripts there are, those on a host once attn is connected to it. What was
+said in conversations with no transcript or copy left is lost with it, and so
+are subagents' reports in those attn has only a copy of, so it says how many the
+first are and asks first; --yes answers it.
 
 search: off in config.yaml deletes the index and stops searching.`,
 		Example: `  attn search token refresh
@@ -99,6 +101,9 @@ func rebuildSearch(cmd *cobra.Command, d deps, c *client.Client, yes bool) error
 		}
 		lost += ", and so are subagents' reports in those attn has only a copy of"
 	}
+	if s := status.Search; s != nil && len(s.Hosts) > 0 {
+		lost += "; what was said on a host is read again once attn is connected to it"
+	}
 	if err := d.confirm("attn search --rebuild deletes the index and builds it again: "+lost+". Rebuild it?", yes, "attn search --rebuild"); err != nil {
 		return err
 	}
@@ -118,7 +123,11 @@ func printFound(w io.Writer, f model.Found, now time.Time, bold bool) {
 		if !c.LastAt.IsZero() {
 			ago = model.FormatSince(now.Sub(c.LastAt)) + " ago"
 		}
-		fmt.Fprintf(w, "\n%s  %s  %s\n", ansi.Truncate(c.Name(), maxTitleCells, "…"), c.Folder, ago)
+		folder := c.Folder
+		if c.Host != "" {
+			folder += " on " + c.Host
+		}
+		fmt.Fprintf(w, "\n%s  %s  %s\n", ansi.Truncate(c.Name(), maxTitleCells, "…"), folder, ago)
 		for _, s := range c.Said {
 			fmt.Fprintf(w, "  %s: %s\n", s.Who(c.Harness), markWords(s, bold))
 		}
@@ -148,7 +157,11 @@ func foundCount(f model.Found) string {
 // goOn says whose c is and how to read it, or how to go on with one attn never
 // knew.
 func goOn(c model.FoundConversation) []string {
-	if c.Agent == "" && c.Source != model.SaidInIndex {
+	switch {
+	case c.Agent != "" || c.Source == model.SaidInIndex:
+	case c.Host != "":
+		return []string{"no agent of attn's · the board's Search opens it"}
+	default:
 		return c.Resume
 	}
 	var out []string

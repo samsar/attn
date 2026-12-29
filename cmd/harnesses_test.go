@@ -552,6 +552,13 @@ func TestDoctorOnThePluginsReports(t *testing.T) {
 	if got.verdict != warn || got.text != want {
 		t.Errorf("plugin: %v %q\nwant  %q", got.verdict, got.text, want)
 	}
+
+	// Once every TUI reports, the one that started before has loaded it again.
+	st.Harnesses[0].Poll.LastSuccessAt, st.Harnesses[0].Hooks.Reporting.TUIs = cliNow, 2
+	want = "installed in " + opencode.PluginDir(ocConfig) + "; 1 server and 2 TUIs report"
+	if got := checkPlugin(c.deps(), userHome, st, true); got.verdict != pass || got.text != want {
+		t.Errorf("all report: %v %q\nwant  %q", got.verdict, got.text, want)
+	}
 }
 
 // doctor counts running OpenCode TUIs that started after the plugin was

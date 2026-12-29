@@ -367,7 +367,7 @@ func TestSplitStatements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make([]any, 0, 7)
+	got := make([]any, 0, 8)
 	got = append(got, obs.Runs)
 	end := ""
 	for _, q := range []node.TranscriptQuery{{SessionID: splitSession}, {SessionID: splitSession, Before: "6.0.0"}, {SessionID: splitSession, Item: splitKid}} {
@@ -387,7 +387,7 @@ func TestSplitStatements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got = append(got, work, facts)
+	got = append(got, work, facts, everythingSaid(t, a))
 	mu.Lock()
 	defer mu.Unlock()
 	for q, twin := range splitTwins {

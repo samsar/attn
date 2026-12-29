@@ -136,6 +136,7 @@ One JSON file per kind, in the envelope OpenCode's bus encodes (`id`, `type`,
 | `permission.replied.json` | its reply |
 | `form.created.json`, `form.created-global.json` | a question, and an MCP elicitation no session owns (`"global"`) |
 | `form.replied.json`, `form.cancelled.json` | its answer (planted) and its cancel |
+| `session.inbox.delivered.json` | a turn takes a prompt off the queue, as 2.5.1 says it |
 
 ## `tabs-2.1.0.json`, `tabs-2.1.2.json`: what attn's TUI plugin reads
 

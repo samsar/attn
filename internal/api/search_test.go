@@ -18,6 +18,8 @@ import (
 	"github.com/samsar/attn/internal/search"
 	"github.com/samsar/attn/internal/search/searchtest"
 	"github.com/samsar/attn/internal/state"
+	"github.com/samsar/attn/internal/store"
+	"github.com/samsar/attn/internal/store/sqlite/sqlitetest"
 )
 
 // searchFixture serves agents and the conversations of said, whose index is
@@ -168,6 +170,107 @@ func TestTranscriptFromTheIndex(t *testing.T) {
 	}
 }
 
+// apart is a host's node that stopped answering.
+type apart struct{}
+
+func (apart) Read(context.Context, node.TranscriptQuery) (model.Transcript, error) {
+	return model.Transcript{}, fmt.Errorf("box went: %w", node.ErrNotAnswering)
+}
+
+func (apart) Search(context.Context, node.SearchQuery) (model.Matches, error) {
+	return model.Matches{}, fmt.Errorf("box went: %w", node.ErrNotAnswering)
+}
+
+// hostSearch serves a search of this machine's conversations and of those on box,
+// whose node reads them, with an agent on each.
+type hostSearch struct {
+	*fixture
+	said   *searchtest.Index
+	far    *searchtest.Host
+	box    *fakeNode
+	theirs node.Run
+}
+
+func newHostSearch(t *testing.T) *hostSearch {
+	t.Helper()
+	f := &hostSearch{said: searchtest.New(t), box: newFakeNode(), theirs: onHost("box", "pid:1:1")}
+	f.far = f.said.AddHost("box")
+	f.box.transcripts = f.far.Transcripts()
+	f.fixture = newFixture(t, func(o *Options) {
+		o.Search, o.Hosts = f.said, testFleet{local: o.Node, box: f.box}
+		o.State = newTestState(t, sqlitetest.Open(t), func(so *state.Options) { so.Hosts = true })
+		answeringHosts(o, "box")
+	}, f.theirs)
+	return f
+}
+
+// What was said on a host is found naming it, with its agent where it has one, and
+// opens there at the message; while the host isn't answering, as the index has it,
+// which says so. A conversation of this machine's isn't the host's of the same id.
+func TestSearchOnAHost(t *testing.T) {
+	f := newHostSearch(t)
+	session, nobodys := f.theirs.Conversation.SessionID, searchtest.Session(9)
+	f.said.Say(session, "/w", testNow, "the zebra here")
+	f.far.Say(session, "/w", testNow, "no", "the zebra there", "so")
+	f.far.Say(nobodys, "/w", testNow, "a zebra alone")
+	f.said.Update()
+
+	found := decode[model.Found](t, f.do(t, http.MethodGet, searchPath("zebra"), nil), "application/json")
+	by := map[store.ConversationKey]model.FoundConversation{}
+	for _, c := range found.Conversations {
+		by[store.ConversationKey{Host: c.Host, Session: c.SessionID}] = c
+	}
+	agent := state.AgentID("box", f.theirs.Key)
+	agents, alone := by[store.ConversationKey{Host: "box", Session: session}], by[store.ConversationKey{Host: "box", Session: nobodys}]
+	if len(by) != 3 || agents.Agent != agent || !agents.OnBoard || alone.Agent != "" || alone.Resume != nil || by[store.ConversationKey{Session: session}].Agent != "" {
+		t.Fatalf("found %+v", found.Conversations)
+	}
+
+	ofAgent, own := "/v1/agents/"+agent+"/transcript?", "/v1/conversations/"+nobodys+"/transcript?host=box&"
+	read := func(path string) model.Transcript {
+		t.Helper()
+		return decode[model.Transcript](t, f.do(t, http.MethodGet, path, nil), "application/json")
+	}
+	matches := func(path string) model.Matches {
+		t.Helper()
+		return decode[model.Matches](t, f.do(t, http.MethodGet, strings.Replace(path, "/transcript?", "/transcript/matches?q=zebra&", 1), nil), "application/json")
+	}
+	if tr := read(ofAgent + "at=" + agents.Said[0].Record); len(tr.Records) != 3 || tr.Indexed || tr.Apart != "" {
+		t.Errorf("the agent's: %+v", tr)
+	}
+	if tr := read(own + "at=" + alone.Said[0].Record); len(tr.Records) != 1 || tr.Records[0].Text != "a zebra alone" || tr.Indexed {
+		t.Errorf("nobody's: %+v", tr)
+	}
+	if m := matches(own); m.Total != 1 || m.Indexed {
+		t.Errorf("a search of nobody's: %+v", m)
+	}
+
+	f.box.transcripts = apart{}
+	kept := read(ofAgent + "limit=2&at=" + agents.Said[0].Record)
+	if len(kept.Records) != 2 || !kept.Indexed || kept.Apart != "box" || kept.Records[1].Text != "the zebra there" {
+		t.Errorf("the agent's, apart: %+v", kept)
+	}
+	if tr := read(ofAgent + "after=" + kept.End); len(tr.Records) != 1 || tr.Apart != "box" {
+		t.Errorf("on from there: %+v", tr)
+	}
+	if tr := read(own + "at=" + alone.Said[0].Record); len(tr.Records) != 1 || tr.Apart != "box" {
+		t.Errorf("nobody's, apart: %+v", tr)
+	}
+	for _, path := range []string{ofAgent, own} {
+		if m := matches(path); m.Total != 1 || !m.Indexed {
+			t.Errorf("a search, apart: %+v", m)
+		}
+		if rec := f.do(t, http.MethodGet, path, nil); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("a plain read, apart: %d", rec.Code)
+		}
+	}
+	for _, path := range []string{"/v1/conversations/" + nobodys + "/transcript", "/v1/conversations/" + nobodys + "/transcript?host=gone"} {
+		if rec := f.do(t, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+}
+
 // Archived finds an agent by what was said, with the line; without the index it
 // finds as before and says why, and a search answers that.
 func TestArchivedSearchesWhatWasSaid(t *testing.T) {
@@ -222,7 +325,7 @@ func TestArchivedSearchesWhatWasSaid(t *testing.T) {
 type slowSearch struct{ Search }
 
 func (slowSearch) Status() model.SearchStatus { return model.SearchStatus{State: model.SearchReady} }
-func (slowSearch) Best(context.Context, string) (map[string]search.Hit, error) {
+func (slowSearch) Best(context.Context, string) (map[store.ConversationKey]search.Hit, error) {
 	return nil, search.ErrTookTooLong
 }
 func (slowSearch) Find(context.Context, string, int) (model.Found, error) {
@@ -342,5 +445,14 @@ func searchExchanges(t *testing.T) []exchange {
 	}
 	broken.said.Update()
 	record(http.MethodGet, "/v1/status", broken.do(t, http.MethodGet, "/v1/status", nil))
+
+	hosts := newHostSearch(t)
+	hosts.said.AddHost("asleep").Away = true
+	hosts.far.Say(searchtest.Session(9), "/w", testNow, "a zebra alone")
+	hosts.said.Update()
+	hosts.box.transcripts = apart{}
+	for _, path := range []string{"/v1/status", searchPath("zebra"), "/v1/conversations/" + searchtest.Session(9) + "/transcript?host=box&at=0.0"} {
+		record(http.MethodGet, path, hosts.do(t, http.MethodGet, path, nil))
+	}
 	return out
 }

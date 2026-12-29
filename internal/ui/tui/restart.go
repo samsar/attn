@@ -47,8 +47,8 @@ type restartedMsg struct {
 // older version of its harness than the installed one, or the palette's agent
 // has a restart open. A row that doesn't apply says why.
 func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
-	// An agent of a harness attn doesn't restart (OpenCode) has no rows of
-	// its own, nor one of a harness whose install names no version.
+	// An agent of a harness attn doesn't restart has no rows of its own, nor one of
+	// a harness whose install names no version.
 	own := m.restartsOnto(a.Harness)
 	ok = ok && own.Installed != ""
 	open := ok && a.Restart != nil
@@ -61,6 +61,12 @@ func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
 	}
 	word := model.HarnessWord(own.ID)
 	onto := "Restart on " + word + " " + own.Installed
+	warns := func(harness string) string {
+		if _, replaces := m.replacing(model.HostLocal, harness); replaces {
+			return model.RestartsServer(harness)
+		}
+		return ""
+	}
 	var items []paletteItem
 	switch {
 	case open:
@@ -73,7 +79,7 @@ func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
 		items = append(items, it)
 	case ok && !m.harnessCan(own.ID, model.CapReply): // it can't be asked to save
 		plain := newItem(kindAction, restartPlainRow, onto, "", restartSynonyms(word))
-		plain.why, plain.ofAgent = cantRestart(a, own.Installed), true
+		plain.why, plain.ofAgent, plain.warns = cantRestart(a, own.Installed), true, warns(own.ID)
 		items = append(items, plain)
 	case ok:
 		saving := newItem(kindAction, restartRow, onto, "", restartSynonyms(word))
@@ -81,6 +87,7 @@ func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
 		plain := newItem(kindAction, restartPlainRow, onto+" without saving", "", restartSynonyms(word))
 		saving.why, plain.why = cantRestart(a, own.Installed), cantRestart(a, own.Installed)
 		saving.ofAgent, plain.ofAgent = true, true
+		saving.warns, plain.warns = warns(own.ID), warns(own.ID)
 		items = append(items, saving, plain)
 	}
 	names, versions := make([]string, len(behind)), make([]string, len(behind))
@@ -89,6 +96,9 @@ func (m Model) restartItems(a model.Agent, ok bool) []paletteItem {
 		versions[i] = names[i] + " " + h.Installed
 	}
 	all := newItem(kindAction, restartAllRow, "Restart all on "+strings.Join(versions, " and "), "", restartSynonyms(names...))
+	for _, h := range behind {
+		all.warns = cmp.Or(all.warns, warns(h.ID))
+	}
 	switch n := m.restartCount(); {
 	case m.searched():
 		// The board holds only the agents the search matches; the daemon reports

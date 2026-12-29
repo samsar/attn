@@ -52,7 +52,7 @@ type ocAsked struct {
 // openCodeOnAHost is the fake opencode run as a host's.
 func openCodeOnAHost(args []string) int {
 	if slices.Equal(args, []string{"--version"}) {
-		fmt.Println("opencode v" + hostOCVersion)
+		fmt.Println("opencode v" + fakeOpenCodeVersion(hostOCVersion))
 		return 0
 	}
 	userHome, err := os.UserHomeDir()

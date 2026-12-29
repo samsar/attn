@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/store"
 )
 
@@ -25,9 +27,13 @@ const (
 	// reading took, up to this.
 	maxRest = 200 * time.Millisecond
 	// tryAgain is how long a transcript that couldn't be read waits to be tried
-	// again, doubling up to tryAtMost, unless it changes.
+	// again, doubling up to tryAtMost.
 	tryAgain  = 10 * time.Second
 	tryAtMost = time.Hour
+	// tryChanged is the longest one waits once it changed: it may be read now,
+	// and one that is too much to read in time isn't tried at each pass while it
+	// grows.
+	tryChanged = time.Minute
 )
 
 // whyUnread is why nothing is indexed until config.yaml's search: is read, and
@@ -43,12 +49,43 @@ const (
 // place names a transcript: a conversation's, or its subagent's.
 type place struct{ session, item string }
 
-// retry is when to try a transcript again, the wait that led there, and its
-// size as it failed.
+// retry is when a transcript couldn't be read, how long it waits to be tried
+// again, and its size then.
 type retry struct {
-	at   time.Time
-	wait time.Duration
-	size int64
+	failed time.Time
+	wait   time.Duration
+	size   int64
+}
+
+// machine is what passes remember of the conversations on one machine: this one, or
+// host. files is how far each transcript was read, changed the conversations'
+// sizes when their subagents were last listed, sources where each was last said to be
+// readable and unlisted what was said of the others, retries those that couldn't be
+// read, warned what was last logged of each, whole whether every transcript was read
+// once, and listAll when to list every conversation's subagents again.
+type machine struct {
+	host     string
+	files    map[place]store.SearchFile
+	changed  map[string]int64
+	sources  map[string]model.SaidSource
+	unlisted map[string]store.Unlisted
+	retries  map[place]retry
+	warned   map[string]string
+	whole    bool
+	listAll  time.Time
+}
+
+func newMachine(host string) *machine {
+	return &machine{host: host, files: map[place]store.SearchFile{}, changed: map[string]int64{}, retries: map[place]retry{}, warned: map[string]string{}}
+}
+
+// warn logs why of what, a session or a list, once until it changes.
+func (m *machine) warn(log *slog.Logger, what, msg, why string) {
+	if m.warned[what] == why {
+		return
+	}
+	m.warned[what] = why
+	log.Warn(msg, "host", cmp.Or(m.host, model.HostLocal), "session", what, "err", why)
 }
 
 var (
@@ -85,14 +122,14 @@ func (ix *Index) Pass(ctx context.Context) {
 	case !read:
 		ix.fail(whyUnread)
 	case ready:
-		p := pass{Index: ix, ctx: ctx, index: ix.open}
+		p := pass{Index: ix, machine: ix.here, from: ix.o.Sources, ctx: ctx, index: ix.open}
 		switch err := p.run(); {
 		case errors.Is(err, errTurnedOff):
 			ix.turnOff()
 		case err != nil:
 			ix.broke(ctx, read, err)
 		default:
-			delete(ix.warned, "")
+			ix.failed = ""
 		}
 	}
 }
@@ -157,16 +194,22 @@ func (ix *Index) recall(ctx context.Context, index store.SearchIndex) error {
 	if err != nil {
 		return err
 	}
+	in := &opened{SearchIndex: index, hosts: map[string]*host{}}
 	for _, f := range files {
-		ix.files[place{f.Session, f.Item}] = f
+		in.machine(ix.here, f.Host).files[place{f.Session, f.Item}] = f
 	}
-	ix.whole = !n.WholeAt.IsZero()
+	for name := range n.WholeAt {
+		in.machine(ix.here, name).whole = true
+	}
+	for _, h := range in.hosts {
+		h.read = h.whole
+	}
 	ix.mu.Lock()
-	ix.open = &opened{SearchIndex: index}
+	ix.open = in
 	ix.mu.Unlock()
 	ix.setStatus(func(s *model.SearchStatus) {
 		s.State, s.Why = model.SearchBuilding, ""
-		if ix.whole {
+		if ix.here.whole {
 			s.State = model.SearchReady
 		}
 		counted(s, n)
@@ -219,23 +262,19 @@ func (ix *Index) fail(why string) {
 			s.State = model.SearchBuilding
 		}
 	})
-	ix.warn("", "the search index isn't up to date", why)
-}
-
-// warn logs why of a session, or of the pass itself (""), once until it
-// changes.
-func (ix *Index) warn(session, msg, why string) {
-	if ix.warned[session] == why {
-		return
+	if ix.failed != why {
+		ix.failed = why
+		ix.o.Log.Warn("the search index isn't up to date", "err", why)
 	}
-	ix.warned[session] = why
-	ix.o.Log.Warn(msg, "session", session, "err", why)
 }
 
-// pass is one pass under way, over index: how many transcripts it couldn't
-// read, whether it changed the index (wrote), and whether from a copy (copied).
+// pass is one pass under way, of what from gives of one machine's conversations,
+// over index: how many transcripts it couldn't read, whether it changed the index
+// (wrote), and whether from a copy (copied).
 type pass struct {
 	*Index
+	*machine
+	from          []Source
 	ctx           context.Context
 	index         store.SearchIndex
 	unread        int
@@ -245,28 +284,37 @@ type pass struct {
 func (p *pass) run() error {
 	start := p.o.Now()
 	all := !start.Before(p.listAll)
-	var conversations []harness.Spoken
+	sources, unlisted := map[string]model.SaidSource{}, map[string]store.Unlisted{}
 	var listErr error
-	for _, src := range p.o.Sources {
+	for _, src := range p.from {
 		listed, err := src.Files.Conversations()
-		if at := "list " + src.Harness; err != nil {
+		at := "list " + src.Harness
+		switch {
+		case errors.Is(err, node.ErrNotAnswering):
+			return err // its host went
+		case errors.Is(err, harness.ErrNoTranscripts):
+			// Its home may be back: what the index has of it stays.
+		case err != nil:
 			listErr = cmp.Or(listErr, err)
-			p.warn(at, "can't list every transcript to index", err.Error())
-		} else {
+			p.warn(p.o.Log, at, "can't list every transcript to index", err.Error())
+		default:
 			delete(p.warned, at)
+			unlisted[src.Harness] = store.UnlistedKept
+			if d, ok := src.Files.(harness.DeletedByYou); ok && d.DeletedByYou() {
+				unlisted[src.Harness] = store.UnlistedDeleted
+			}
 		}
-		listed = newestOf(listed)
-		for _, c := range listed {
+		for _, c := range newestOf(listed) {
 			if err := p.conversation(src, c, all); err != nil {
 				return err
 			}
+			sources[c.Session] = model.SaidInTranscript
 		}
-		conversations = append(conversations, listed...)
 	}
 	if all {
 		p.listAll = start.Add(listEvery)
 	}
-	if err := p.gone(conversations, listErr == nil && p.o.HarnessesRead); err != nil {
+	if err := p.gone(sources, unlisted); err != nil {
 		return err
 	}
 	return p.done(start, listErr)
@@ -275,6 +323,7 @@ func (p *pass) run() error {
 // newestOf is the listed transcripts, the last written to first, and of a
 // conversation that has two, the last.
 func newestOf(listed []harness.Spoken) []harness.Spoken {
+	listed = slices.Clone(listed) // it may be its harness's own
 	slices.SortFunc(listed, func(a, b harness.Spoken) int {
 		return cmp.Or(b.ModTime.Compare(a.ModTime), cmp.Compare(a.Path, b.Path))
 	})
@@ -290,7 +339,7 @@ func newestOf(listed []harness.Spoken) []harness.Spoken {
 func (p *pass) done(start time.Time, listErr error) error {
 	first := listErr == nil && !p.whole
 	if first {
-		if err := p.index.PutWhole(p.ctx, start); err != nil {
+		if err := p.index.PutWhole(p.ctx, p.host, start); err != nil {
 			return err
 		}
 		p.whole = true
@@ -302,6 +351,10 @@ func (p *pass) done(start time.Time, listErr error) error {
 			return err
 		}
 		count = func(s *model.SearchStatus) { counted(s, n) }
+	}
+	if p.host != "" {
+		p.setStatus(count)
+		return listErr
 	}
 	p.setStatus(func(s *model.SearchStatus) {
 		count(s)
@@ -333,7 +386,7 @@ func (p *pass) conversation(src Source, c harness.Spoken, all bool) error {
 	subagents, err := src.Files.Subagents(c)
 	if err != nil {
 		p.unread++
-		p.warn(c.Session+"/", "can't list a conversation's subagents to index", err.Error())
+		p.warn(p.o.Log, c.Session+"/", "can't list a conversation's subagents to index", err.Error())
 	} else {
 		delete(p.warned, c.Session+"/")
 	}
@@ -359,7 +412,7 @@ func (p *pass) transcript(src Source, s harness.Spoken) error {
 	if same && was.Placed && s.Item == "" { // of a subagent, its report is read again
 		from = was.Place
 	}
-	f := store.SearchFile{Harness: src.Harness, Session: s.Session, Item: s.Item, Device: s.Device, Inode: s.Inode, Size: s.Size}
+	f := store.SearchFile{Host: p.host, Harness: src.Harness, Session: s.Session, Item: s.Item, Device: s.Device, Inode: s.Inode, Size: s.Size}
 	read := func(put func(harness.SaidPart) error) error { return src.Files.ReadSaid(p.ctx, s, from, put) }
 	err := p.take(at, f, from, read)
 	if errors.Is(err, harness.ErrTakenBack) {
@@ -373,7 +426,10 @@ func (p *pass) transcript(src Source, s harness.Spoken) error {
 // waits to be tried again.
 func (p *pass) waits(at place, size int64) bool {
 	r, failed := p.retries[at]
-	if !failed || r.size != size || !p.o.Now().Before(r.at) {
+	if r.size != size {
+		r.wait = min(r.wait, tryChanged)
+	}
+	if !failed || !p.o.Now().Before(r.failed.Add(r.wait)) {
 		return false
 	}
 	p.unread++
@@ -417,36 +473,33 @@ func (p *pass) take(at place, f store.SearchFile, from int64, read func(put func
 	case err == nil, errors.Is(err, errLeftOut):
 		delete(p.retries, at)
 		delete(p.warned, at.session+at.item)
-	case errors.Is(err, harness.ErrTakenBack) && from > 0:
+	case errors.Is(err, harness.ErrTakenBack) && from > 0, errors.Is(err, node.ErrNotAnswering):
 		return err
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, harness.ErrPlaceNotOfFile):
 		// Deleted or replaced since it was listed, which the next pass sees.
 	default:
 		p.unread++
 		wait := min(max(p.retries[at].wait*2, tryAgain), tryAtMost)
-		p.retries[at] = retry{at: p.o.Now().Add(wait), wait: wait, size: size}
-		p.warn(at.session+at.item, "can't read a transcript to index", err.Error())
+		p.retries[at] = retry{failed: p.o.Now(), wait: wait, size: size}
+		p.warn(p.o.Log, at.session+at.item, "can't read a transcript to index", err.Error())
 	}
 	p.o.Rest(p.ctx, min(p.o.Now().Sub(start), maxRest))
 	return nil
 }
 
 // gone reads attn's copies of the transcripts their harness no longer has, and
-// records where each conversation can be read now. Where not all are listed,
-// one that isn't may still be there: it stays where it was last read, unless
-// attn has a copy.
-func (p *pass) gone(conversations []harness.Spoken, all bool) error {
-	sources := make(map[string]model.SaidSource, len(conversations))
-	for _, c := range conversations {
-		sources[c.Session] = model.SaidInTranscript
-	}
-	for _, src := range p.o.Sources {
+// records where each conversation can be read now: those listed as sources says,
+// and one that isn't as unlisted says of its harness. Of a harness whose list
+// wasn't whole, one may still be there: it stays where it was last read, unless attn
+// has a copy.
+func (p *pass) gone(sources map[string]model.SaidSource, unlisted map[string]store.Unlisted) error {
+	for _, src := range p.from {
 		if src.Copies == nil {
 			continue
 		}
 		kept, err := src.Copies.Kept(p.ctx)
 		if err != nil {
-			p.warn("copies", "can't list attn's copies of transcripts to index", err.Error())
+			p.warn(p.o.Log, "copies", "can't list attn's copies of transcripts to index", err.Error())
 			return nil
 		}
 		delete(p.warned, "copies")
@@ -460,14 +513,23 @@ func (p *pass) gone(conversations []harness.Spoken, all bool) error {
 			}
 		}
 	}
-	if maps.Equal(sources, p.sources) && all == p.sourcedAll && !p.copied {
+	if maps.Equal(sources, p.sources) && maps.Equal(unlisted, p.unlisted) && !p.copied {
 		return nil
 	}
-	if err := p.index.PutSources(p.ctx, sources, all); err != nil {
+	if err := p.index.PutSources(p.ctx, p.host, sources, unlisted); err != nil {
 		return err
 	}
-	p.sources, p.sourcedAll = sources, all
-	p.wrote = true
+	p.sources, p.unlisted, p.wrote = sources, unlisted, true
+	// One that comes back is read anew.
+	maps.DeleteFunc(p.files, func(at place, f store.SearchFile) bool {
+		_, there := sources[at.session]
+		if there || unlisted[f.Harness] != store.UnlistedDeleted {
+			return false
+		}
+		delete(p.changed, at.session)
+		delete(p.retries, at)
+		return true
+	})
 	return nil
 }
 

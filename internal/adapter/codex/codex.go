@@ -61,6 +61,9 @@ type Reader struct {
 	listedMu sync.Mutex
 	listed   rollouts
 	listedAt time.Time
+	// spokenLast is what there was to index as it was last listed.
+	spokenMu   sync.Mutex
+	spokenLast spokenThreads
 	// statement, for tests, sees each SQL statement run.
 	statement func(query string)
 	// openFiles lists what a process holds open (platform.OpenFiles).

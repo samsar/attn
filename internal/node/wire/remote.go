@@ -1032,6 +1032,22 @@ func (r *Remote) Search(ctx context.Context, q node.SearchQuery) (model.Matches,
 	return conn.Search(ctx, q)
 }
 
+func (r *Remote) Spoken(ctx context.Context, q node.SpokenQuery) (node.SpokenList, error) {
+	conn, err := r.current()
+	if err != nil {
+		return node.SpokenList{}, err
+	}
+	return conn.Spoken(ctx, q)
+}
+
+func (r *Remote) ReadSaid(ctx context.Context, q node.SaidQuery, take func(node.SaidPart) error) error {
+	conn, err := r.current()
+	if err != nil {
+		return err
+	}
+	return conn.ReadSaid(ctx, q, take)
+}
+
 func (r *Remote) Work(ctx context.Context, q node.WorkQuery) (model.Work, error) {
 	conn, err := r.current()
 	if err != nil {

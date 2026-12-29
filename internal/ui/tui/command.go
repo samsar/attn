@@ -91,7 +91,10 @@ type paletteItem struct {
 	// ofAgent means the row acts on the palette's agent (paletteAgent).
 	why     string
 	ofAgent bool
-	hay     haystack
+	// warns is what running the row does besides, under the rows while it is
+	// selected.
+	warns string
+	hay   haystack
 	// found is the words the daemon found an Archived row for, "" for any
 	// other: it reads more than hay holds, like what was said, so the row
 	// matches those words whatever hay says. said is the line they were said

@@ -674,6 +674,7 @@ func TestFindRefused(t *testing.T) {
 	older := &client.APIError{Status: http.StatusNotFound, Problem: model.Problem{Detail: "no route for /v1/agents/a/transcript/matches"}}
 	host := &client.APIError{Status: http.StatusConflict, Problem: model.Problem{Type: model.ProblemHostOlder, Detail: "its host's attn is older than this machine's, and can't search a transcript yet"}}
 	unsearched := &client.APIError{Status: http.StatusConflict, Problem: model.Problem{Type: model.ProblemNotSearched, Detail: "attn can't search Codex's transcripts yet"}}
+	long := &client.APIError{Status: http.StatusConflict, Problem: model.Problem{Type: model.ProblemTooLong, Detail: "this transcript is too long to search"}}
 	busy := &client.APIError{Status: http.StatusServiceUnavailable, Problem: model.Problem{Detail: "busy"}}
 	for _, tc := range []struct {
 		err         error
@@ -683,6 +684,7 @@ func TestFindRefused(t *testing.T) {
 		{older, "this daemon can't search a transcript", "not searched", false},
 		{host, host.Problem.Detail, "not searched", false},
 		{unsearched, unsearched.Problem.Detail, "not searched", false},
+		{long, "", "too long to search", false},
 		{busy, "", "searching…", true},
 		{fmt.Errorf("%w: connection refused", client.ErrDaemonUnreachable), "", "searching…", true},
 		{fmt.Errorf("Get matches: %w", io.EOF), "", "searching…", true},
@@ -730,10 +732,21 @@ func TestFindRefused(t *testing.T) {
 		if m = typeFind(t, m, "s"); m.shownTranscript().foundCount() != "1 of 1" {
 			t.Errorf("%v: then %q", tc.err, m.shownTranscript().foundCount())
 		}
-		// One that fails for what was written since leaves the count.
+		// One that fails for what was written since leaves the count, and isn't made
+		// again where it would only be refused.
 		api.matchesErr = tc.err
-		if m = findDue(t, m, []timedMsg{{msg: findDueMsg{gen: m.shownTranscript().find.gen}}}); m.shownTranscript().foundCount() != "1 of 1" {
-			t.Errorf("%v: a later one leaves %q", tc.err, m.shownTranscript().foundCount())
+		next, cmd = m.Update(findDueMsg{gen: m.shownTranscript().find.gen})
+		m, timers = settleTimers(t, next.(Model), cmd)
+		want := "1 of 1"
+		if !tc.again {
+			want += " · what's new isn't searched"
+		}
+		if _, again := timerOf[findDueMsg](timers); again != tc.again || m.shownTranscript().foundCount() != want {
+			t.Errorf("%v: a later one leaves %q, due again %v", tc.err, m.shownTranscript().foundCount(), again)
+		}
+		asked = len(api.matchQueries)
+		if m = switchBy(t, m, "enter", "3", "2"); !tc.again && len(api.matchQueries) != asked {
+			t.Errorf("%v: the same words are searched for again as you come back", tc.err)
 		}
 	}
 }

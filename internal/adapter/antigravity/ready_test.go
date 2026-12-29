@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/node"
@@ -361,6 +362,40 @@ func TestReadyAsksAgain(t *testing.T) {
 			time.Sleep(time.Hour) // so that no call is left out
 		})
 	}
+}
+
+// An agy with another home, told to open that home's conversation of the same id, keeps none
+// from being resumed here, though a look of the board's asks which home it is just then.
+func TestReadyAsTheBoardAsksWhichHome(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		w.kept(convA)
+		home, asked, answer := w.t.TempDir(), 0, make(chan struct{})
+		w.agy(100, "--gemini_dir", home, "--conversation", convA)
+		w.onStat = func(path string) error {
+			if path == home {
+				if asked++; asked == 1 {
+					<-answer
+				}
+			}
+			return nil
+		}
+		looked := make(chan error, 1)
+		go func() {
+			_, err := w.a.Observe(t.Context())
+			looked <- err
+		}()
+		synctest.Wait()
+		if asked != 1 {
+			t.Fatalf("the board's look asked %d times, want it to be asking", asked)
+		}
+		if took, err := w.ready(t.Context()); err != nil || took != 0 {
+			t.Errorf("%v after %s, want it resumed at once", err, took)
+		}
+		close(answer)
+		if err := <-looked; err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // Agys that hang keep attn from asking about others, and a healthy one isn't named for it.

@@ -1369,6 +1369,57 @@ func TestRestartAsksItsHarnessFirst(t *testing.T) {
 	})
 }
 
+// A restart of an OpenCode run readies its server while the old TUI yet runs, and is
+// done once another TUI shows the session, whose run is the same all along.
+func TestRestartOfASessionsTUI(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		shows := func(pid int) node.Run {
+			r := inTmux("opencode:ses_a", 0)
+			r.Pane = node.Pane{Key: fmt.Sprintf("pid:%d:1000001", pid), PID: pid, Screen: true}
+			return r
+		}
+		rt := &fakeRuntime{}
+		rt.host(tmux.Session{ID: "r-1", PID: 42})
+		obs := &fakeObserver{runs: []node.Run{shows(42)}}
+		refuses := fmt.Errorf("%w: no server", node.ErrCantStart)
+		var readied []string
+		n := shared{fakeObserver: obs, ready: func(spec node.RunSpec) error {
+			rt.mu.Lock()
+			defer rt.mu.Unlock()
+			if readied = append(readied, spec.Resume); len(rt.respawned) != 0 {
+				t.Error("readied only once the old TUI was hung up")
+			}
+			return refuses
+		}}.run(t, Options{Runtime: rt})
+		spec := node.RestartSpec{ID: "r-1", Harness: model.HarnessOpenCode, Dir: "/Users/test/projects/attn", Resume: "ses_a", Replace: "pid:42:1000001"}
+		if _, err := n.Restart(t.Context(), spec); !errors.Is(err, node.ErrCantStart) || len(rt.respawned) != 0 {
+			t.Errorf("with no server: %v, respawned %+v; want nothing ended", err, rt.respawned)
+		}
+
+		refuses = nil
+		restarted := make(chan node.Started, 1)
+		go func() {
+			s, err := n.Restart(t.Context(), spec)
+			if err != nil {
+				t.Error(err)
+			}
+			restarted <- s
+		}()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		select {
+		case s := <-restarted:
+			t.Fatalf("Restart returned %+v while only the TUI it replaces showed", s)
+		default:
+		}
+		rt.host(tmux.Session{ID: "r-1", PID: 43})
+		obs.setRuns(shows(43))
+		if s := <-restarted; s.Key != "opencode:ses_a" || !slices.Equal(readied, []string{"ses_a", "ses_a"}) || len(rt.respawned) != 1 {
+			t.Errorf("Restart = %+v, readied for %q, respawned %+v", s, readied, rt.respawned)
+		}
+	})
+}
+
 // A harness that hangs or panics as it is told keeps no run from being ended, however
 // many there are: hanging costs it a moment, and nothing once too many calls hang.
 func TestStopWhereAHarnessCantBeTold(t *testing.T) {

@@ -300,6 +300,15 @@ func since(s steps, came stay) time.Time {
 	return at
 }
 
+// turnAt is when the newest turn of c began, zero where it isn't known to have since
+// its agy came. No hook of agy's says that one did, and one can be over by the next look.
+func (c conversation) turnAt(came stay) time.Time {
+	if t := c.steps.turn; t != nil && !came.before(t.at) && !came.maybeBefore(t.at) {
+		return t.at
+	}
+	return time.Time{}
+}
+
 // unread is why a conversation's steps couldn't be read, in a run's words. It
 // says nothing of err's own, which can name the conversation.
 func unread(err error) string {

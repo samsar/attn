@@ -41,7 +41,7 @@ func SameRun(a, b Run) bool {
 		a.RunID != b.RunID || a.Attached != b.Attached || a.AttachedIn != b.AttachedIn ||
 		a.Pane != b.Pane || !sameTab(a.Tab, b.Tab) || !sameConversation(a.Conversation, b.Conversation) ||
 		a.Opening != b.Opening || a.Activity != b.Activity || a.Because != b.Because ||
-		a.Detail != b.Detail || !a.ChangedAt.Equal(b.ChangedAt) || a.By != b.By ||
+		a.Detail != b.Detail || !a.ChangedAt.Equal(b.ChangedAt) || !a.TurnAt.Equal(b.TurnAt) || a.By != b.By ||
 		a.Background != b.Background || a.Work != b.Work || a.ShellLeft != b.ShellLeft ||
 		a.Unsure != b.Unsure || a.Version != b.Version || a.ArgsRead != b.ArgsRead ||
 		a.CantMove != b.CantMove || a.StartedBy != b.StartedBy || a.Pending != b.Pending ||

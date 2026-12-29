@@ -322,13 +322,13 @@ func (c *Client) Transcript(ctx context.Context, id string, q model.TranscriptQu
 // ConversationTranscript is a window of session, a conversation Search found,
 // as Transcript is of an agent's.
 func (c *Client) ConversationTranscript(ctx context.Context, session string, q model.TranscriptQuery) (model.Transcript, error) {
-	q.Session = ""
+	q.Session = "" // the path has it
 	return c.transcript(ctx, "/v1/conversations/"+url.PathEscape(session)+"/transcript", q)
 }
 
 func (c *Client) transcript(ctx context.Context, path string, q model.TranscriptQuery) (model.Transcript, error) {
 	v := url.Values{}
-	for name, value := range map[string]string{"session": q.Session, "item": q.Item, "before": q.Before, "after": q.After, "at": q.At} {
+	for name, value := range map[string]string{"host": q.Host, "session": q.Session, "item": q.Item, "before": q.Before, "after": q.After, "at": q.At} {
 		if value != "" {
 			v.Set(name, value)
 		}
@@ -361,7 +361,7 @@ func (c *Client) ConversationMatches(ctx context.Context, session string, q mode
 
 func (c *Client) matches(ctx context.Context, path string, q model.MatchQuery) (model.Matches, error) {
 	v := url.Values{"q": {q.Search}}
-	for name, value := range map[string]string{"session": q.Session, "item": q.Item, "after": q.After} {
+	for name, value := range map[string]string{"host": q.Host, "session": q.Session, "item": q.Item, "after": q.After} {
 		if value != "" {
 			v.Set(name, value)
 		}

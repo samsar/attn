@@ -36,6 +36,14 @@ type queuer struct {
 	addErr, dequeueErr error
 	slow               bool
 	asked              int
+	// names: its events name what it takes off its queue, as OpenCode's do.
+	names bool
+}
+
+func (q *queuer) Rules() harness.Rules {
+	rules := q.plugin.Rules()
+	rules.NamesQueued = q.names
+	return rules
 }
 
 type queuedText struct{ session, id, text string }
@@ -384,6 +392,53 @@ func TestQueuedReply(t *testing.T) {
 				if len(q.rt.sent) != 0 {
 					t.Errorf("typed %q", q.rt.sent)
 				}
+			})
+		})
+	}
+}
+
+// Of a harness whose events name what it takes off its queue, that alone says a
+// reply was taken, whatever its words are by then: a turn begun says nothing.
+// One taken isn't looked for on the queue.
+func TestQueuedReplyByName(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		run  func(q *queueing, takes func(id string))
+	}{
+		{"taken", func(q *queueing, takes func(string)) {
+			q.prompted("yes")
+			q.is("as a turn begins", "", 1)
+			q.h.takes()
+			takes(q.n.replies.replies[0].ID)
+			q.is("at once", "taken", 0)
+			wait(time.Hour)
+			if q.h.asked != 0 {
+				q.t.Errorf("asked to take it back %d times", q.h.asked)
+			}
+		}},
+		{"another first", func(q *queueing, takes func(string)) {
+			takes("yours")
+			q.is("as it is taken back", "", 0)
+			wait(raceIn)
+			q.is("once nothing took it", "passed", 0)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := newQueueing(t)
+				q.stop()
+				q.h.names = true
+				q.start()
+				if err := q.send("yes"); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				tt.run(q, func(id string) {
+					e := pluginEvent("takes "+id, "delivered", queuedSession, time.Now())
+					e.Queued = id
+					q.n.Ingest(e)
+					synctest.Wait()
+				})
 			})
 		})
 	}

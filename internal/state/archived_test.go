@@ -375,11 +375,14 @@ func TestArchivedFindsWhatWasSaid(t *testing.T) {
 	said := func(session string, score float64) (string, Said) {
 		return session, Said{Score: score, Line: func() model.SaidLine { return model.SaidLine{Session: session, Line: "said in " + session} }}
 	}
-	hits := map[string]Said{}
+	hits := map[store.ConversationKey]Said{}
 	for session, score := range map[string]float64{"session-a": -3, "session-a-2": -1, "session-b": -2, "session-d": -9, "nobody's": -9} {
 		s, h := said(session, score)
-		hits[s] = h
+		hits[store.ConversationKey{Session: s}] = h
 	}
+	// The same session on another machine is another agent's.
+	_, elsewhere := said("session-c", -9)
+	hits[store.ConversationKey{Host: "devbox", Session: "session-c"}] = elsewhere
 	v, err := f.Archived("title b", hits)
 	if err != nil {
 		t.Fatal(err)
@@ -399,9 +402,9 @@ func TestArchivedFindsWhatWasSaid(t *testing.T) {
 	}
 	// Of equals the last said, each time; and a line is made with the state
 	// free, as a long message's takes a while.
-	equal := map[string]Said{}
+	equal := map[store.ConversationKey]Said{}
 	for i, session := range []string{"session-a", "session-a-2"} {
-		equal[session] = Said{Score: -1, At: t0.Add(time.Duration(i) * time.Minute), Line: func() model.SaidLine {
+		equal[store.ConversationKey{Session: session}] = Said{Score: -1, At: t0.Add(time.Duration(i) * time.Minute), Line: func() model.SaidLine {
 			f.archived("")
 			return model.SaidLine{Session: session}
 		}}

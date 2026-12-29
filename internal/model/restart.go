@@ -10,13 +10,21 @@ type RestartRequest struct {
 
 // Restart is an open restart of an agent. Version is the version of its
 // harness it restarts onto; Waits is what it waits for, in words that follow
-// "waits for" ("its turn to end").
+// "waits for" ("its turn to end"). Replaces, until it starts, is the version of
+// the harness's running server that it replaces too, for every session.
 type Restart struct {
 	Operation string         `json:"operation"`
 	State     OperationState `json:"state"`
 	Save      bool           `json:"save"`
 	Version   string         `json:"version"`
 	Waits     string         `json:"waits,omitempty"`
+	Replaces  string         `json:"replaces,omitempty"`
+}
+
+// RestartsServer says, before it does, what starting an agent of harness on a
+// version other than its running server's means for the harness's other sessions.
+func RestartsServer(harness string) string {
+	return "restarts " + HarnessWord(harness) + "'s server for every session too: turns there pick up again"
 }
 
 // Restarts is POST /v1/restarts: one restart for each hosted agent on an
@@ -37,6 +45,9 @@ func (r Restart) Words(harness string) string {
 	waits := "waits for " + r.Waits
 	if r.Waits == "" {
 		waits = "about to begin"
+	}
+	if r.Replaces != "" {
+		waits += "; it " + RestartsServer(harness)
 	}
 	switch r.State {
 	case OperationSaving:

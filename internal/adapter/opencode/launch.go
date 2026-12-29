@@ -33,8 +33,8 @@ import (
 // the pane shows one session, and never your folder's saved tabs. Besides
 // the TUI, attn runs two commands of OpenCode's, each bounded: `service
 // start` before each start, so OpenCode's shared server starts in a clean
-// environment rather than the pane's; and `api POST …/interrupt` to stop a
-// turn as you end an agent that works.
+// environment rather than the pane's; and `api`, as `api POST …/interrupt` to
+// stop a turn as you end an agent that works.
 
 const (
 	// cliConfigEnv is merged over OpenCode's cli.json, the TUI's settings,
@@ -55,12 +55,13 @@ var dropped = []string{
 // Bounds on the commands of OpenCode's that attn runs, each within the
 // wait around it: a start waits 8 s at least for its run, which leaves its
 // TUI time to show, and a client 10 s for done or drop, which interrupts
-// first.
+// first. A server of another version is replaced as one starts, and OpenCode
+// gives the old one 5 s to stop.
 const (
-	readyTimeout     = 5 * time.Second
-	interruptTimeout = 5 * time.Second
-	maxCmdStdout     = 4 << 10
-	maxCmdStderr     = 4 << 10
+	readyTimeout = 7 * time.Second
+	apiTimeout   = 5 * time.Second
+	maxCmdStdout = 4 << 10
+	maxCmdStderr = 4 << 10
 )
 
 // ErrPluginNotCurrent means attn's plugin in OpenCode is missing or another
@@ -73,6 +74,8 @@ var (
 	_ harness.Readies    = (*Adapter)(nil)
 	_ harness.Ending     = (*Adapter)(nil)
 	_ harness.Arguments  = (*Adapter)(nil)
+	_ harness.Restarts   = (*Adapter)(nil)
+	_ harness.Moves      = (*Adapter)(nil)
 )
 
 // Launch returns `opencode --session <id>` with what of spec's arguments a
@@ -282,22 +285,9 @@ func (a *Adapter) Ready(ctx context.Context, spec node.RunSpec) error {
 // nothing runs, since `opencode api` would start a server of its own). It
 // reports whether a turn was running.
 func (a *Adapter) Interrupt(ctx context.Context, session string) (bool, error) {
-	if !sessionShape.MatchString(session) {
-		return false, errors.New("not an OpenCode session id")
-	}
-	if _, _, ok := a.Server(session); !ok {
-		return false, fmt.Errorf("%w: OpenCode's server isn't running", node.ErrNoProcess)
-	}
-	path := a.Path()
-	if path == "" {
-		return false, fmt.Errorf("%w: attn can't find opencode", node.ErrCantStart)
-	}
-	out, err := a.cfg.Run(ctx, procutil.Cmd{
-		Path: path, Args: []string{"api", "POST", "/api/session/" + session + "/interrupt"}, Env: ServerEnv(a.placed.Load().env),
-		Timeout: interruptTimeout, MaxStdout: maxCmdStdout, MaxStderr: maxCmdStderr,
-	})
+	out, err := a.api(ctx, session, "POST", "/api/session/"+session+"/interrupt", maxCmdStdout)
 	if err != nil {
-		return false, &saidError{said: "opencode api: " + saidBy(err), err: err}
+		return false, err
 	}
 	var answer struct {
 		Interrupted *bool `json:"interrupted"`
@@ -306,6 +296,30 @@ func (a *Adapter) Interrupt(ctx context.Context, session string) (bool, error) {
 		return false, errors.New("opencode api answered something other than whether it interrupted")
 	}
 	return *answer.Interrupted, nil
+}
+
+// api has `opencode api` ask the server that holds session what method and path
+// say, and returns its answer, maxStdout bytes at most. Without a server that
+// reports it runs nothing.
+func (a *Adapter) api(ctx context.Context, session, method, path string, maxStdout int64) ([]byte, error) {
+	if !sessionShape.MatchString(session) {
+		return nil, errors.New("not an OpenCode session id")
+	}
+	if _, _, ok := a.Server(session); !ok {
+		return nil, fmt.Errorf("%w: OpenCode's server isn't running", node.ErrNoProcess)
+	}
+	bin := a.Path()
+	if bin == "" {
+		return nil, fmt.Errorf("%w: attn can't find opencode", node.ErrCantStart)
+	}
+	out, err := a.cfg.Run(ctx, procutil.Cmd{
+		Path: bin, Args: []string{"api", method, path}, Env: ServerEnv(a.placed.Load().env),
+		Timeout: apiTimeout, MaxStdout: maxStdout, MaxStderr: maxCmdStderr,
+	})
+	if err != nil {
+		return nil, &saidError{said: "opencode api: " + saidBy(err), err: err}
+	}
+	return out, nil
 }
 
 // saidError is a command of OpenCode's that failed: its words, with what
@@ -336,6 +350,29 @@ func saidBy(err error) string {
 // closing, restoring the terminal's modes.
 func (*Adapter) End() (syscall.Signal, time.Duration) {
 	return syscall.SIGTERM, model.HarnessWordsOf(ID).ExitWait(nil)
+}
+
+// Restarts: a hosted TUI starts again on the installed version in its pane,
+// which ends no turn. Where the server runs an older one, starting it (Ready)
+// has OpenCode replace it: the server of every OpenCode session.
+func (*Adapter) Restarts() {}
+
+// ownServer are the options that have a TUI use another server than the shared
+// one, which every TUI that attn starts uses.
+var ownServer = []string{"--standalone", "--server"}
+
+// Moves says why the session a TUI started as argv shows can't be opened in attn's
+// tmux too: another server than the shared one may be running a turn in it.
+func (*Adapter) Moves(argv []string) string {
+	if !Matches(argv) {
+		return "attn can't tell how its OpenCode was started"
+	}
+	for _, a := range parse(argv[1:]) {
+		if slices.Contains(ownServer, a.name) {
+			return "it was started with " + a.name + ", and attn would open it on OpenCode's shared server, where a turn could run twice: quit it there, and u resumes the session in attn's tmux"
+		}
+	}
+	return ""
 }
 
 // NewSession mints a session id as OpenCode does (schema/src/identifier.ts,

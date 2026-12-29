@@ -157,7 +157,7 @@ func TestSearchLooksAtWhatAPageShows(t *testing.T) {
 					t.Errorf("%q: %q, %+v; want %q, %+v", tt.search, recordIDs(m), m.Matches[0].Past, tt.want, tt.past)
 				}
 			}
-			page, whole := recordsRead(t, a, false), recordsRead(t, a, true)
+			page, whole := recordsRead(t, a, takeShown), recordsRead(t, a, takeWhole)
 			if len(page) < len(msgsRecords) || !reflect.DeepEqual(whole, page) {
 				t.Errorf("a search looks at\n%q\nand a page has\n%q", describeAll(whole), describeAll(page))
 			}
@@ -166,15 +166,15 @@ func TestSearchLooksAtWhatAPageShows(t *testing.T) {
 }
 
 // recordsRead is the records of the fixture session's messages, read for a
-// search (whole) or for a page.
-func recordsRead(t *testing.T, a *Adapter, whole bool) (out []model.Record) {
+// search or for a page.
+func recordsRead(t *testing.T, a *Adapter, e extent) (out []model.Record) {
 	t.Helper()
 	err := a.within(t.Context(), func(tx *sql.Tx) error {
 		l, _, err := a.lookAt(t.Context(), tx, msgsSession, "")
 		if err != nil {
 			return err
 		}
-		ms, err := l.read(queryAfter, []any{l.id, 0, 1000}, whole)
+		ms, err := l.read(queryAfter, []any{l.id, 0, 1000}, e)
 		for _, m := range ms {
 			for _, s := range m.slots(l.cwd, l.followed(m)) {
 				if s.rec != nil {

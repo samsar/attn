@@ -227,19 +227,19 @@ func (q *replyQueue) takeDue() []*queuedReply {
 	return due
 }
 
-// hear takes in that session of harness id took a prompt at at, hash its words':
-// the first reply on its queue that has them. Any other there was passed over.
-func (q *replyQueue) hear(id, session, hash string, at time.Time) {
+// hear takes in e, which says that its session took a prompt: the first reply on
+// its queue that is it. Any other there was passed over.
+func (q *replyQueue) hear(e model.HookEvent, is func(*queuedReply) bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	taken := false
 	for _, r := range q.replies {
-		if r.Harness != id || r.Session != session || at.Before(r.At) || !r.open() || r.said == node.ReplyTaken {
+		if r.Harness != e.HarnessOf() || r.Session != e.SessionID || e.At.Before(r.At) || !r.open() || r.said == node.ReplyTaken {
 			continue
 		}
 		r.said = node.ReplyPassed
-		if !taken && r.Hash == hash {
-			r.said, r.TakenAt, taken = node.ReplyTaken, at, true
+		if !taken && is(r) {
+			r.said, r.TakenAt, taken = node.ReplyTaken, e.At, true
 		}
 		signal(r.news)
 	}
@@ -343,13 +343,16 @@ func (n *Node) followReplies(ctx context.Context, observed <-chan struct{}) {
 }
 
 // followReply waits for r to be taken, and records how it ended: taken back when
-// it isn't in time, or another prompt was. One taken is looked for on the queue
-// too, since you may have typed its very words there, which leaves it to be
-// taken a second time. Cut short by ctx, it leaves r to the next node.
+// it isn't in time, or another prompt was. One taken by its words is looked for on
+// the queue too, since you may have typed them there yourself, which leaves it to
+// be taken a second time. Cut short by ctx, it leaves r to the next node.
 func (n *Node) followReply(ctx context.Context, r *queuedReply) {
 	said := n.replies.await(ctx, r, r.At.Add(node.QueueWait), node.ReplyPassed)
 	if said == node.ReplyTaken {
 		n.endReply(r, node.ReplyTaken)
+		if w := n.watchOf(r.Harness); w != nil && w.rules.NamesQueued {
+			n.replies.change(func() { r.Off = offLeft }) // it was this very one
+		}
 	}
 	if !n.takeBack(ctx, r) || said == node.ReplyTaken {
 		return

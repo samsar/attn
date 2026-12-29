@@ -404,11 +404,11 @@ func lessWants(r node.Run) node.Run {
 }
 
 // Changed reports whether now differs from was in a field the control plane
-// derives events or intents from: activity, reason, Background, session,
-// pane, or StartedBy. Other changes (title, context, detail, work, model)
+// derives events or intents from: activity, reason, Background, newest turn,
+// session, pane, or StartedBy. Other changes (title, context, detail, work, model)
 // wait for the next record or the snapshot.
 func Changed(was, now node.Run) bool {
-	return was.Activity != now.Activity || was.Because != now.Because || was.Background != now.Background ||
+	return was.Activity != now.Activity || was.Because != now.Because || was.Background != now.Background || !was.TurnAt.Equal(now.TurnAt) ||
 		was.Conversation.SessionID != now.Conversation.SessionID || was.Pane.Key != now.Pane.Key || was.StartedBy != now.StartedBy
 }
 

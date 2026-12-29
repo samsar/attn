@@ -86,7 +86,7 @@ type hit struct {
 // searchItem is the palette's row that opens Search, showing key's key.
 func (m Model) searchItem(key string) paletteItem {
 	it := newItem(kindView, viewSearch, "Search conversations…", key, viewSynonyms[viewSearch])
-	it.detail = "what was said, in " + m.status.Searched()
+	it.detail = "what was said in " + m.status.Searched()
 	return it
 }
 
@@ -195,7 +195,7 @@ func cleanFound(f model.Found) model.Found {
 	f.Note = clean(f.Note)
 	found := make([]model.FoundConversation, len(f.Conversations))
 	for i, c := range f.Conversations {
-		c.SessionID, c.Title, c.Folder, c.Cwd = clean(c.SessionID), clean(c.Title), clean(c.Folder), clean(c.Cwd)
+		c.Host, c.SessionID, c.Title, c.Folder, c.Cwd = clean(c.Host), clean(c.SessionID), clean(c.Title), clean(c.Folder), clean(c.Cwd)
 		c.Agent, c.AgentTitle = clean(c.Agent), clean(c.AgentTitle)
 		said, resume := make([]model.SaidLine, len(c.Said)), make([]string, len(c.Resume))
 		for j, s := range c.Said {
@@ -306,7 +306,7 @@ func (m Model) openHit() (tea.Model, tea.Cmd) {
 	case h.in.Agent != "":
 		return m.openAgentAt(m.agentFound(h.in), tabTranscript, &h.said, m.said.words)
 	}
-	m.said.of, m.said.read = h.in, m.newTranscriptAt("", h.said, m.said.words)
+	m.said.of, m.said.read = h.in, m.newTranscriptAt("", h.in.Host, h.said, m.said.words)
 	return m, m.readShown()
 }
 
@@ -316,7 +316,7 @@ func (m Model) agentFound(c model.FoundConversation) model.Agent {
 	if a, ok := m.agentNow(c.Agent); ok {
 		return a
 	}
-	a := model.Agent{ID: c.Agent, Title: c.AgentTitle, Harness: c.Harness, Folder: c.Folder, Cwd: c.Cwd, Activity: model.ActivityEnded}
+	a := model.Agent{ID: c.Agent, Host: cmp.Or(c.Host, model.HostLocal), Title: c.AgentTitle, Harness: c.Harness, Folder: c.Folder, Cwd: c.Cwd, Activity: model.ActivityEnded}
 	if c.Current {
 		a.SessionID = c.SessionID
 	}
@@ -361,16 +361,20 @@ func (m Model) saidBody(w, h int) string {
 	if !m.said.reading() {
 		return m.hitsTable().draw(m.said.list, w, h)
 	}
-	line := lipgloss.NewStyle().Foreground(m.pal.subtle).Render("conversation " + shortID(m.said.read.session) + " · in " + orDash(m.said.of.Cwd))
+	of := "conversation " + shortID(m.said.read.session)
+	if m.said.of.Host != "" {
+		of += " · on " + m.said.of.Host
+	}
+	line := lipgloss.NewStyle().Foreground(m.pal.subtle).Render(of + " · in " + orDash(m.said.of.Cwd))
 	head := []string{spread(line, m.followHint(m.said.read), w), ""}
 	return strings.Join(slices.Concat(head, m.transcriptBody(m.said.read, w, max(h-tabRows, 1))), "\n")
 }
 
 // hitsTable is the messages found as a table: CONVERSATION (its agent's title,
-// or its own), FOLDER and WHEN it was last spoken in, once for each
-// conversation, then WHO said it, the line, and how many of the conversation's
-// messages match, once too. On a narrow screen MATCHES goes first, then WHO,
-// WHEN and FOLDER. The count is of conversations, of all attn has indexed.
+// or its own), HOST where any is on one, FOLDER and WHEN it was last spoken in,
+// once for each conversation, then WHO said it, the line, and how many of the
+// conversation's messages match, once too. On a narrow screen MATCHES goes first,
+// then WHO, WHEN, FOLDER and HOST. The count is of conversations, of all attn has indexed.
 // Under the rows: that only the first are shown, and what the search missed.
 func (m Model) hitsTable() table[hit] {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
@@ -393,8 +397,15 @@ func (m Model) hitsTable() table[hit] {
 			within: func(h hit, w int) string { return m.saidText(saidWithin(h.said, w)) }},
 		{header: "MATCHES", width: fitUpTo(0), right: true, once: true, drop: 1, cell: func(h hit) string { return subtle.Render(strconv.Itoa(h.in.Matches)) }},
 	}}
-	t.key = func(h hit) string { return strings.Join([]string{h.said.Session, h.said.Item, h.said.Record}, "/") }
-	t.group = func(h hit) string { return h.in.SessionID }
+	if slices.ContainsFunc(f.Conversations, func(c model.FoundConversation) bool { return c.Host != "" }) {
+		t.cols = slices.Insert(t.cols, 1, column[hit]{header: "HOST", width: fitUpTo(maxAgentHostWidth), zen: true, once: true, drop: 5, cell: func(h hit) string {
+			return subtle.Render(cmp.Or(h.in.Host, model.HostLocal))
+		}})
+	}
+	t.key = func(h hit) string {
+		return strings.Join([]string{h.in.Host, h.said.Session, h.said.Item, h.said.Record}, "/")
+	}
+	t.group = func(h hit) string { return h.in.Host + "/" + h.in.SessionID }
 	w, _ := m.bodySize()
 	w -= 5 // the box's edges, the selection's bar and a cell each side
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
@@ -464,7 +475,7 @@ func (m Model) saidCount() string {
 // nothingSaid is the line in place of what was found: what to type, that the
 // daemon searches, why it can't, or that nothing holds the words.
 func (m Model) nothingSaid() string {
-	finds := "finds what was said, in " + m.status.Searched()
+	finds := "finds what was said in " + m.status.Searched()
 	switch words := m.said.wanted(); {
 	case words == "" && m.said.search.typing:
 		return "typing words " + finds

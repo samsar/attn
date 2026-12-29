@@ -49,6 +49,7 @@ const (
 	problemHostNotAnswering = "urn:attn:problem:host-not-answering"
 	problemHostOlder        = model.ProblemHostOlder
 	problemNotSearched      = model.ProblemNotSearched
+	problemTooLong          = model.ProblemTooLong
 	problemSignedOut        = "urn:attn:problem:signed-out"
 	problemNoHooks          = model.ProblemNoHooks
 	problemBadStats         = model.ProblemBadStats
@@ -106,6 +107,7 @@ var problemTitles = map[string]string{
 	problemHostNotAnswering: "its host isn't answering",
 	problemHostOlder:        "its host's attn is older",
 	problemNotSearched:      "its harness's transcripts aren't searched",
+	problemTooLong:          "the transcript is too long to search",
 	problemSignedOut:        "its harness there isn't signed in",
 	problemNoHooks:          "attn's hooks aren't in its harness there",
 	problemBadStats:         "the stats don't take that range or key",

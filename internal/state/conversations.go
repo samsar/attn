@@ -249,7 +249,7 @@ func summary(e store.Event, harness string) string {
 	case store.EventMoveAsked, store.EventMoved, store.EventMoveFailed, store.EventMoveSkipped:
 		var p movePayload
 		if json.Unmarshal(e.Payload, &p) == nil {
-			return moveWords(e.Type, p, word)
+			return moveWords(e.Type, p, harness)
 		}
 	}
 	return strings.ReplaceAll(e.Type, ".", " ")

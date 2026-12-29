@@ -201,7 +201,7 @@ func TestMoveRefused(t *testing.T) {
 			if !errors.Is(err, ErrCantMove) || err.Error() != tt.why {
 				t.Errorf("BeginMove: %v; want %q", err, tt.why)
 			}
-			if _, err := f.MoveSource(AgentID("local", yoursRun)); !errors.Is(err, ErrCantMove) {
+			if _, _, err := f.MoveSource(AgentID("local", yoursRun)); !errors.Is(err, ErrCantMove) {
 				t.Errorf("MoveSource: %v; want refused", err)
 			}
 		})
@@ -215,8 +215,8 @@ func TestMoveRefused(t *testing.T) {
 
 	f := moveFixture(t)
 	id := AgentID("local", yoursRun)
-	if run, err := f.MoveSource(id); err != nil || run != yoursRun {
-		t.Errorf("MoveSource = %q, %v; want your Claude", run, err)
+	if run, harness, err := f.MoveSource(id); err != nil || run != yoursRun || harness != model.HarnessClaude {
+		t.Errorf("MoveSource = %q of %q, %v; want your Claude", run, harness, err)
 	}
 	key := nextKey()
 	op, taken, err := f.BeginMove(id, key, t0.Add(time.Second))

@@ -144,8 +144,10 @@ type fakeAPI struct {
 	// copied holds, by transcript, when attn copied and Claude deleted those
 	// read from attn's copy; standing is how every agent's transcript stands.
 	copied map[string]model.Transcript
-	// indexed says of a transcript that the search index alone has it.
+	// indexed says of a transcript that the search index alone has it, and apart
+	// which host that has it isn't answering.
 	indexed           map[string]bool
+	apart             map[string]string
 	standing          *model.AgentTranscript
 	updates           map[string][]model.Record
 	transcriptQueries []model.TranscriptQuery
@@ -448,7 +450,7 @@ func (f *fakeAPI) Matches(ctx context.Context, id string, q model.MatchQuery) (m
 	if f.late > 0 {
 		to = min(from+f.late, to)
 	}
-	out := model.Matches{Agent: id, SessionID: q.Session, Item: q.Item, Matches: []model.Match{}, End: strconv.Itoa(to), More: to < len(records), Missing: !ok, Indexed: f.indexed[key]}
+	out := model.Matches{Agent: id, SessionID: q.Session, Item: q.Item, Matches: []model.Match{}, End: strconv.Itoa(to), More: to < len(records), Missing: !ok, Indexed: f.indexed[key] || f.apart[key] != ""}
 	query := wordrule.Parse(q.Search)
 	for _, r := range records[from:to] {
 		shown, long := query.Shown(r), f.long[r.ID]
@@ -514,7 +516,8 @@ func (f *fakeAPI) window(key, id string, q model.TranscriptQuery) model.Transcri
 	if q.Before == "" {
 		t.End = strconv.Itoa(to)
 	}
-	t.More, t.Reset, t.Indexed = q.Before == "" && to < len(records), q.At != "" && around < 0, f.indexed[key]
+	t.More, t.Reset, t.Indexed = q.Before == "" && to < len(records), q.At != "" && around < 0, f.indexed[key] || f.apart[key] != ""
+	t.Apart = f.apart[key]
 	t.KeptAt, t.DeletedAt = f.copied[key].KeptAt, f.copied[key].DeletedAt
 	return t
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/samsar/attn/internal/procutil"
 	"github.com/samsar/attn/internal/provider"
 	"github.com/samsar/attn/internal/provider/builtins"
+	"github.com/samsar/attn/internal/search"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/internal/version"
 )
@@ -442,4 +443,26 @@ func (c execConn) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
 	}
 	stream, _, err := wire.AfterLine(ctx, s, lineWait)
 	return stream, err
+}
+
+// saidOnHosts gives the search index f's hosts, each with its node while attn is
+// connected to it, and whether they are all: not while config.yaml's hosts: can't be
+// read (g), when only those attn has agents on are held.
+func saidOnHosts(f *fleet.Fleet, g *gate) func() ([]search.Host, bool) {
+	return func() ([]search.Host, bool) {
+		held := f.Hosts()[1:] // the first is this machine
+		hosts := make([]search.Host, 0, len(held))
+		for _, h := range held {
+			out := search.Host{Name: h.Name}
+			if n, ok := f.For(h.Name); ok && h.State == model.HostConnected {
+				speaks, ok := n.(node.Speaks)
+				out.Node, out.Older = speaks, !ok || !slices.Contains(n.Info().Capabilities, model.CapSaid)
+			}
+			for _, harness := range h.Harnesses {
+				out.Harnesses = append(out.Harnesses, harness.ID)
+			}
+			hosts = append(hosts, out)
+		}
+		return hosts, g.unread == nil
+	}
 }

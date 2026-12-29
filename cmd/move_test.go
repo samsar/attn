@@ -109,3 +109,18 @@ func TestAgentMoveHasYouReset(t *testing.T) {
 		t.Errorf("printed\n%s\nwant\n%s", out.String(), want)
 	}
 }
+
+// A move that ends nothing says so, and what starting OpenCode does to its server.
+func TestAgentMoveBeside(t *testing.T) {
+	var out strings.Builder
+	op := model.Operation{ID: "o-1", Agent: "a-000000000001"}
+	printMove(&out, op, model.Agent{ID: op.Agent, Title: "fix the build", Harness: model.HarnessOpenCode},
+		model.MovePreview{Variables: []string{"AWS_PROFILE"}, Replaces: &model.ServerReplaced{From: "2.5.1", To: "2.6.7"}})
+	want := "a-000000000001  move into attn  fix the build  (o-1)\n" +
+		"nothing ends: its tab goes on showing it; to open the one in attn's tmux: attn attach a-000000000001\n" +
+		"it restarts OpenCode's server for every session too: turns there pick up again\n" +
+		"left behind: AWS_PROFILE (your login shell's environment lacks or sets them otherwise)\n"
+	if out.String() != want {
+		t.Errorf("printed\n%s\nwant\n%s", out.String(), want)
+	}
+}

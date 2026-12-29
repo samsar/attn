@@ -50,9 +50,15 @@ type HookEvent struct {
 	// PromptHash is a UserPromptSubmit's PromptHash, which confirms a reply
 	// attn typed; the prompt itself never leaves the hook.
 	PromptHash string `json:"prompt_hash,omitempty"`
+	// Queued is the message on the harness's queue the event is about, by the
+	// id it was put there under: the prompt a turn takes from it (OpenCode's
+	// session.inbox.delivered), or a reply of attn's a process put there.
+	Queued string `json:"queued,omitempty"`
 	// TerminalID is the tab the hook's Claude runs in, from its inherited
 	// environment (TerminalIDIn). Empty outside iTerm2 and Rex.
 	TerminalID string `json:"terminal_id,omitempty"`
+	// Hosted: the process that reports runs in a pane of attn's tmux.
+	Hosted bool `json:"hosted,omitempty"`
 	// Harness is the sending harness's id; empty for Claude Code, whose
 	// hooks may predate this field.
 	Harness string `json:"harness,omitempty"`
@@ -68,6 +74,8 @@ type HookEvent struct {
 	// Waiting is the conversation such a process waits to begin on its home
 	// screen, under an id it was started with; nil when it waits on none.
 	Waiting *HookWaiting `json:"waiting,omitempty"`
+	// Replies: such a process puts attn's replies on its harness's queue.
+	Replies bool `json:"replies,omitempty"`
 	// PID is the reporting process as it names itself (OpenCode's TUI
 	// plugin). It still identifies a TUI that exited before its closing
 	// report's hook could read its ancestry.

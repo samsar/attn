@@ -80,6 +80,9 @@ var (
 	// ErrNotSearched means attn can't search the transcripts of a query's harness.
 	// The error names it.
 	ErrNotSearched = errors.New("attn can't search its harness's transcripts yet")
+	// ErrTooLong means a transcript is too long to search in the time there is, as it
+	// would be if it were searched again.
+	ErrTooLong = errors.New("it is too long to search")
 	// ErrAttached means a terminal shows the run, and someone may be typing
 	// into it.
 	ErrAttached = errors.New("a terminal shows it")
@@ -320,8 +323,8 @@ type Node interface {
 	// answers with what it has, and More, once it has taken long enough. No
 	// transcript found is Missing. Errors: ErrBadCursor, ErrBusy (as many
 	// searches under way as the node runs at once), ErrLocked, ErrNotSearched,
-	// and ErrOlder from a host whose attn doesn't have the call. None holds the
-	// words.
+	// ErrTooLong, and ErrOlder from a host whose attn doesn't have the call. None
+	// holds the words.
 	Search(ctx context.Context, q SearchQuery) (model.Matches, error)
 	// Work is a conversation's background work, from its transcript and
 	// what its harness keeps beside it. Unfinished work started since
@@ -533,6 +536,11 @@ type Run struct {
 	// ChangedAt is when the harness says the run entered its activity;
 	// zero when it can't say.
 	ChangedAt time.Time
+	// TurnAt is when its newest turn began, for a harness none of whose hooks
+	// tells of a beginning: a later one than at the look before is a turn that
+	// may have begun and ended between the two. Zero for any other harness, and
+	// for a turn from before the run came to its conversation.
+	TurnAt time.Time `json:",omitzero"`
 	// By is the source of the run's activity: its hooks, or the harness's
 	// session listing.
 	By By
@@ -1092,3 +1100,16 @@ func OnHost(host, key string) string { return host + "/" + key }
 // by another process for other reasons (an OpenCode session in its TUI) is
 // not parked.
 func (r Run) Parked() bool { return r.Kind == model.KindBackground && r.Pane.Key != "" }
+
+// Process is the key of the harness's own process that shows r: r's own, or,
+// for a run with none, that of the client showing it on its screen, as
+// OpenCode's TUI does; "" for none.
+func (r Run) Process() string {
+	switch {
+	case r.PID != 0:
+		return r.Key
+	case r.Pane.Screen:
+		return r.Pane.Key
+	}
+	return ""
+}

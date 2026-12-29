@@ -52,6 +52,10 @@ func put(t *testing.T, d *SearchDB, session, item string, part harness.SaidPart,
 	}
 }
 
+func unlisted(u store.Unlisted) map[string]store.Unlisted {
+	return map[string]store.Unlisted{model.HarnessClaude: u}
+}
+
 func hits(t *testing.T, d *SearchDB, query string, each, limit int) ([]string, int) {
 	t.Helper()
 	found, total, err := d.FindSaid(context.Background(), memory.Match(query), each, limit)
@@ -164,13 +168,13 @@ func TestSearchStats(t *testing.T) {
 	for _, s := range []string{"a", "b", "c"} {
 		put(t, d, s, "", harness.SaidPart{Said: said(searchT0, 0, "word of "+s)}, false)
 	}
-	if n, err := d.SearchStats(ctx); err != nil || !n.WholeAt.IsZero() {
+	if n, err := d.SearchStats(ctx); err != nil || len(n.WholeAt) != 0 {
 		t.Errorf("before it was whole: %+v, %v", n, err)
 	}
-	if err := d.PutSources(ctx, map[string]model.SaidSource{"a": model.SaidInTranscript, "b": model.SaidInCopy}, true); err != nil {
+	if err := d.PutSources(ctx, "", map[string]model.SaidSource{"a": model.SaidInTranscript, "b": model.SaidInCopy}, unlisted(store.UnlistedKept)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PutWhole(ctx, searchT0); err != nil {
+	if err := d.PutWhole(ctx, "", searchT0); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Close(); err != nil {
@@ -181,7 +185,7 @@ func TestSearchStats(t *testing.T) {
 	}
 	defer d.Close()
 	n, err := d.SearchStats(ctx)
-	if err != nil || n.Conversations != 3 || n.Alone != 1 || n.Messages != 3 || n.Bytes == 0 || !n.WholeAt.Equal(searchT0) {
+	if err != nil || n.Conversations != 3 || n.Alone != 1 || n.Messages != 3 || n.Bytes == 0 || !n.WholeAt[""].Equal(searchT0) {
 		t.Errorf("%+v, %v", n, err)
 	}
 	found, _, err := d.FindSaid(ctx, memory.Match("word"), 1, 0)
@@ -196,11 +200,18 @@ func TestSearchStats(t *testing.T) {
 		t.Errorf("sources %v", got)
 	}
 	// Where they aren't all there are, one not named stays as it was.
-	if err := d.PutSources(ctx, map[string]model.SaidSource{"c": model.SaidInCopy}, false); err != nil {
+	if err := d.PutSources(ctx, "", map[string]model.SaidSource{"c": model.SaidInCopy}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := d.SearchStats(ctx); err != nil || n.Alone != 0 {
 		t.Errorf("some sources recorded: %+v, %v", n, err)
+	}
+	// Those you deleted go, words and all.
+	if err := d.PutSources(ctx, "", map[string]model.SaidSource{"c": model.SaidInCopy}, unlisted(store.UnlistedDeleted)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := d.SearchStats(ctx); err != nil || n.Conversations != 1 || n.Messages != 1 {
+		t.Errorf("the others deleted: %+v, %v", n, err)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, %v; want 0600", info.Mode(), err)
@@ -220,7 +231,7 @@ func TestSaidAround(t *testing.T) {
 	put(t, d, "s", "a1", harness.SaidPart{Said: said(searchT0, 0, "report")}, true)
 	page := func(session, item string, q store.SaidQuery) (store.SaidPage, string) {
 		t.Helper()
-		p, err := d.SaidAround(ctx, session, item, q)
+		p, err := d.SaidAround(ctx, store.ConversationKey{Session: session}, item, q)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,11 +269,114 @@ func TestSaidAround(t *testing.T) {
 	if _, got := page("nobody", "", store.SaidQuery{Limit: 2}); got != "false false" {
 		t.Errorf("nobody's: %s", got)
 	}
-	if h, _, err := d.SaidIn(ctx, "s"); h != model.HarnessClaude || err != nil {
-		t.Errorf("in s: %q, %v", h, err)
+	if in, err := d.SaidIn(ctx, store.ConversationKey{Session: "s"}); in.Harness != model.HarnessClaude || in.Source != model.SaidInTranscript || err != nil {
+		t.Errorf("in s: %+v, %v", in, err)
 	}
-	if _, _, err := d.SaidIn(ctx, "nobody"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := d.SaidIn(ctx, store.ConversationKey{Session: "nobody"}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("in nobody's: %v", err)
+	}
+}
+
+// A conversation is one machine's: the same id on two is two of them, and a host
+// removed takes its own away.
+func TestHostsConversations(t *testing.T) {
+	ctx := context.Background()
+	d, _ := openSearch(t)
+	for host, text := range map[string]string{"": "word of here", "box": "word of the box", "old": "word of the old"} {
+		f := store.SearchFile{Host: host, Harness: model.HarnessClaude, Session: "s", Size: 9, Place: 9}
+		if err := d.PutSaid(ctx, f, harness.SaidPart{Folder: "/w" + host, Said: said(searchT0, 0, text)}, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PutWhole(ctx, host, searchT0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, total := hits(t, d, "word", 1, 0); total != 3 {
+		t.Errorf("%d conversations, want 3", total)
+	}
+	if err := d.PutSources(ctx, "box", nil, unlisted(store.UnlistedKept)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.KeepHosts(ctx, []string{"box"}); err != nil {
+		t.Fatal(err)
+	}
+	found, total, err := d.FindSaid(ctx, memory.Match("word"), 1, 0)
+	if err != nil || total != 2 {
+		t.Fatalf("%d conversations, %v", total, err)
+	}
+	for _, h := range found {
+		if want := map[string]model.SaidSource{"": model.SaidInTranscript, "box": model.SaidInIndex}[h.Host]; h.Source != want || h.Folder != "/w"+h.Host {
+			t.Errorf("found %+v, want it %s", h, want)
+		}
+	}
+	if p, err := d.SaidAround(ctx, store.ConversationKey{Host: "box", Session: "s"}, "", store.SaidQuery{Limit: 5}); err != nil || len(p.Said) != 1 || p.Said[0].Text != "word of the box" {
+		t.Errorf("the box's: %+v, %v", p, err)
+	}
+	if n, err := d.SearchStats(ctx); err != nil || len(n.WholeAt) != 2 {
+		t.Errorf("read whole: %+v, %v", n, err)
+	}
+	if err := d.KeepHosts(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, total := hits(t, d, "word", 1, 0); total != 1 {
+		t.Errorf("%d conversations without hosts, want this machine's", total)
+	}
+}
+
+// An index of version 1 is brought up to this one with everything it had, and
+// what it alone had of a deleted transcript above all.
+func TestCarriesAnEarlierIndexOver(t *testing.T) {
+	ctx := context.Background()
+	was, err := os.ReadFile("testdata/search-v1.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "search.db")
+	if err := os.WriteFile(path, was, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{"carried over", "opened again"} {
+		d, err := OpenSearch(ctx, path)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		n, err := d.SearchStats(ctx)
+		if err != nil || n.Conversations != 2 || n.Alone != 1 || n.Messages != 4 || !n.WholeAt[""].Equal(searchT0) {
+			t.Errorf("%s: %+v, %v", when, n, err)
+		}
+		files, err := d.SearchFiles(ctx)
+		places := make([]string, 0, len(files))
+		for _, f := range files {
+			places = append(places, fmt.Sprint(f.Host, f.Session, f.Item, f.Place, f.Device>>63, f.LeftOut))
+		}
+		slices.Sort(places)
+		if want := []string{"gone50 1 false", "here90 1 false", "herea130 1 false", "hidden5 1 true"}; err != nil || !slices.Equal(places, want) {
+			t.Errorf("%s: %q, %v; want %q", when, places, err, want)
+		}
+		found, _, err := d.FindSaid(ctx, memory.Match("walrus"), 5, 0)
+		if err != nil || len(found) != 3 {
+			t.Fatalf("%s: found %+v, %v", when, found, err)
+		}
+		for _, h := range found {
+			if want := map[string]model.SaidSource{"here": model.SaidInTranscript, "gone": model.SaidInIndex}[h.Session]; h.Source != want || h.Host != "" || h.Session == "here" && h.Title != "Its name" {
+				t.Errorf("%s: %+v", when, h)
+			}
+		}
+		// What refers to a conversation still goes with it.
+		if when == "opened again" {
+			if err := d.KeepHarnesses(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := d.SearchStats(ctx); err != nil || n.Messages != 0 {
+				t.Errorf("all deleted: %+v, %v", n, err)
+			}
+			if got, _ := hits(t, d, "walrus", 5, 0); len(got) != 0 {
+				t.Errorf("all deleted, and found %q", got)
+			}
+		}
+		if err := d.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

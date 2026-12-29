@@ -63,7 +63,7 @@ func (r *Reader) origin(f rolloutFile) (_ origin, err error) {
 	}
 	o = originOf(m)
 	r.originsMu.Lock()
-	const maxCodexOrigins = 2048
+	const maxCodexOrigins = 1 << 14
 	if _, exists := r.origins[f.id]; !exists && len(r.origins) >= maxCodexOrigins {
 		for old := range r.origins {
 			delete(r.origins, old)

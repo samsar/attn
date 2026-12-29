@@ -137,7 +137,8 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `search.db` | The index of what was said in your conversations (see Searching conversations). Safe to delete while the daemon is stopped: it is built again, without what only it still had |
 | `backups/` | Copies of `attn.db`, and of Claude's `settings.json` and Codex's `hooks.json` before each hook install or uninstall |
 | `spool/hooks.jsonl` | Hook events the daemon didn't take at once (it was down or busy), up to 4 MiB. Read and removed at every poll |
-| `replies.json` | The replies attn put on Codex's queue and waits on, never their text (see Replies) |
+| `opencode/` | A reply on its way to attn's plugin in OpenCode, for a second or so: the one file that holds a reply's words (see Replies) |
+| `replies.json` | The replies attn put on Codex's queue, or OpenCode's, and waits on, never their text (see Replies) |
 | `hangups.json` | The Codexes attn is closing the terminal of, and the processes each had begun, for the next daemon to end should this one die in between, or for attn to end later where its tmux was slow to close it |
 | `logs/` | `daemon.log`, `node.log`, and their previous files (`.1`) |
 | `tmux/` | attn's own tmux server: its socket (`sock`), its config (`tmux.conf`, rewritten at each start), the tmux binary it runs (`binary`), and `runs/`, each starting run's command and environment, removed as its pane starts and swept at the next start if a pane never does |
@@ -288,17 +289,21 @@ Claude Code deletes a conversation's transcript once its file goes unused for `c
 
 ### Searching conversations
 
-attn indexes what was said in every conversation Claude Code keeps on this machine, and Antigravity, whether or not attn ran it: `6` then `/` on the board, `attn search <words>` and `/` in Archived search it. `/` inside a transcript doesn't use the index: the daemon reads that transcript for the words, tool calls and their output too, whenever you search it.
+attn indexes what was said in every conversation Claude Code, Codex, OpenCode and Antigravity keep, on this machine and on your hosts, whether or not attn ran it: `6` then `/` on the board, `attn search <words>` and `/` in Archived search it. `/` inside a transcript doesn't use the index: the daemon reads that transcript for the words, tool calls and their output too, whenever you search it.
 
-- **What is in it:** your prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` runs, nor the chief's desk and errands; not what you took back with Antigravity's `/rewind`; not OpenCode's or Codex's sessions, nor those on hosts. `agy -p` runs are in it, as attn can't tell them from yours.
+- **What is in it:** your prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk and errands; not what you took back with a rewind or a revert. `opencode run` and `agy -p` runs are in it, as attn can't tell them from yours.
+- **On hosts:** the attn on each host reads its transcripts there and sends their words alone, every few seconds while attn is connected to it. attn never connects to a host for this, so a machine that is asleep stays asleep, and what attn read of it before is still found. One not read whole yet, or whose attn is too old for it, is named under what a search finds. Take a host out of `config.yaml` and what was said on it leaves the index.
 - **A harness you turn off** is no longer read, and what the index had of it is deleted as the daemon starts again.
 - **When:** the daemon reads every transcript once, in the background, resting between them, then every 2 seconds what was added since. While the first read goes on, a search finds what it has read, and says that isn't all.
 - **What matches:** a conversation where one message holds every word, each by its start, in any case and with or without accents. The 50 last spoken in show, the latest first.
 - **What Claude has deleted** is still found. Where attn kept a copy of the transcript, that opens; where it didn't, the prompts and replies in the index do, and attn says it can't be resumed.
-- **A conversation attn never knew** opens too, with the two commands that go on with it (`cd`, then `claude --resume`). attn never runs them.
-- **Where:** `search.db`, mode 0600, about 2% of your transcripts' size. It is a cache: never backed up, and one that is damaged, or of another attn's version, is deleted and built again, even when a search is what finds the damage.
-- **Turning it off:** `search: off` in `config.yaml` stops it and deletes the index within seconds. While attn can't read that setting, it neither indexes nor deletes.
-- **`attn search --rebuild`** deletes the index and builds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them.
+- **What you delete in Codex or OpenCode** leaves the index within seconds: neither deletes a conversation by itself. Where its folder or its database is missing or can't be read, nothing is taken to be deleted.
+- **A conversation attn never knew** opens too, with the two commands that go on with it where attn knows them (`cd`, then `claude --resume`). attn never runs them.
+- **One on a host** opens there. While attn can't reach the host, it opens as the prompts and replies the index has, saying so.
+- **A transcript attn can't read** is counted by `attn doctor` and tried again, ever later; the others are searched meanwhile.
+- **Where:** `search.db`, mode 0600, about 2% of your transcripts' size. It is a cache: never backed up. An upgrade carries it over. One that is damaged, or that a newer attn made, is deleted and built again, even when a search is what finds the damage.
+- **Turning it off:** `search: off` in `config.yaml` stops it, asks your hosts for nothing, and deletes the index within seconds. While attn can't read that setting, it neither indexes nor deletes.
+- **`attn search --rebuild`** deletes the index and builds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them. What was said on a host is read again once attn is connected to it.
 
 ### Replies
 
@@ -318,6 +323,13 @@ attn indexes what was said in every conversation Claude Code keeps on this machi
 - With `Implement this plan?` open, a reply begins a turn of its own, and the plan isn't implemented.
 - **To a Codex on a host,** the attn there queues the reply and takes it back, also while the host is out of reach. `attn reply` then says that the host stopped answering, and `attn agent events <id>` how the reply ended, once it answers again.
 
+**To an OpenCode agent,** attn puts the reply on the queue OpenCode keeps for the session, so a terminal may show it, and a draft there stays as it is.
+
+- attn's plugin in the TUI does that, so the text is on no command line. attn leaves it for the plugin in a file only you can read (`opencode/` in attn's home), gone within a second or so, and after 6 s at most. OpenCode takes the reply as soon as no turn runs, usually within a second.
+- **It answers no approval or question.** One that is open refuses the reply. If a turn began just before the reply, attn takes it back: `✖ not delivered`.
+- **Refused** too: before its first prompt; text that starts with `!` or `/`; and in a TUI that hasn't loaded this attn's plugin (`began before attn's plugin there took replies`): quit it, and `u` resumes the session.
+- **To an OpenCode on a host,** the attn there does this, as for Codex.
+
 **To an Antigravity agent,** attn types the reply too, but `agy` takes a paste while it asks for your approval as well, and Enter would then approve. So attn makes sure that no reply answers for you:
 
 - **It looks twice,** before the paste and again before Enter, at `agy`'s own records (its steps and its subagents') and at whether its cursor shows and has moved with the text. It reads nothing of the screen. If anything changed, it doesn't press Enter: `✖ not typed`, and the text may be at the prompt. The next reply is refused until you have opened the session, as after `✖ not confirmed`.
@@ -333,17 +345,20 @@ A Claude Code release takes effect once a session restarts. attn reads the insta
 - **Saving first** (the default): attn types a prompt asking the agent to save what it would keep, waits for that turn, then restarts. This needs the hooks and no terminal showing the agent.
 - **Codex agents** restart the same way, onto the Codex installed. The save prompt goes through Codex's queue, so a terminal may show the agent. An npm install's `codex` names no version, and then attn restarts none.
 - **Antigravity agents** restart the same way, onto the `agy` installed. attn types the save prompt as it types a reply (see Replies): it needs no hooks, but no terminal showing the agent. If attn can't see that `agy` waits at its prompt, it doesn't press Enter, and the agent goes on as it is, not restarted.
+- **OpenCode agents** restart the same way, onto the OpenCode installed, the save prompt through OpenCode's queue. A newer OpenCode replaces the server that every OpenCode session shares, yours too: turns there are cut short and pick up again by themselves in a moment. attn says so before (on the palette's row, the card, and in the command's answer), and `--cancel` calls it off.
 - **The restart** hangs up Claude and resumes the conversation in the same tmux session, once the old Claude has exited (75 s at most, longer if your login shell sets `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`). A terminal showing it stays on it; text you were typing there, not yet sent, is lost.
 - Agents in terminals of yours show as behind too; restart them yourself, or move them in.
 
 ### Moving a session in
 
-A Claude you started in a tab of your own can move into attn's tmux (and a Codex or an `agy`, with some differences: see Codex, Antigravity): the palette's `Move into attn`, or `attn agent move <id>` (`--cancel` to call it off).
+A Claude you started in a tab of your own can move into attn's tmux (and a Codex or an `agy`, with some differences: see Codex, Antigravity; and an OpenCode, below): the palette's `Move into attn`, or `attn agent move <id>` (`--cancel` to call it off).
 
 - At its safe point, attn sends your Claude SIGTERM (its pid and start checked first), waits for it to exit (75 s at most), and resumes its conversation in attn's tmux with the arguments it was started with. It stays the same agent, card and history included.
 - **What it leaves behind:** the confirmation names the variables your Claude had that your login shell lacks or sets differently, which the resumed Claude goes without. Names only, never values.
 - **Arguments** are read from the process as attn first saw it. A session whose arguments attn couldn't read (npm's install of Claude writes its title over them) is refused.
 - **Your tab:** in iTerm2 and Rex, the board types `attn attach <id>` there once your shell is back at its prompt, so you stay where you were. Elsewhere, run it yourself.
+
+**An OpenCode session** opens in attn's tmux beside your TUI, since OpenCode lets several show one session. Nothing ends, not even a turn, so it goes at once, and your TUI shows the session until you close it there. The board has one agent for the two. If you quit attn's, the session is yours again. OpenCode runs a session's commands in the environment of the TUI that opened it last, so from then on without the variables the confirmation names. A TUI started with `--standalone` or `--server` is refused, as its sessions run in another server.
 
 ## Terminals
 
@@ -498,12 +513,12 @@ hosts:
 
 ## OpenCode
 
-attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: what each is doing and what it waits on you for. It also starts OpenCode in its own tmux, resumes it and ends it, as it does Claude (below). It doesn't reply to, restart or move OpenCode agents yet.
+attn shows OpenCode 2 sessions (2.0.30 or later) on the board beside Claude's: what each is doing and what it waits on you for. It also starts OpenCode in its own tmux, resumes it and ends it, replies to it, restarts it onto a new version, and opens a session of yours there, as it does Claude (below).
 
 1. `attn install hooks`, which writes attn's plugin.
-2. Restart the OpenCode TUIs that were open. `attn doctor` names them.
+2. Restart the OpenCode TUIs that were open. `attn doctor` names those that don't report. A later change of the plugin, as an upgrade of attn brings, OpenCode loads by itself.
 
-- **The plugin** is `plugins/attn` in OpenCode's config folder (`OPENCODE_CONFIG_DIR`, else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holding files it didn't write. `attn uninstall hooks` removes it.
+- **The plugin** is `plugins/attn` in OpenCode's config folder (`OPENCODE_CONFIG_DIR`, else `~/.config/opencode`): `server.js` reports session events, `tui.js` reports each TUI's tabs, and puts your replies on OpenCode's queue. Both run `attn hook opencode` detached, by attn's absolute path. attn writes nothing else of OpenCode's, and refuses a `plugins/attn` holding files it didn't write. `attn uninstall hooks` removes it.
 - **Which sessions are agents:** each session a running TUI shows. `opencode run` sessions never are.
 - **What attn reads:** `opencode.db` (`OPENCODE_DB`, else `~/.local/share/opencode/opencode.db`), the `session_v2` and `session_message` tables only, and from OpenCode 2.4 `session_part`, for what a conversation says. Each poll, and each read of a conversation, is one short read transaction, and takes only the fields attn shows.
 - **At start,** OpenCode agents take about 12 s to appear while attn waits for the plugins to report.
@@ -521,11 +536,11 @@ In `N`'s picker, `agent` picks the harness while more than one can start: `tab` 
 - **The session:** attn names it, in OpenCode's own shape, and starts `opencode --session <id>` in a pane of its tmux, so the agent is on the board before your first prompt, titled by its folder until OpenCode titles it. A resume is the same command.
 - **Arguments:** `--auto`, without a value, and, for a new session, `--prompt` (`-p`) are taken, and nothing else. A subcommand, any other option (`--session`, `--continue`, `--standalone`, `--model`, …), `--auto` with a value (`--auto=false`: leave `--auto` out) and a folder are refused, saying why, before anything runs.
 - **Tabs are off** in the TUIs attn hosts (through `OPENCODE_CLI_CONFIG_CONTENT`, merged into yours), so each shows one session, one agent, and your folder's saved tabs are left alone.
-- **OpenCode's server:** before each start attn runs `opencode service start`, which starts OpenCode's shared server where none runs, from an environment without attn's tmux, attn's variables or OpenCode's passwords, so no OpenCode session can reach attn's tmux. A TUI of another version than the running server replaces it, restarting every OpenCode session's server, as any OpenCode TUI does: `N` says so before, `attn new` after. If a server ever starts from attn's pane anyway, `opencode service restart` in a terminal of your own starts it clean.
+- **OpenCode's server:** before each start attn runs `opencode service start`, which starts OpenCode's shared server where none runs, from an environment without attn's tmux, attn's variables or OpenCode's passwords, so no OpenCode session can reach attn's tmux. Where another version of OpenCode is installed than the one the server runs, this replaces the server, for every OpenCode session, as any OpenCode TUI does: `N` says so before, `attn new` after. If a server ever starts from attn's pane anyway, `opencode service restart` in a terminal of your own starts it clean.
 - **Done and drop** end its TUI (OpenCode takes up to about 12 s). On a working agent, `e` (`--end`) first stops its turn with `opencode api POST /api/session/<id>/interrupt`; where no server answers, the turn goes on in the server and its events say so. A done that attn refuses, or one retried under its key, stops no turn. `l` (`--keep-running`) leaves both. attn tells you of a TUI stuck in its shutdown as it does for any agent (see Troubleshooting); if the daemon restarts meanwhile, it takes that TUI for one that has exited.
 - **Recovery and `u`** resume it on its session. A turn that was running resumes on OpenCode's next server. Quitting its TUI marks it done; `/new` or another session in its TUI makes that session the agent, and the one it left done.
-- **Replies** are refused: OpenCode's API takes them only on its command line, which other processes and OpenCode's log can read. Reply in its own window.
-- **attn runs nothing else of OpenCode's** on this machine: the TUI, `opencode service start`, and that interrupt.
+- **Replies, restarts and moves:** see Replies, Restarting onto a new Claude, and Moving a session in.
+- **attn runs nothing else of OpenCode's** on this machine: the TUI, `opencode service start`, that interrupt, two requests that take back a reply it didn't take (by its id, never its words), and `opencode --version` where its path names none, as with OpenCode's own installer.
 
 ### OpenCode on a host
 
@@ -620,10 +635,11 @@ Run `attn install hooks`, so that a turn's end shows at once. Without it, attn s
 
 To turn it off, run `attn uninstall hooks` if you want attn's plugin out, which also takes attn's hooks out of Claude and the others: `attn install hooks` puts those back. Mark its agents done first, or they stay on the board as `unknown`. Then add `harnesses: antigravity: enabled: false` to `config.yaml` and restart the daemon.
 
-- **What shows when:** attn goes by what agy keeps on disk, and looks every 2 s or so with a board open, every 15 s without. With attn's plugin in agy, a turn's end shows at once. An approval, a question and a new turn show at the next look.
+- **What shows when:** attn goes by what agy keeps on disk, and looks every 2 s or so with a board open, every 15 s without. With attn's plugin in agy, a turn's end shows at once. An approval, a question and a new turn show at the next look. A turn that began and ended before that look still marks its card unread.
 - **The plugin** is a folder of attn's own, `~/.gemini/config/plugins/attn`: `plugin.json`, and `hooks.json`, by which agy runs `attn hook antigravity` before each model call and as a turn ends. It answers `{}`, so it decides nothing and holds nothing up. `attn install hooks` needs `agy` 1.6.3 or later that has run once, and refuses a `plugins/attn` holding files it didn't write. A session takes it up from its next prompt; if one that was open already doesn't, start it again. `agy plugin disable attn` turns it off and `agy plugin enable attn` on again; `attn uninstall hooks` removes it.
 - **Which sessions are agents:** each `agy` in a terminal. `agy -p` and agy's other commands never are. A session on agy's shared server shows as `unknown`, since nothing says which terminal shows it.
 - **What a card says:** an approval or a question by its tool's name, a subagent's too, and never the command. After attn restarts, an approval can take some looks to show, `unknown` until then, where agy's logs are very long. While agy tries again after a failed reply, the agent is running; after 3 minutes with nothing new it is `unknown`, and once agy says that it gave up, `error`.
+- **A very long transcript** (some 200 MB) says `too long to search` when you search it with `/`: attn has to read an Antigravity transcript whole, and stops after about 3 s.
 - **For one look, a card can keep what it said,** though its agent now waits for you: on a very busy machine attn can miss that agent once in the list of processes. The next look puts it right.
 - **If the computer's clock is set back while an agy is open,** to before that agy came to its conversation, attn sees it by agy's log, and what the agent then waits for reads `unknown`, `it may be waiting for you in its window`, until the agent goes on. Where the log can't tell attn (one that is elsewhere, with `--log-file`, or attn restarted since), an agent whose subagent waits for you can read `turn done` until that subagent goes on.
 - **The same conversation open in two agys** shows both as `unknown`: agy lets you, and its records then don't say which of the two waits for you. Once one is closed, the other stays `unknown`, `it may be waiting for you in its window; another agy used this conversation, or a subagent's`, until its own next reply, also if attn restarts meanwhile. Look in that window. agy's `/fork` avoids it.
@@ -864,7 +880,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 - `claude -p "/usage"` while a board is open, when the usage cache is over 10 minutes old, to refresh the meters. Claude answers it without a model call. It runs with `--safe-mode`, hooks off and no session saved, for 30 s at most, and writes Claude's global config as `/usage` always does.
 - For the chief of staff and its errands (above).
 
-**It runs `opencode`** for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api POST /api/session/<id>/interrupt` when you end a working one with `--end` (see OpenCode). On an ssh host it also asks its version, `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there. `attn host add` and `attn doctor --host` ask those three whether you use OpenCode here or not (see OpenCode on a host).
+**It runs `opencode`** for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api`, to stop the turn of a working one you end with `--end` and to take back a reply (see OpenCode). Where its path names no version it runs `opencode --version`. On an ssh host it also asks `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there. `attn host add` and `attn doctor --host` ask those three whether you use OpenCode here or not (see OpenCode on a host).
 
 **It runs `codex`** for the agents you start with it, in attn's tmux (see Codex); `codex login status`, in `attn doctor` and on a host, to say whether it is signed in; and on a host `codex login --device-auth`, when you ask to sign it in.
 
@@ -874,7 +890,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 **It runs `agy --version`** on this machine and on a host; and, on a Mac, once attn's plugin is in it or `config.yaml` names it, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
 
-**On a host, it looks up the version of Claude, and of the others attn takes from it:** Claude's and Codex's by the path they are installed at, OpenCode's, where its path doesn't say, by `opencode --version`, and Antigravity's by `agy --version`. Each of the two runs in a throwaway home, once for each program file, or again after 10 minutes where it gave none.
+**On a host, it looks up the version of Claude, and of the others attn takes from it:** Claude's and Codex's by the path they are installed at, OpenCode's, where its path doesn't say, by `opencode --version`, and Antigravity's by `agy --version`. Each of the two runs in a throwaway home, once for each program file. One that gave no version is asked again after 10 minutes, or after 30 s where it only took too long.
 
 **Claude's usage numbers** show only for Pro and Max plans, for the account in your default config directory. With `CLAUDE_CODE_CUSTOM_OAUTH_URL` set, attn reads `.claude-custom-oauth.json` instead.
 
@@ -1063,10 +1079,10 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `OpenCode wasn't ready to start after 9s` | The host's login shell or OpenCode's server was slow, and nothing started: try again. If it keeps on, see how long a login shell and `opencode service start` take there |
 | `vm didn't say within 13s whether the agent started` | The host's answer was lost. Look at the board before starting it again |
 | `… holds a plugin this attn didn't write` | On that host, move `plugins/attn` out of OpenCode's config folder, then start OpenCode again |
-| `OpenCode's server didn't start: …`, or `took longer than 5s to start` | Run `opencode service start` in a terminal to see why (an invalid `service.json` fails every OpenCode command). A slow first start goes on by itself: try again |
+| `OpenCode's server didn't start: …`, or `took longer than 7s to start` | Run `opencode service start` in a terminal to see why (an invalid `service.json` fails every OpenCode command). A slow first start goes on by itself: try again |
+| `the OpenCode that shows it began before attn's plugin there took replies` | OpenCode loads a changed plugin by itself, unless its file watching is off or couldn't start. Quit that TUI, and `u` resumes the session |
 | `attn starts OpenCode with --auto and --prompt alone: leave out …` | Leave that option out; choose a session's model and agent in its TUI |
 | A hosted OpenCode TUI shows tabs | OpenCode ignores all of your `OPENCODE_CLI_CONFIG_CONTENT`, attn's tabs setting included, when one field in it is invalid: fix or unset it, then `attn daemon restart` |
-| A hosted OpenCode agent's card shows your own OpenCode window | The session is open in a TUI of yours too. Close it there, and the card follows attn's again |
 | `its turn goes on in OpenCode's server: attn couldn't stop it` | No server answered the interrupt. Stop the turn from an OpenCode TUI (`opencode --session <id>`, then Esc), or let it end |
 
 ### What `attn doctor` says
@@ -1085,7 +1101,7 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `codex-hooks` | attn's hooks aren't in Codex (`attn install hooks`), wait for you to trust them (`codex`, then `/hooks`), are turned off by Codex's config, run but the daemon can't tell (set `path:`), or run and yet none has reached attn (open the sessions again) |
 | `antigravity` | Where Antigravity is on: `agy` isn't on your PATH, or attn can't read its conversations, or some of its sessions; or the running daemon doesn't know Antigravity yet |
 | `antigravity-hooks` | attn's plugin isn't in Antigravity (`attn install hooks`), is another attn's, or is turned off there (`agy plugin enable attn`); or a folder in its place holds something that isn't attn's |
-| `plugin` | attn's plugin isn't in OpenCode's config (`attn install hooks`), is another attn's, or a TUI started before it (restart the TUI). `✗`: files there attn didn't write |
+| `plugin` | attn's plugin isn't in OpenCode's config (`attn install hooks`), is another attn's, or a TUI started before it and doesn't report (restart the TUI). `✗`: files there attn didn't write |
 | `login` | Whether attn starts at login, and, on Linux, whether it stops as you sign out. `!`: attn couldn't ask the system |
 | `daemon` | Not running (any attn command starts it), a new build at its path that can't start, or attn can't trust what it shows: `attn status` says why |
 | `clients` | A client of another build, such as an `attn mcp` an upgrade left behind: restart its session |

@@ -72,31 +72,39 @@ func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 }
 
 // agentsTranscript has q name the conversation r asks for of agent id's, and
-// returns the node that reads it; or answers why none does, returning false.
-func (s *Server) agentsTranscript(w http.ResponseWriter, r *http.Request, id string, q *node.TranscriptQuery) (node.Node, bool) {
+// returns where it is read; or answers why it isn't, returning false.
+func (s *Server) agentsTranscript(w http.ResponseWriter, r *http.Request, id string, q *node.TranscriptQuery) (reader, bool) {
 	where, err := s.transcriptOf(id, r.URL.Query().Get("session"), q)
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 		writeProblem(w, r, http.StatusNotFound, problemNotFound, err.Error())
-		return nil, false
+		return reader{}, false
 	case err != nil:
 		s.serverError(w, r, err)
-		return nil, false
+		return reader{}, false
 	}
 	q.Harness, q.SessionID, q.Cwd = where.Harness, where.SessionID, where.Cwd
 	n, err := s.nodeOf(id)
+	var host string
+	if err == nil {
+		host, err = s.opts.State.HostOf(id)
+	}
 	if err != nil {
 		s.nodeOfFailed(w, r, err)
-		return nil, false
+		return reader{}, false
 	}
-	return n, true
+	if host == model.HostLocal {
+		host = ""
+	}
+	return reader{Node: n, host: host}, true
 }
 
 // readTranscript reads q from n, for agent id or, with none, for a conversation
 // of no agent's; or answers why it can't, returning false. A transcript that is
-// gone, asked for at a record, is read from what the search index kept of it.
-func (s *Server) readTranscript(w http.ResponseWriter, r *http.Request, n node.Node, q node.TranscriptQuery, id string) (model.Transcript, bool) {
-	if tr, ok, err := s.indexedPage(r.Context(), q); ok || err != nil {
+// gone, or whose host isn't answering, asked for at a record, is read from what the
+// search index kept of it.
+func (s *Server) readTranscript(w http.ResponseWriter, r *http.Request, n reader, q node.TranscriptQuery, id string) (model.Transcript, bool) {
+	if tr, ok, err := s.indexedPage(r.Context(), n.host, q); ok || err != nil {
 		switch {
 		case errors.Is(err, node.ErrBadCursor):
 			writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
@@ -112,6 +120,15 @@ func (s *Server) readTranscript(w http.ResponseWriter, r *http.Request, n node.N
 	stopWatching := context.AfterFunc(s.stopping, cancel)
 	defer stopWatching()
 	tr, err := n.Transcript(ctx, q)
+	apart := n.host != "" && errors.Is(err, node.ErrNotAnswering)
+	if q.At != "" && (err == nil && tr.Missing || apart) {
+		if kept, ok := s.indexedAt(r.Context(), n.host, q); ok {
+			if apart {
+				kept.Apart = n.host
+			}
+			tr, err = kept, nil
+		}
+	}
 	switch {
 	case errors.Is(err, context.Canceled) && r.Context().Err() == nil && s.stopping.Err() != nil:
 		// The daemon is stopping: end the wait as one that found nothing new, and
@@ -120,11 +137,6 @@ func (s *Server) readTranscript(w http.ResponseWriter, r *http.Request, n node.N
 	case err != nil:
 		s.transcriptFailed(w, r, id, q.Harness, err)
 		return tr, false
-	}
-	if tr.Missing && q.At != "" {
-		if kept, ok := s.indexedAt(r.Context(), q); ok {
-			tr = kept
-		}
 	}
 	if tr.Records == nil {
 		tr.Records = []model.Record{}

@@ -73,11 +73,14 @@ type Server struct {
 	// runtime makes of the tmux there, signedIn asks the node to look at its
 	// sign-in again, asksSignIn has it ask one harness and waits, and takes
 	// tells it which harnesses the Mac takes; each asked per call, nil for none.
+	// speaks gives what was said in the conversations there, nil for a node that
+	// can't.
 	installer  func() string
 	survey     func(ctx context.Context) model.HostTmux
 	signedIn   func()
 	asksSignIn func(ctx context.Context, harness string) error
 	takes      func(ids []string)
+	speaks     node.Speaks
 
 	mu       sync.Mutex
 	watchers map[chan struct{}]bool // each open watch, and whether it watches
@@ -109,6 +112,8 @@ func NewServer(n node.Node, hello Hello, log *slog.Logger) *Server {
 		{"POST search", false, answer(s, n.Search)},
 		{"POST work", false, answer(s, n.Work)},
 		{"POST facts", false, answer(s, n.Facts)},
+		{"POST spoken", false, answer(s, s.spoken)},
+		{"POST said", false, s.said},
 		{"POST left-behind", false, answer(s, func(ctx context.Context, r leftBehindRequest) (leftBehindAnswer, error) {
 			names, err := n.LeftBehind(ctx, r.Run, r.Env)
 			return leftBehindAnswer{Names: names}, err

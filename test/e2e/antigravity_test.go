@@ -240,7 +240,13 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 	send("wakes")
 	a.await(t, "it to go on by itself", one, isRunning)
 	send("stop")
-	a.await(t, "its end, nothing left", one, func(r model.Agent) bool { return isTurnDone(r) && r.Detail == "turn done" })
+	r = a.await(t, "its end, nothing left", one, func(r model.Agent) bool { return isTurnDone(r) && r.Detail == "turn done" })
+	// A turn over before attn looks again is news all the same.
+	send("prompt and once more")
+	send("stop")
+	if again := a.await(t, "the end of a short turn", one, func(now model.Agent) bool { return isTurnDone(now) && now.Since.After(r.Since) }); again.ID != first.ID || !again.Unread {
+		t.Errorf("after a short turn: %+v", again)
+	}
 	if r := a.agents(t)[two.Process.Pid]; !asksFor("ask_question")(r) {
 		t.Errorf("the second, meanwhile: %+v", r)
 	}
@@ -291,7 +297,7 @@ func TestAntigravityOnTheBoard(t *testing.T) {
 	quit.Wait()
 	waitUntil(t, "the one that quit to be gone", func() bool { return len(a.board(t)) == 2 })
 
-	checkLog(t, a.attnHome, []string{"planted", "e2e second", "look around", "look further", "run the tests", agyAccount, "projects/one"})
+	checkLog(t, a.attnHome, []string{"planted", "e2e second", "look around", "look further", "run the tests", "once more", agyAccount, "projects/one"})
 }
 
 func says(word string) func(model.Agent) bool {

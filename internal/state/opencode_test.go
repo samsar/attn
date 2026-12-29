@@ -18,12 +18,12 @@ import (
 )
 
 // openCodeFixture returns a fixture whose node runs Claude and OpenCode and
-// starts runs of both; attn moves, restarts and replies to Claude's alone.
+// starts runs of both.
 func openCodeFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, rec: &recorder{Store: sqlitetest.Open(t)}, hosts: true, harnesses: []node.HarnessInfo{
 		{ID: "claude", Name: "Claude Code", Capabilities: []string{"hooks", "transcripts", "restart", "move", "reply"}},
-		{ID: model.HarnessOpenCode, Name: "OpenCode", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt"}},
+		{ID: model.HarnessOpenCode, Name: "OpenCode", Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt", "restart", "move", "reply", "queue"}},
 		{ID: pi, Name: "Pi", Capabilities: []string{}},
 	}}
 	f.restart()
@@ -79,29 +79,28 @@ func TestOneTUIThreeAgents(t *testing.T) {
 	}
 }
 
-// attn resumes OpenCode's agents, and refuses to move, restart or reply to
-// one by its harness's capabilities, saying why in words naming it.
+// attn resumes OpenCode's agents, and refuses to move one whose arguments it couldn't
+// read, to restart one of yours, and what its queue doesn't take, in words naming it.
 func TestWhatAttnDoesWithOpenCodeAgents(t *testing.T) {
 	f := openCodeFixture(t)
 	live := openCodeRun("ses_a", model.ActivityNeedsYou, model.BecauseTurnDone)
 	f.Apply(node.Snapshot{Runs: []node.Run{live}, Health: openCodeObserved}, t0)
 	id := AgentID("local", live.Key)
-	if _, _, err := f.BeginMove(id, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantMove) || err.Error() != "attn doesn't move OpenCode agents into its tmux yet" {
+	if _, _, err := f.BeginMove(id, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantMove) || err.Error() != "attn couldn't read the arguments its OpenCode was started with, so moving it would lose them" {
 		t.Errorf("move: %v", err)
 	}
-	if _, _, err := f.BeginRestart(id, model.RestartRequest{NoSave: true}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != "attn doesn't restart OpenCode agents onto a new version yet" {
+	if _, _, err := f.BeginRestart(id, model.RestartRequest{NoSave: true}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantRestart) || err.Error() != "attn restarts only the agents it started (attn new): “title ses_a” runs in iTerm2" {
 		t.Errorf("restart: %v", err)
 	}
-	if _, err := f.BeginReply(id, model.ReplyRequest{Text: "go on"}, nextKey(), t0.Add(time.Second)); err == nil ||
-		!strings.HasPrefix(err.Error(), "attn doesn't reply to OpenCode agents yet: OpenCode takes a reply only on its command line") {
-		t.Errorf("reply: %v", err)
-	}
-	// Nor what would be a command to Claude, or keys: sending it any other way
-	// would do no better.
-	for _, text := range []string{"!ls", "/new", "a\x1bb"} {
-		if _, err := f.BeginReply(id, model.ReplyRequest{Text: text}, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrInvalid) ||
-			err.Error() != "attn doesn't reply to OpenCode agents yet: OpenCode takes a reply only on its command line, where other processes and its log would read it; reply in its own window" {
-			t.Errorf("reply %q: %v", text, err)
+	const noCommand = "it begins with ! or /, and OpenCode's queue takes words, not commands: give it the command in its session"
+	for text, want := range map[string]string{
+		"go on":  "it runs in iTerm2, which attn doesn't type into: attn replies only to the agents it started (attn new)",
+		"!ls":    noCommand,
+		"/new":   noCommand,
+		"a\x1bb": "it holds a control character, which attn puts on no queue",
+	} {
+		if _, err := f.BeginReply(id, model.ReplyRequest{Text: text}, nextKey(), t0.Add(time.Second)); err == nil || err.Error() != want {
+			t.Errorf("reply %q: %v\nwant %s", text, err, want)
 		}
 	}
 

@@ -15,6 +15,16 @@ type Release struct {
 // Releases are the releases there is something to say of, newest first.
 var Releases = []Release{
 	{
+		Version:  "v0.6.0",
+		Headline: "search on every agent and host, and a new look",
+		Lines: []string{
+			"Search (6) finds what was said in Codex and OpenCode too, and on your hosts.",
+			"attn reply reaches OpenCode agents. They restart onto a new version, and a session of yours opens in attn beside your own window.",
+			"An agent's Overview is one column: its goal first, then what you asked and what it answered.",
+			"Every popup looks and works the same, and New agent remembers the last host and agent you chose.",
+		},
+	},
+	{
 		Version:  "v0.5.0",
 		Headline: "setup, upgrades by themselves, and Linux",
 		Lines: []string{

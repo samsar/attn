@@ -327,8 +327,12 @@ func (n *Node) ingest(e model.HookEvent, fromSpool bool) bool {
 		unknown = w.ingestLocked(e, s, fromSpool, time.Now())
 	}
 	n.mu.Unlock()
-	if news && s.Event == harness.EventPrompt && !e.Subagent {
-		n.replies.hear(e.HarnessOf(), e.SessionID, e.PromptHash, e.At)
+	switch {
+	case !news || e.Subagent:
+	case e.Queued != "":
+		n.replies.hear(e, func(r *queuedReply) bool { return r.ID == e.Queued })
+	case s.Event == harness.EventPrompt && !w.rules.NamesQueued:
+		n.replies.hear(e, func(r *queuedReply) bool { return r.Hash == e.PromptHash })
 	}
 	switch {
 	case unknown && s.Event == harness.EventBegin,
@@ -358,6 +362,7 @@ func carried(e model.HookEvent) []string {
 		{"session", e.SessionID != ""}, {"parent", e.Parent != ""}, {"kind", e.Kind != ""}, {"tool", e.Tool != ""},
 		{"wants", e.Wants != ""}, {"tabs", len(e.Tabs) > 0}, {"screen", e.Screen != ""}, {"version", e.Version != ""},
 		{"agent", e.Agent != ""}, {"terminal_id", e.TerminalID != ""}, {"ancestry", len(e.Ancestry) > 0}, {"pid", e.PID != 0},
+		{"queued", e.Queued != ""}, {"replies", e.Replies},
 	} {
 		if f.has {
 			names = append(names, f.name)

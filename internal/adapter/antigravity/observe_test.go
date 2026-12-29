@@ -298,14 +298,14 @@ func TestWhatARunCarries(t *testing.T) {
 		want := node.Run{
 			Key: node.ProcessKey(100, p.Start), Harness: "antigravity", PID: 100, StartedAt: p.Start, Kind: model.KindInteractive,
 			Cwd: "/work", TTY: "/dev/ttys100", Terminal: model.TerminalGhostty, Conversation: node.Conversation{SessionID: convA, Title: "Fix the tests"},
-			Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, Detail: "approve run_command", ChangedAt: r.ChangedAt, By: node.ByPoll, Version: "1.6.4",
+			Activity: model.ActivityNeedsYou, Because: model.BecauseApproval, Detail: "approve run_command", ChangedAt: r.ChangedAt, TurnAt: r.TurnAt, By: node.ByPoll, Version: "1.6.4",
 			Pending: model.Pending{ID: r.Pending.ID, Kind: model.PendingApproval, Tool: "run_command", Since: r.ChangedAt},
 		}
 		if got, want := describe(r), describe(want); got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
-		if !r.ChangedAt.Equal(since) {
-			t.Errorf("changed at %v, want %v", r.ChangedAt, since)
+		if !r.ChangedAt.Equal(since) || !r.TurnAt.Equal(since.Add(-10*time.Second)) {
+			t.Errorf("changed at %v in the turn of %v, want %v in that of ten seconds before", r.ChangedAt, r.TurnAt, since)
 		}
 		if id := r.Pending.ID; id == "" || strings.Contains(id, convA[:8]) {
 			t.Errorf("pending id %q, want one that doesn't hold the conversation's", id)

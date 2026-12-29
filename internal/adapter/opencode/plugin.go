@@ -184,13 +184,13 @@ func InstallPlugin(configDir string, files []PluginFile) (bool, error) {
 		return false, fmt.Errorf("make attn's plugin folder in OpenCode: %w", err)
 	}
 	if making {
-		if err := writeWhole(filepath.Join(dir, madePlugins), []byte(note)); err != nil {
-			return false, err
+		if err := writeWhole(filepath.Join(dir, madePlugins), []byte(note), 0o644); err != nil {
+			return false, fmt.Errorf("write attn's plugin in OpenCode: %w", err)
 		}
 	}
 	for _, f := range files {
-		if err := writeWhole(filepath.Join(dir, f.Name), f.Data); err != nil {
-			return false, err
+		if err := writeWhole(filepath.Join(dir, f.Name), f.Data, 0o644); err != nil {
+			return false, fmt.Errorf("write attn's plugin in OpenCode: %w", err)
 		}
 	}
 	return true, nil
@@ -227,30 +227,24 @@ func PluginRuns(configDir, attn string) bool {
 	return err == nil && runs == attn
 }
 
-// writeWhole writes data at path through a temp file renamed over it, so
-// that OpenCode, which watches its plugins, never loads a half-written
-// file.
-func writeWhole(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".attn-*")
+// writeWhole writes data at path, with mode, through a temp file renamed over
+// it, so that OpenCode, which watches its plugins, never loads a half-written
+// file, nor a plugin reads half a reply.
+func writeWhole(path string, data []byte, mode fs.FileMode) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), attnsOwn+"*")
 	if err != nil {
-		return fmt.Errorf("write attn's plugin in OpenCode: %w", err)
+		return err
 	}
-	defer os.Remove(tmp.Name()) //nolint:errcheck // gone once renamed; a leftover is attn's own to remove
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write attn's plugin in OpenCode: %w", err)
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(tmp.Name()))
+		}
+	}()
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Chmod(mode), tmp.Close()); err != nil {
+		return err
 	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write attn's plugin in OpenCode: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write attn's plugin in OpenCode: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("write attn's plugin in OpenCode: %w", err)
-	}
-	return nil
+	return os.Rename(tmp.Name(), path)
 }
 
 // UninstallPlugin removes attn's files from configDir's plugin folder,

@@ -124,7 +124,7 @@ func keys(runs []node.Run) []string {
 // change to any other node.Run field makes none.
 func TestARecordForEachChangeInTheList(t *testing.T) {
 	logged := map[string]bool{
-		"Activity": true, "Because": true, "Background": true, "Conversation.SessionID": true, "Pane.Key": true, "StartedBy": true,
+		"Activity": true, "Because": true, "Background": true, "TurnAt": true, "Conversation.SessionID": true, "Pane.Key": true, "StartedBy": true,
 	}
 	base := run("pid:1:1", model.ActivityRunning)
 	for _, field := range runFields(reflect.TypeFor[node.Run](), "") {

@@ -86,6 +86,9 @@ type fixture struct {
 	read     bool
 	log      bytes.Buffer
 	openErr  error
+	// hosts are those attn has, hostsUnread that config.yaml's can't be read now.
+	hosts       []Host
+	hostsUnread bool
 	// others are indexed beside Claude's, and harnessesUnread is that config.yaml
 	// didn't say which harnesses are on.
 	others          []Source
@@ -132,6 +135,7 @@ func (f *fixture) index() *Index {
 			return sqlite.RemoveSearch(path)
 		},
 		Sources: append([]Source{{Harness: model.HarnessClaude, Files: f.files, Copies: f.copies}}, f.others...), HarnessesRead: !f.harnessesUnread,
+		Hosts:    func() ([]Host, bool) { return f.hosts, !f.hostsUnread },
 		LeaveOut: func(folder string) bool { return folder == chiefHome },
 		Setting:  func() (model.SearchSetting, bool) { return f.setting, f.read },
 		Changed:  func() { f.changes = append(f.changes, f.ix.Status().State) },
@@ -182,6 +186,13 @@ func (f *fixture) pass() {
 	f.now = f.now.Add(lookEvery)
 	f.files.reads = nil
 	f.ix.Pass(context.Background())
+}
+
+// passHosts is a pass over each host, long after the last.
+func (f *fixture) passHosts() {
+	f.now = f.now.Add(hostEvery)
+	f.ix.PassHosts(context.Background())
+	f.ix.beside.Wait()
 }
 
 // found is the lines a search finds, each with the last digit of its session
@@ -409,7 +420,7 @@ func TestPassOfDeletedTranscripts(t *testing.T) {
 }
 
 // A transcript that can't be read stops no pass: it is counted, tried again
-// after a wait that doubles, or as it changes, and logged once with no text.
+// after a wait that doubles, or, once it changed, soon, and logged once with no text.
 func TestPassOverAnUnreadableTranscript(t *testing.T) {
 	f := newFixture(t)
 	f.say(f.transcript(session(1)), prompt("/w", "alpha one"))
@@ -433,6 +444,9 @@ func TestPassOverAnUnreadableTranscript(t *testing.T) {
 	f.wantReads("after as long again")
 	delete(f.files.failing, session(1))
 	f.say(f.transcript(session(1)), prompt("/w", "alpha more"))
+	f.pass()
+	f.wantReads("changed, but still waiting")
+	f.now = f.now.Add(tryAgain)
 	f.pass()
 	f.wantFound("changed, and readable", "alpha", "1/ alpha more", "1/ alpha one", "2/ alpha two")
 	if st := f.ix.Status(); st.Unread != 0 {
@@ -593,10 +607,13 @@ func TestDamagedWhileOpen(t *testing.T) {
 		"a search":   func(ix *Index) error { _, err := ix.Find(context.Background(), "alpha", 0); return err },
 		"Archived's": func(ix *Index) error { _, err := ix.Best(context.Background(), "alpha"); return err },
 		"a page": func(ix *Index) error {
-			_, err := ix.Said(context.Background(), session(1), "", store.SaidQuery{Limit: 9})
+			_, err := ix.Said(context.Background(), store.ConversationKey{Session: session(1)}, "", store.SaidQuery{Limit: 9})
 			return err
 		},
-		"a conversation's": func(ix *Index) error { _, _, err := ix.In(context.Background(), session(1)); return err },
+		"a conversation's": func(ix *Index) error {
+			_, err := ix.In(context.Background(), store.ConversationKey{Session: session(1)})
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -823,7 +840,7 @@ func TestBest(t *testing.T) {
 	if err != nil || len(best) != MaxFound+5 {
 		t.Fatalf("%d, %v", len(best), err)
 	}
-	h := best[session(1)]
+	h := best[store.ConversationKey{Session: session(1)}]
 	if l := h.Line(); l.Line != "alpha" || l.Session != session(1) || !slices.Equal(l.Marks, [][2]int{{0, 5}}) || l.Record == "" || h.Score >= 0 {
 		t.Errorf("%+v, score %f", l, h.Score)
 	}
@@ -856,6 +873,43 @@ func TestRun(t *testing.T) {
 		if _, err := f.ix.Find(context.Background(), "alpha", 0); !errors.As(err, &none) {
 			t.Errorf("once stopped: %v", err)
 		}
+	})
+}
+
+// hung is files on a volume that doesn't answer until it is back.
+type hung struct {
+	*files
+	back chan struct{}
+}
+
+func (h *hung) Conversations() ([]harness.Spoken, error) {
+	<-h.back
+	return nil, errors.New("back too late")
+}
+
+// A pass that waits on a stalled volume doesn't keep the daemon from ending.
+func TestStopWhileFilesDoNotAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		stalled := &hung{files: f.files, back: make(chan struct{})}
+		f.ix.o.Sources[0].Files = stalled
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); f.ix.Run(ctx) }()
+		synctest.Wait()
+		cancel()
+		time.Sleep(stopWait)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Error("it waits on, however long that takes")
+		}
+		if !strings.Contains(f.log.String(), "don't answer") {
+			t.Errorf("logged %q", f.log.String())
+		}
+		close(stalled.back)
+		<-done
 	})
 }
 

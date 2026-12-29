@@ -206,9 +206,10 @@ type State struct {
 	// caller (move.go).
 	moves   map[string]move
 	moveDue chan struct{}
-	// argsKept marks the live runs, by key, whose arguments as the node read
-	// them attn.db keeps: each is written once per daemon.
-	argsKept map[string]bool
+	// argsKept is the arguments, as the node read them, that attn.db keeps of the
+	// live runs, by key: each is written once per daemon, and again for a session
+	// that another client of its harness, begun with others, shows since.
+	argsKept map[string][]string
 	// chiefs maps each agent attn hosted in the chief's home to when its newest
 	// run there began (chief.go); desk is what the state keeps of the desk's
 	// reloads and of a requested new desk (desk.go).
@@ -253,7 +254,7 @@ type agent struct {
 	started time.Time
 	pid     int
 	// process is the key of the harness's own process: its live run's, or, for
-	// a run with none, that of the client showing it on its screen (processOf).
+	// a run with none, that of the client showing it on its screen (node.Run's Process).
 	process string
 	// tty, terminal and terminalID say where its live run is; runID is its id
 	// in attn's runtime when hosted; attached and attachedIn say whether and
@@ -301,8 +302,10 @@ type agent struct {
 	changed time.Time
 	// known is what its run was last seen doing other than unknown, which moves
 	// are judged from, so a poll that couldn't tell is never mistaken for a
-	// move.
+	// move. turn is when the newest turn it had begun by then did, zero where the
+	// node doesn't say (node.Run's TurnAt).
 	known doing
+	turn  time.Time
 	// unshown says that its run is as the last daemon left it: no look of this
 	// one's has shown it, not even as unknown.
 	unshown bool
@@ -381,7 +384,7 @@ func New(opts Options) (*State, error) {
 		restartDue:  make(chan struct{}, 1),
 		moves:       map[string]move{},
 		moveDue:     make(chan struct{}, 1),
-		argsKept:    map[string]bool{},
+		argsKept:    map[string][]string{},
 		chiefs:      map[string]time.Time{},
 		positions:   map[string]node.Position{},
 		promptSeen:  map[string]time.Time{},

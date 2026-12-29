@@ -19,7 +19,9 @@ import (
 // point, and resumes the conversation in attn's tmux with the same arguments,
 // as the same agent. While it is open the agent stays on the board and its
 // Claude's exit isn't counted as yours. A daemon never asks a Claude to end
-// more than once.
+// more than once. For a harness whose server runs a session for several clients
+// (model.HarnessFacts' MovesBeside), a move ends nothing: it opens the session in
+// attn's tmux at once, and yours goes on.
 
 // ErrCantMove means attn can't move the agent into its tmux now, or can't call
 // its move off; the reason says why.
@@ -81,11 +83,13 @@ func (m move) notExited() bool {
 // report with MoveEnded. Resume is the resume that will follow, which the
 // caller checks before ending anything. Gone says that no process of the agent's
 // was found, so the step ends nothing and needs no look first: the caller has the
-// node confirm that Run has ended, and puts the step off if it runs on.
+// node confirm that Run has ended, and puts the step off if it runs on. Beside says
+// that it ends nothing, whatever of yours runs on.
 type MoveStep struct {
 	Op     model.Operation
 	Run    string
 	Gone   bool
+	Beside bool
 	Resume Resume
 }
 
@@ -140,23 +144,23 @@ func (s *State) BeginMove(id, key string, now time.Time) (op model.Operation, ta
 	return opView(s.moves[id].op), true, nil
 }
 
-// MoveSource returns the run key of agent id's run that a move now would end,
-// or why attn can't move it (ErrCantMove). The environment its Claude began
+// MoveSource returns the run key of agent id's run that a move now would end, or
+// open too, and its harness, or why attn can't move it (ErrCantMove). The environment its Claude began
 // with is read from that run when a move is asked.
-func (s *State) MoveSource(id string) (string, error) {
+func (s *State) MoveSource(id string) (run, harness string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, err := s.followed(id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if why := s.cantMove(a); why != "" {
-		return "", refuse(ErrCantMove, "%s", why)
+		return "", "", refuse(ErrCantMove, "%s", why)
 	}
 	if _, err := s.runArgs(a.run, a.rec.Harness); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return a.run, nil
+	return a.run, a.rec.Harness, nil
 }
 
 // cantMove says why attn can't move a into its tmux now, or "" when it can.
@@ -251,10 +255,16 @@ func (s *State) MoveSteps() []MoveStep {
 		}
 		m.step, m.checked = stepTaken, moveResume(m, rec)
 		s.moves[m.op.AgentID] = m
-		steps = append(steps, MoveStep{Op: opView(m.op), Run: m.op.RunKey, Gone: m.gone(s.agents[m.op.AgentID]), Resume: m.checked})
+		beside := movesBeside(rec.Harness)
+		steps = append(steps, MoveStep{
+			Op: opView(m.op), Run: m.op.RunKey, Gone: !beside && m.gone(s.agents[m.op.AgentID]), Beside: beside, Resume: m.checked,
+		})
 	}
 	return steps
 }
+
+// movesBeside reports whether a move of an agent of harness ends nothing.
+func movesBeside(harness string) bool { return model.HarnessFactsOf(harness).MovesBeside }
 
 // moveResume returns what resuming m's agent rec in attn's runtime on this Mac starts: its
 // conversation, on its harness, in its folder, with the arguments its Claude
@@ -264,8 +274,8 @@ func moveResume(m move, rec store.Agent) Resume {
 }
 
 // BeginEnd reports whether move opID should end its agent's Claude now and
-// returns that Claude's run key, or "" where it wasn't found (MoveStep.Gone); if
-// not, the step is due again at the next safe point, or the move is over, its
+// returns that Claude's run key, or "" where it wasn't found (MoveStep.Gone) or the
+// move ends none (MoveStep.Beside); if not, the step is due again at the next safe point, or the move is over, its
 // conversation going on in another process, taken by another agent (taken), or
 // changing time and again.
 func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
@@ -314,11 +324,15 @@ func (s *State) BeginEnd(opID string, now time.Time) (string, bool) {
 			return "", false
 		}
 		s.opChanged()
-		s.log.Info("moving a session you started: ending its "+s.wordOf(m.op.AgentID), "operation", opID, "agent", m.op.AgentID)
+		how := "ending its " + s.wordOf(m.op.AgentID)
+		if movesBeside(a.rec.Harness) {
+			how = "opening it in attn's tmux too"
+		}
+		s.log.Info("moving a session you started: "+how, "operation", opID, "agent", m.op.AgentID)
 	}
 	s.moves[m.op.AgentID] = m
 	s.settle(true, now)
-	if gone {
+	if gone || movesBeside(a.rec.Harness) {
 		return "", true
 	}
 	return m.op.RunKey, true
@@ -391,7 +405,9 @@ func (s *State) MoveEnded(opID string, err error, now time.Time) (res Resume, ok
 	}
 	delete(s.moves, op.AgentID)
 	s.takeResumed(op)
-	s.log.Info("moving a session you started: its "+word+" ended, resuming its conversation in attn's tmux", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
+	if !movesBeside(rec.Harness) {
+		s.log.Info("moving a session you started: its "+word+" ended, resuming its conversation in attn's tmux", "operation", op.ID, "agent", op.AgentID, "run", op.RunID)
+	}
 	s.settle(true, now)
 	m.op = op
 	return moveResume(m, rec), true
@@ -474,8 +490,11 @@ func (s *State) moveDueNow(m move) {
 
 // moveWaits says what m, a's move, waits for, in words that follow "waits for",
 // or "" once a is at its safe point (safePointWaits) and seen since m was put
-// off. Callers hold mu.
+// off, or where m ends nothing. Callers hold mu.
 func (s *State) moveWaits(m move, a agent) string {
+	if movesBeside(a.rec.Harness) {
+		return ""
+	}
 	return cmp.Or(s.safePointWaits(a, false), s.lookWaits(m.op.AgentID, m.putOff))
 }
 
@@ -660,9 +679,13 @@ type movePayload struct {
 	Why       string `json:"why,omitempty"`
 }
 
-// moveWords describes what became of a move of an agent of harness, word, as the
+// moveWords describes what became of a move of an agent of harness, as the
 // Events tab says it.
-func moveWords(typ string, p movePayload, word string) string {
+func moveWords(typ string, p movePayload, harness string) string {
+	word := model.HarnessWord(harness)
+	if typ == store.EventMoved && movesBeside(harness) {
+		return "attn opened it in its tmux; your " + word + " goes on showing it too"
+	}
 	switch typ {
 	case store.EventMoveAsked:
 		return "you asked attn to move it into its tmux once it can"

@@ -264,8 +264,14 @@ func TestAntigravityHosted(t *testing.T) {
 		if r = now(id); r.Harness != model.HarnessAntigravity || r.RunID != run || r.Runtime != model.RuntimeTmux {
 			t.Fatalf("the agent attn new started: %+v", r)
 		}
-		starts := a.starts(t)
-		return id, r, starts[len(starts)-1]
+		// The board may show its process before it has noted its start.
+		var starts []agyStart
+		noted := func(s agyStart) bool { return s.PID == r.PID }
+		waitUntil(t, "agy to note its start", func() bool {
+			r, starts = now(id), a.starts(t)
+			return slices.ContainsFunc(starts, noted)
+		})
+		return id, r, starts[slices.IndexFunc(starts, noted)]
 	}
 	// back waits until id is back in another run of attn's tmux, gives its card a while
 	// to say says, and returns it with the agy that runs it.

@@ -1,7 +1,6 @@
 package antigravity
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -25,10 +24,12 @@ import (
 // saidRunes caps a message, as Claude's are.
 const saidRunes = 64 << 10
 
-// spoken is every transcript there was as they were last listed, by conversation.
+// spoken is every transcript there was as they were last listed, by conversation,
+// and why the head of one can't be read: whose subagent it is isn't known then.
 type spoken struct {
-	files map[string]harness.Spoken
-	heads map[string]head
+	files    map[string]harness.Spoken
+	heads    map[string]head
+	headless map[string]error
 }
 
 // Conversations lists the transcripts of the conversations that are no subagent's.
@@ -60,22 +61,17 @@ func (a *Adapter) Subagents(c harness.Spoken) ([]harness.Spoken, error) {
 	return out, nil
 }
 
-// everySpoken lists the transcripts there are. With an error, those it lists may not
-// be all.
+// everySpoken lists the transcripts there are, those it can't read among them.
 func (t *transcripts) everySpoken(ctx context.Context) (spoken, error) {
-	type found struct {
-		files []harness.Spoken
-		err   error // of one it left out
-	}
-	got, err := ask(ctx, t, "", func(ctx context.Context) (found, error) {
+	files, err := ask(ctx, t, "", func(ctx context.Context) ([]harness.Spoken, error) {
 		folders, err := os.ReadDir(t.brain)
 		if err != nil {
-			return found{}, err
+			return nil, err
 		}
-		var got found
+		var files []harness.Spoken
 		for _, f := range folders {
 			if err := ctx.Err(); err != nil {
-				return found{}, err
+				return nil, err
 			}
 			if !conversationID.MatchString(f.Name()) {
 				continue
@@ -85,25 +81,25 @@ func (t *transcripts) everySpoken(ctx context.Context) (spoken, error) {
 			switch {
 			case errors.Is(err, fs.ErrNotExist):
 			case err != nil:
-				got.err = cmp.Or(got.err, cause(err))
+				files = append(files, s) // its head can't be read either, which says why
 			case info.Mode().IsRegular():
 				s.Device, s.Inode, _ = platform.FileID(info)
 				s.Size, s.ModTime = info.Size(), info.ModTime()
-				got.files = append(got.files, s)
+				files = append(files, s)
 			}
 		}
-		return got, nil
+		return files, nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return spoken{}, err
 	}
-	all := spoken{files: map[string]harness.Spoken{}, heads: map[string]head{}}
-	for _, s := range got.files {
+	all := spoken{files: map[string]harness.Spoken{}, heads: map[string]head{}, headless: map[string]error{}}
+	for _, s := range files {
 		h, err := t.headOf(ctx, s.Session)
 		switch {
 		case errors.Is(err, fs.ErrNotExist): // nothing in it yet
-		case err != nil: // whose subagent it is isn't known
-			got.err = cmp.Or(got.err, err)
+		case err != nil:
+			all.files[s.Session], all.headless[s.Session] = s, err
 		default:
 			all.files[s.Session], all.heads[s.Session] = s, h
 		}
@@ -111,7 +107,7 @@ func (t *transcripts) everySpoken(ctx context.Context) (spoken, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.spoken = all
-	return all, got.err
+	return all, nil
 }
 
 // ReadSaid reads what was said in s from offset from on, in one part. Its title and
@@ -145,7 +141,13 @@ func (t *transcripts) said(ctx context.Context, s harness.Spoken, from int64) (h
 	if report {
 		id, from = s.Item, 0
 	}
-	return ask(ctx, t, id, func(ctx context.Context) (_ harness.SaidPart, err error) {
+	t.mu.Lock()
+	headless := t.spoken.headless[id]
+	t.mu.Unlock()
+	if headless != nil {
+		return harness.SaidPart{}, headless
+	}
+	return askWithin(ctx, t, t.indexing, indexLimit, id, id, func(ctx context.Context) (_ harness.SaidPart, err error) {
 		p, err := t.pages(ctx, id, "", "")
 		if err != nil {
 			return harness.SaidPart{}, err

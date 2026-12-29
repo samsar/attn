@@ -136,6 +136,8 @@ type Node struct {
 	reads     singleflight.Group
 	// searches counts the searches of transcripts under way.
 	searches atomic.Int32
+	// spoken is what there is to index of each harness's conversations (said.go).
+	spoken map[string]*spokenList
 
 	replies *replyQueue // those on a harness's queue (queue.go)
 	quits   *quits      // the hosted runs quitting (quit.go)
@@ -291,8 +293,13 @@ func New(harnesses *harness.Registry, opts Options) *Node {
 	if platform.Launchd {
 		capabilities = append(capabilities, "launchd")
 	}
+	spoken := spokenLists(harnesses.All())
+	if len(spoken) > 0 {
+		capabilities = append(capabilities, model.CapSaid)
+	}
 	n := &Node{
 		harnesses: harnesses,
+		spoken:    spoken,
 		info: node.Info{
 			ID:           "local",
 			Host:         opts.Host,

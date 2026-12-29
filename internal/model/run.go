@@ -132,6 +132,10 @@ type HarnessFacts struct {
 	SignIn, SignInHow string
 	// Install says to install it, where a sign-in finds it missing.
 	Install string
+	// MovesBeside: a move opens the session in attn's tmux beside the client of
+	// yours that shows it, which goes on, as its server runs it for both. So it
+	// ends nothing, and waits for nothing.
+	MovesBeside bool
 }
 
 // SignInDefault is the harness attn host signin signs in where none is named.

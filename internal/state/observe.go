@@ -264,7 +264,7 @@ func (s *State) withActivity(next map[string]agent) map[string]agent {
 		a.context, a.model, a.spent, a.spends, a.version = n.context, n.model, n.spent, n.spends, n.version
 		a.activity, a.because, a.background, a.work, a.shellLeft, a.detail = n.activity, n.because, n.background, n.work, n.shellLeft, n.detail
 		a.unsure = n.unsure
-		a.since, a.known, a.unshown, a.pending, a.startedBy, a.started = n.since, n.known, n.unshown, n.pending, n.startedBy, n.started
+		a.since, a.known, a.turn, a.unshown, a.pending, a.startedBy, a.started = n.since, n.known, n.turn, n.unshown, n.pending, n.startedBy, n.started
 		a.lastLive, a.machine, a.machineSince = n.lastLive, n.machine, n.machineSince
 		out[id] = a
 	}
@@ -551,7 +551,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	}
 	observed := s.observes(rec)
 	a := agent{
-		rec: rec, run: r.Key, pane: parkedOn(r), startedBy: r.StartedBy, started: stamp(r.StartedAt), pid: r.PID, process: processOf(r), tty: r.TTY, terminal: r.Terminal, terminalID: r.TerminalID, runID: r.RunID, attached: r.Attached, attachedIn: r.AttachedIn,
+		rec: rec, run: r.Key, pane: parkedOn(r), startedBy: r.StartedBy, started: stamp(r.StartedAt), pid: r.PID, process: r.Process(), tty: r.TTY, terminal: r.Terminal, terminalID: r.TerminalID, runID: r.RunID, attached: r.Attached, attachedIn: r.AttachedIn,
 		shownBy: shownByOf(r.Pane), tab: tabOf(r),
 		context: r.Conversation.Context, model: r.Conversation.Model, spent: spentOf(r), spends: r.Conversation.Spent != nil, version: r.Version,
 		activity: r.Activity, because: r.Because, background: r.Background, work: r.Work, shellLeft: r.ShellLeft, unsure: r.Unsure, detail: r.Detail,
@@ -572,6 +572,13 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 			a.known = prev.known
 		}
 	}
+	if prev.run == r.Key {
+		a.turn = prev.turn
+	}
+	// An older one than that is of a conversation it has gone back to, or back in.
+	if at := stamp(r.TurnAt); r.Activity != model.ActivityUnknown && at.After(a.turn) {
+		a.turn = at
+	}
 	// A stale view shows its runs as unknown without observing a change; once
 	// it recovers, since is judged against the last view that observed
 	// something, so the gap doesn't restamp it.
@@ -580,7 +587,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 		base = s.agents
 	}
 	was, seen := base[id]
-	a.since = since(was, seen, r, now)
+	a.since = since(was, seen, turnBetween(was, a), r, now)
 	if hint := stamp(r.ChangedAt); !hint.After(now) {
 		a.changed = hint
 	}
@@ -622,7 +629,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	if newRun {
 		b.runs = append(b.runs, store.Run{Key: r.Key, AgentID: id, PID: r.PID, StartedAt: now})
 	}
-	if r.ArgsRead && !s.argsKept[r.Key] {
+	if was, kept := s.argsKept[r.Key]; r.ArgsRead && (!kept || !slices.Equal(was, r.Args)) {
 		b.args = append(b.args, runArgs{key: r.Key, args: r.Args})
 	}
 	// The session that parked its conversation in this job is a live run of the
@@ -674,15 +681,23 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	if err != nil {
 		return agent{}, err
 	}
-	// The activity changed since the last observation that saw this run.
-	if f, ok := s.fresh[id]; ok && f.run == r.Key && f.doing() != a.doing() {
-		source := store.SourcePoll
-		if r.By == node.ByHook {
-			source = store.SourceHook
-		}
-		p := activityPayload{Activity: a.activity, Because: a.because, Background: a.background}
-		if err := b.event(a.rec, now, source, store.EventActivity, p); err != nil {
-			return agent{}, err
+	// The activity changed since the last observation that saw this run, or a
+	// turn began and ended since, which is told as one that was seen to run.
+	if f, ok := s.fresh[id]; ok && f.run == r.Key {
+		if between := turnBetween(f, a); between || f.doing() != a.doing() {
+			source := store.SourcePoll
+			if r.By == node.ByHook {
+				source = store.SourceHook
+			}
+			told := []activityPayload{{Activity: a.activity, Because: a.because, Background: a.background}}
+			if between {
+				told = slices.Insert(told, 0, activityPayload{Activity: model.ActivityRunning})
+			}
+			for _, p := range told {
+				if err := b.event(a.rec, now, source, store.EventActivity, p); err != nil {
+					return agent{}, err
+				}
+			}
 		}
 	}
 	if !isNew && s.wentOn(a) {
@@ -701,10 +716,19 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 
 // wentOn reports whether a's run is running now where it may have needed you
 // before: it did as last known, or there is nothing to judge from (a run first
-// seen by this daemon). Callers hold mu.
+// seen by this daemon); or whether it ran since. Callers hold mu.
 func (s *State) wentOn(a agent) bool {
 	from, ok := s.before(a)
-	return a.activity == model.ActivityRunning && (!ok || from.activity == model.ActivityNeedsYou)
+	return a.activity == model.ActivityRunning && (!ok || from.activity == model.ActivityNeedsYou) || turnBetween(s.fresh[a.rec.ID], a)
+}
+
+// turnBetween reports whether a's run began a turn since from, an earlier look at
+// it, that neither shows it at. Where from knew of none, only one begun since it
+// entered what it did then counts: an older one had only not been told.
+func turnBetween(from, a agent) bool {
+	own := func(d doing) bool { return d.activity == model.ActivityRunning && !d.background }
+	return from.run == a.run && from.known != (doing{}) && !own(from.known) && a.activity != model.ActivityUnknown && !own(a.known) &&
+		a.turn.After(from.turn) && (!from.turn.IsZero() || a.turn.After(from.since))
 }
 
 // runRules applies the intent rules a run sets off: a put-away agent goes back
@@ -759,8 +783,11 @@ func (s *State) runRules(b *batch, a agent, found how, back bool, now time.Time)
 func (s *State) startedRunning(a agent) bool { return s.beganTurn(a, a.rec.Intent.At) }
 
 // beganTurn reports whether a's run started a turn of its own since its last
-// observation and after after. Callers hold mu.
+// observation and after after, though it may be over. Callers hold mu.
 func (s *State) beganTurn(a agent, after time.Time) bool {
+	if turnBetween(s.fresh[a.rec.ID], a) && a.turn.After(after) {
+		return true
+	}
 	from, ok := s.before(a)
 	ownTurn := a.activity == model.ActivityRunning && !a.background
 	return ok && (from.activity != model.ActivityRunning || from.background) && ownTurn && a.since.After(after)
@@ -833,7 +860,7 @@ func (s *State) endRun(b *batch, a agent, snap node.Snapshot, now time.Time) (ag
 	a.tty, a.terminal, a.terminalID, a.runID, a.attached, a.attachedIn, a.shownBy, a.tab = "", "", "", "", false, "", model.ShownBy{}, model.Tab{}
 	a.pending, a.context, a.model, a.spent, a.spends, a.version = model.Pending{}, node.Context{}, "", model.Spent{}, false, ""
 	a.activity, a.because, a.background, a.work, a.shellLeft, a.detail, a.since = model.ActivityEnded, "", false, model.WorkCounts{}, false, detailEnded, now
-	a.changed = time.Time{}
+	a.changed, a.turn = time.Time{}, time.Time{}
 	a.known = doing{activity: model.ActivityEnded}
 	if restarted || moved || a.rec.Intent.Kind != model.IntentActive {
 		return a, nil
@@ -971,8 +998,9 @@ func (s *State) title(r node.Run) (string, model.TitleSource) {
 }
 
 // since returns when the agent entered its current activity: the node's
-// ChangedAt for a sighting or change when plausible, else now.
-func since(prev agent, seen bool, r node.Run, now time.Time) time.Time {
+// ChangedAt for a sighting or change when plausible, else now. again says it
+// left that activity since prev, and came back to it.
+func since(prev agent, seen, again bool, r node.Run, now time.Time) time.Time {
 	hint := stamp(r.ChangedAt)
 	usable := !hint.IsZero() && !hint.After(now)
 	switch {
@@ -981,7 +1009,7 @@ func since(prev agent, seen bool, r node.Run, now time.Time) time.Time {
 			return hint
 		}
 		return now
-	case prev.doing() != doingOf(r):
+	case again, prev.doing() != doingOf(r):
 		if usable && hint.After(prev.since) {
 			return hint
 		}

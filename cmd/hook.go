@@ -25,6 +25,7 @@ import (
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/node/wire"
 	"github.com/samsar/attn/internal/platform"
+	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
 const (
@@ -54,7 +55,7 @@ var hookShells = []string{"sh", "bash", "dash", "zsh"}
 
 func newHookCmd(d deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "hook <event> | hook opencode <server|tabs|event> | hook codex <event> | hook antigravity <event>",
+		Use:   "hook <event> | hook opencode <server|tabs|event|reply> | hook codex <event> | hook antigravity <event>",
 		Short: "Hand one hook event to the daemon; Claude's and Codex's hooks and attn's plugins in OpenCode and Antigravity run it",
 		Long: `Read a Claude Code hook event's input on stdin and hand what attn uses of it to
 the daemon, or to the spool when the daemon doesn't take it at once. attn
@@ -62,10 +63,11 @@ install hooks has Claude run it. It always exits 0 and prints nothing, so
 it never changes what Claude does.
 
 attn hook opencode does the same for attn's plugin in OpenCode: a server
-saying it runs, a TUI's report of its tabs, or one of the server's events,
-its JSON on stdin. attn hook codex does it for a hook of Codex's, and attn
-hook antigravity for one of Antigravity's, which reads what its hooks print:
-that prints {}, which asks for nothing and decides nothing.`,
+saying it runs, a TUI's report of its tabs or of a reply it put on OpenCode's
+queue, or one of the server's events, its JSON on stdin. attn hook codex does
+it for a hook of Codex's, and attn hook antigravity for one of Antigravity's,
+which reads what its hooks print: that prints {}, which asks for nothing and
+decides nothing.`,
 		Hidden: true,
 		// The harness decides what follows the event's name; nothing in it may make
 		// the hook print usage and fail.
@@ -231,7 +233,7 @@ func acceptClaudeHook(d deps, args []string) bool {
 }
 
 func acceptOpenCodeHook(_ deps, args []string) bool {
-	return len(args) == 1 && (args[0] == opencode.KindServer || args[0] == opencode.KindTabs || args[0] == opencode.KindEvent)
+	return len(args) == 1 && slices.Contains([]string{opencode.KindServer, opencode.KindTabs, opencode.KindEvent, opencode.KindReply}, args[0])
 }
 
 func acceptOneArg(_ deps, args []string) bool {
@@ -273,8 +275,8 @@ func readClaudeInput(ctx context.Context, event string, r io.Reader, limit int64
 
 // readOpenCodeHook reads the event attn's OpenCode plugin hands on as
 // `attn hook opencode <kind>`: a server's word that it runs, a TUI's
-// report of its tabs (JSON on stdin, plus the tab the TUI runs in), or
-// one of the server's events (JSON on stdin). ok is false for an unknown
+// report of its tabs (JSON on stdin, plus the tab the TUI runs in) or of a
+// reply attn left it, or one of the server's events (JSON on stdin). ok is false for an unknown
 // kind or an event attn doesn't take. Server events carry no tab, since
 // the server's environment belongs to no run.
 func readOpenCodeHook(ctx context.Context, d deps, args []string, at time.Time) (model.HookEvent, bool) {
@@ -286,12 +288,20 @@ func readOpenCodeHook(ctx context.Context, d deps, args []string, at time.Time) 
 		return opencode.ServerReport(at), true
 	case opencode.KindTabs:
 		e, ok := opencode.ReadTabs(readInput(ctx, d.stdin, maxHookInput), at)
-		e.TerminalID = model.TerminalIDIn(d.getenv)
+		e.TerminalID, e.Hosted = model.TerminalIDIn(d.getenv), inOwnTmux(d)
 		return e, ok
 	case opencode.KindEvent:
 		return opencode.ReadEvent(readInput(ctx, d.stdin, maxHookInput), at)
+	case opencode.KindReply:
+		return opencode.ReadReply(readInput(ctx, d.stdin, maxHookInput), at)
 	}
 	return model.HookEvent{}, false
+}
+
+// inOwnTmux reports whether the hook runs in a pane of attn's tmux.
+func inOwnTmux(d deps) bool {
+	h, err := home.Resolve()
+	return err == nil && tmux.New(h.Tmux(), tmux.Options{}).Owns(d.getenv("TMUX"))
 }
 
 // readCodexHook reads the event Codex's hooks hand on as attn hook codex

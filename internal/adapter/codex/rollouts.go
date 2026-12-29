@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
-	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -79,7 +78,8 @@ func (f rolloutFile) newer(g rolloutFile) bool { return filepath.Base(f.path) > 
 // current one.
 type rollouts struct {
 	byID, byThread map[string]rolloutFile
-	unread         int // folders that couldn't be read
+	unread         int  // folders that couldn't be read
+	away           bool // the folder of those not archived isn't there
 }
 
 // rollouts lists the home's rollouts from their names alone, opening none.
@@ -92,6 +92,7 @@ func (r *Reader) rollouts() (rollouts, error) {
 		// Resolved first, as WalkDir doesn't enter a root that is a symlink.
 		root, err := filepath.EvalSymlinks(filepath.Join(r.home, dir))
 		if errors.Is(err, fs.ErrNotExist) {
+			all.away = all.away || dir == sessionsDir
 			continue
 		}
 		if err != nil {
@@ -135,7 +136,9 @@ type source struct {
 	// base is the first offset that can be read: 0, but in a compressed
 	// rollout longer than unpackedBytes.
 	base, size int64
-	modified   time.Time
+	// info is its file, as it was opened, and packed says it is a compressed one.
+	info   fs.FileInfo
+	packed bool
 	// first is the rollout's first line, which says what it is.
 	first []byte
 	close func() error
@@ -194,7 +197,7 @@ func openPlain(_ context.Context, path string) (*source, error) {
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
-	return &source{ReaderAt: f, size: info.Size(), modified: info.ModTime(), first: first, close: f.Close}, nil
+	return &source{ReaderAt: f, size: info.Size(), info: info, first: first, close: f.Close}, nil
 }
 
 func openPacked(ctx context.Context, path string) (_ *source, err error) {
@@ -219,7 +222,7 @@ func openPacked(ctx context.Context, path string) (_ *source, err error) {
 	}
 	base := size - int64(len(tail))
 	return &source{
-		ReaderAt: shifted{bytes.NewReader(tail), base}, base: base, size: size, modified: info.ModTime(),
+		ReaderAt: shifted{bytes.NewReader(tail), base}, base: base, size: size, info: info, packed: true,
 		first: first, close: func() error { return nil },
 	}, nil
 }

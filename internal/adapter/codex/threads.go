@@ -215,7 +215,7 @@ func (all rollouts) thread(ctx context.Context, id, name string) (_ Thread, _ bo
 	return Thread{
 		ID: id, Parent: cmp.Or(m.Parent, k.parent), Cwd: m.Cwd, Title: titleOf(name, prompt, m.Cwd),
 		Nickname: textutil.Clean(m.Nickname, nameRunes), Source: k.source, Model: textutil.Clean(model, nameRunes), Version: versionOf(m.Version),
-		Archived: own.file.archived, Created: parseTime(m.Began), Updated: own.modified,
+		Archived: own.file.archived, Created: parseTime(m.Began), Updated: own.info.ModTime(),
 	}, true, nil
 }
 

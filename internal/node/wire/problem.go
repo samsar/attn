@@ -63,6 +63,9 @@ var contractErrors = []struct {
 	{"followed", node.ErrFollowed, http.StatusConflict},
 	{"bad-position", node.ErrBadPosition, http.StatusBadRequest},
 	{"not-searched", node.ErrNotSearched, http.StatusConflict},
+	{"too-long", node.ErrTooLong, http.StatusConflict},
+	{"place-not-of-file", node.ErrPlaceNotOfFile, http.StatusConflict},
+	{"taken-back", node.ErrTakenBack, http.StatusConflict},
 	// What a node answers a call it doesn't have.
 	{problemNotFound, node.ErrOlder, http.StatusNotFound},
 }
@@ -110,6 +113,11 @@ func errorOf(status int, body io.Reader) error {
 	if err := json.NewDecoder(io.LimitReader(body, maxProblem)).Decode(&p); err != nil || !strings.HasPrefix(p.Type, problemPrefix) {
 		return &Error{Detail: fmt.Sprintf("the node answered %d, not a problem attn reads", status)}
 	}
+	return p.asError(status)
+}
+
+// asError is the error p was, answered with status.
+func (p problem) asError(status int) error {
 	name := strings.TrimPrefix(p.Type, problemPrefix)
 	detail := textutil.Clean(p.Detail, maxDetailRunes)
 	for _, c := range contractErrors {

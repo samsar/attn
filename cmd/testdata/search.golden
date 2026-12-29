@@ -1,4 +1,4 @@
-3 conversations with "refresh", the last spoken in first
+4 conversations with "refresh", the last spoken in first
 
 fix token refresh race  atlas  2h ago
   you: refresh it once then
@@ -13,6 +13,10 @@ Refresh notes  my notes  3d ago
     cd '/w/my notes'
     claude --resume 00000000-0000-4000-8000-000000000002
 
+untitled  atlas on devbox  4d ago
+  you: refresh the box
+    no agent of attn's · the board's Search opens it
+
 untitled  old  40d ago
   you: an old refresh
-    Claude deleted this transcript, and attn kept no copy · these prompts and replies are all there is · it can't be resumed
+    this transcript was deleted, and attn kept no copy · these prompts and replies are all there is · it can't be resumed

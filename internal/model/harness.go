@@ -104,10 +104,9 @@ var Harnesses = []HarnessWords{
 		Background: "is in no TUI attn can find",
 		Unshown:    "attn found no TUI showing it", Served: true,
 		Cuts:     "the transcript was cut short (a revert?), or more changed than attn reads at once",
-		NoReply:  "OpenCode takes a reply only on its command line, where other processes and its log would read it",
 		ExitWait: func([]string) time.Duration { return openCodeExitWait },
 		Facts: HarnessFacts{
-			Plugin: true, Accounts: true,
+			Plugin: true, Accounts: true, Queues: true, MovesBeside: true,
 			SignIn: "opencode auth login", SignInHow: "OpenCode asks which account to connect, then how.",
 			Install: "install it there",
 		},

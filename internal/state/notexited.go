@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -32,17 +33,16 @@ const (
 // little is written about an agent once it is archived.
 const endedEvents = 100
 
-// processOf returns the key of r's own process: its run's, or, for a run with
-// no process of its own, that of the client showing it on its screen, which is
-// the harness's too (OpenCode's TUI); "" for none.
-func processOf(r node.Run) string {
-	switch {
-	case r.PID != 0:
-		return r.Key
-	case r.Pane.Screen:
-		return r.Pane.Key
-	}
-	return ""
+// proc is the key of the process a restart or a move of a ends: its harness's
+// own, or, until a look shows that, its run's.
+func (a agent) proc() string { return cmp.Or(a.process, a.run) }
+
+// endsWith reports whether a's live run goes with the process key names, which
+// attn ends: it is that process's, or a session of its harness's server that
+// showed in that process and shows in none now.
+func (a agent) endsWith(key string) bool {
+	_, _, own := node.ParseProcessKey(a.run)
+	return a.run != "" && (a.proc() == key || !own && a.process == "")
 }
 
 // ownProcess returns the key of a's own process where attn can be sure that it

@@ -185,7 +185,7 @@ const (
 // OpenCode's session tables.
 var statements = []string{
 	queryColumns, querySessions, queryUnder, queryUsage, queryFailures,
-	queryEnds, queryAfter, queryBefore, queryUpdated, queryParts,
+	queryEnds, queryAfter, queryBefore, queryUpdated, queryParts, querySpoken,
 	queryFirstPrompt, queryLastPrompt, queryLastWords, queryCalls, queryFiles, queryLabels,
 }
 
@@ -194,7 +194,7 @@ var statements = []string{
 var splitTwins = map[string]string{
 	queryEnds: queryEndsSplit, queryUpdated: queryUpdatedSplit, queryParts: queryPartsSplit,
 	queryLastWords: queryLastWordsSplit, queryCalls: queryCallsSplit, queryFiles: queryFilesSplit,
-	queryLabels: queryLabelsSplit,
+	queryLabels: queryLabelsSplit, querySpoken: querySpokenSplit,
 }
 
 // sessionShape is the shape of OpenCode's session ids; attn reads no other.
@@ -402,23 +402,23 @@ func (l *look) messages(seq int64, n int, back bool) ([]message, error) {
 	if back {
 		q = queryBefore
 	}
-	return l.read(q, []any{l.id, seq, n}, false)
+	return l.read(q, []any{l.id, seq, n}, takeShown)
 }
 
 // updated is the messages up to seq changed at or after since, oldest
 // first, with their parts. It reads up to messageBatch+1, so getting that
 // many means there are more than one read takes.
 func (l *look) updated(seq, since int64) ([]message, error) {
-	return l.read(l.stmt(queryUpdated), []any{l.id, seq, since, messageBatch + 1}, false)
+	return l.read(l.stmt(queryUpdated), []any{l.id, seq, since, messageBatch + 1}, takeShown)
 }
 
 // read runs message statement q, then reads the parts of the responses it
-// returned, each as far as a record shows it, or, for a search, whole.
-func (l *look) read(q string, args []any, whole bool) ([]message, error) {
+// returned, each as far as e says.
+func (l *look) read(q string, args []any, e extent) ([]message, error) {
 	var out []message
-	err := l.r.each(l.ctx, l.tx, q, append(messageArgs(whole), args...), func(rows *sql.Rows) error {
+	err := l.r.each(l.ctx, l.tx, q, append(messageArgs(e), args...), func(rows *sql.Rows) error {
 		m, err := scanMessage(rows)
-		if whole {
+		if e != takeShown {
 			m.cut()
 		}
 		out = append(out, m)
@@ -435,9 +435,9 @@ func (l *look) read(q string, args []any, whole bool) ([]message, error) {
 	for i, m := range out {
 		at[m.seq] = i
 	}
-	err = l.r.each(l.ctx, l.tx, l.stmt(queryParts), append([]any{l.id, lo, hi}, partArgs(whole)...), func(rows *sql.Rows) error {
+	err = l.r.each(l.ctx, l.tx, l.stmt(queryParts), append([]any{l.id, lo, hi}, partArgs(e)...), func(rows *sql.Rows) error {
 		seq, p, err := scanPart(rows)
-		if whole {
+		if e != takeShown {
 			p.cut()
 		}
 		if i, ok := at[seq]; ok && err == nil {

@@ -29,6 +29,7 @@ import (
 //	permission.replied            sessionID (the reply never read)
 //	form.created                  form: id, sessionID (or "global", an MCP elicitation no session owns), title
 //	form.replied, form.cancelled  sessionID (the answer never read)
+//	session.inbox.delivered       sessionID, inboxID: a turn takes the prompt queued under that id (the event holds no words)
 const (
 	EventCreated              = "session.created"
 	EventExecutionStarted     = "session.execution.started"
@@ -42,6 +43,7 @@ const (
 	EventFormCreated          = "form.created"
 	EventFormReplied          = "form.replied"
 	EventFormCancelled        = "form.cancelled"
+	EventInboxDelivered       = "session.inbox.delivered"
 )
 
 // Events is every event attn's server plugin passes on, in the plugin's
@@ -49,15 +51,16 @@ const (
 var Events = []string{
 	EventCreated, EventExecutionStarted, EventExecutionSucceeded, EventExecutionFailed, EventExecutionInterrupted,
 	EventStatus, EventCompactionStarted, EventPermissionAsked, EventPermissionReplied,
-	EventFormCreated, EventFormReplied, EventFormCancelled,
+	EventFormCreated, EventFormReplied, EventFormCancelled, EventInboxDelivered,
 }
 
 // The reports attn's plugins make besides events: a server says it is
 // running (at start and on every heartbeat), and a TUI says which sessions
-// it shows.
+// it shows, and what came of a reply it was left (queue.go).
 const (
 	ReportServer = "server"
 	ReportTabs   = "tabs"
+	ReportReply  = "reply"
 )
 
 // The kinds attn hook opencode takes.
@@ -65,6 +68,7 @@ const (
 	KindServer = "server"
 	KindTabs   = "tabs"
 	KindEvent  = "event"
+	KindReply  = "reply"
 )
 
 // kindClosing is the Kind of a closing TUI's report.
@@ -99,6 +103,7 @@ type eventInput struct {
 	Data    struct {
 		ID        string   `json:"id"`
 		SessionID string   `json:"sessionID"`
+		InboxID   string   `json:"inboxID"`
 		ParentID  string   `json:"parentID"`
 		Reason    string   `json:"reason"`
 		Action    string   `json:"action"`
@@ -148,6 +153,10 @@ func ReadEvent(payload []byte, now time.Time) (model.HookEvent, bool) {
 	case EventFormCreated:
 		e.SessionID = in.Data.Form.SessionID
 		e.Wants = textutil.Clean(in.Data.Form.Title, maxWantsRunes)
+	case EventInboxDelivered:
+		if e.Queued = queuedID(in.Data.InboxID); e.Queued == "" {
+			return model.HookEvent{}, false
+		}
 	}
 	e.SessionID = textutil.Clean(e.SessionID, maxIDRunes)
 	e.Kind = textutil.Clean(e.Kind, maxKindRunes)
@@ -158,6 +167,28 @@ func ReadEvent(payload []byte, now time.Time) (model.HookEvent, bool) {
 }
 
 func takes(typ string) bool { return slices.Contains(Events, typ) }
+
+// queuedID is attn's id for the message OpenCode names id (Enqueue).
+func queuedID(id string) string {
+	return textutil.Clean(strings.TrimPrefix(id, messagePrefix), maxIDRunes)
+}
+
+// ReadReply is the HookEvent for the plugin's word on a reply it was left: its
+// id, and the outcome (replyError), as the Kind. ok is false for one that
+// doesn't decode, or names none.
+func ReadReply(payload []byte, now time.Time) (model.HookEvent, bool) {
+	var in struct {
+		ID    string `json:"id"`
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(payload, &in) != nil || in.ID == "" {
+		return model.HookEvent{}, false
+	}
+	return model.HookEvent{
+		V: model.HookEventVersion, Harness: ID, Event: ReportReply, At: now,
+		Queued: queuedID(in.ID), Kind: textutil.Clean(in.Error, maxKindRunes),
+	}, true
+}
 
 // tabsInput is a TUI's report of its tabs, from attn's TUI plugin.
 type tabsInput struct {
@@ -172,6 +203,7 @@ type tabsInput struct {
 	Screen  string `json:"screen"`
 	Version string `json:"version"`
 	Closing bool   `json:"closing"`
+	Replies bool   `json:"replies"`
 	PID     int    `json:"pid"`
 	Waiting *struct {
 		Session string `json:"session"`
@@ -203,6 +235,7 @@ func ReadTabs(payload []byte, now time.Time) (model.HookEvent, bool) {
 	if in.Closing {
 		e.Kind = kindClosing
 	}
+	e.Replies = in.Replies
 	if in.PID > 1 {
 		e.PID = in.PID
 	}
@@ -220,7 +253,7 @@ func isFolder(folder string) bool {
 // IsReport reports whether e is one of attn's plugin reports rather than
 // an OpenCode event.
 func IsReport(e model.HookEvent) bool {
-	return e.Harness == ID && (e.Event == ReportTabs || e.Event == ReportServer)
+	return e.Harness == ID && (e.Event == ReportTabs || e.Event == ReportServer || e.Event == ReportReply)
 }
 
 // ServerReport is the HookEvent of a server's report that it is running.

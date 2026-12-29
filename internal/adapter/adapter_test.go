@@ -103,7 +103,7 @@ func TestWhichAreQuitAndMoved(t *testing.T) {
 	for _, tt := range []struct {
 		harness     harness.Harness
 		quit, moved bool
-	}{{(*claude.Adapter)(nil), false, true}, {(*opencode.Adapter)(nil), false, false}, {(*codex.Adapter)(nil), true, true}, {(*antigravity.Adapter)(nil), false, true}} {
+	}{{(*claude.Adapter)(nil), false, true}, {(*opencode.Adapter)(nil), false, true}, {(*codex.Adapter)(nil), true, true}, {(*antigravity.Adapter)(nil), false, true}} {
 		caps := harness.Capabilities(tt.harness)
 		if quit, moved := slices.Contains(caps, model.CapQuit), slices.Contains(caps, model.CapMove); quit != tt.quit || moved != tt.moved {
 			t.Errorf("%s quits %t, moves %t; want %t, %t", tt.harness.ID(), quit, moved, tt.quit, tt.moved)

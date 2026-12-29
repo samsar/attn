@@ -122,7 +122,11 @@
         "versions",
         "served",
         "begin",
-        "interrupt"
+        "interrupt",
+        "restart",
+        "move",
+        "reply",
+        "queue"
       ],
       "poll": {
         "interval_ms": 15000,

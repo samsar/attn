@@ -81,7 +81,9 @@ Show the agent with the id attn agents prints, or take an action on it:
                                      its arguments, as the same agent, once
                                      its turn is done and nothing runs
                                      behind it or asks you anything; its
-                                     tab gets its shell back
+                                     tab gets its shell back. An OpenCode
+                                     session opens in attn's tmux at once,
+                                     and nothing of yours ends
   move <id> --cancel                 call its move off, until attn ends its
                                      Claude
   seen <id>, unread <id>             mark it read or unread
@@ -1336,12 +1338,13 @@ agent show --json), and refused once the agent has moved on. Text that
 begins with ! or /, which Claude runs as a shell command or a slash
 command, needs --command; Claude doesn't say when it takes a command.
 
-To a Codex agent, attn puts the text on Codex's own queue rather than type
-it, whether or not a terminal shows the agent. Codex looks there every 10 s;
-what it hasn't taken in 30 s, attn takes back. Its queue takes words, not
-commands, and nothing after a turn you interrupted, until you prompt it in
-its session. For a Codex on a host, the attn there does this, also while the
-host is out of reach, and says how it ended once the host answers.
+To a Codex or an OpenCode agent, attn puts the text on the queue the harness
+keeps for the session rather than type it, whether or not a terminal shows
+the agent. OpenCode takes it at once, and Codex looks there every 10 s; what
+isn't taken in 30 s, attn takes back. A queue takes words, not commands, and
+Codex takes nothing from it after a turn you interrupted, until you prompt it
+in its session. For an agent on a host, the attn there does this, also while
+the host is out of reach, and says how it ended once the host answers.
 
 attn never sends a reply twice. It exits 0 once the reply was taken, and 1
 otherwise, saying why, or that it still waits, which attn agent events <id>
@@ -1367,25 +1370,27 @@ attn search <words> [flags]
 ```text
 Find conversations by what was said in them: your prompts, the agent's
 replies, and the report of each subagent it ran. attn searches every
-conversation Claude Code keeps on this machine, and Antigravity where it is on,
-whether or not attn ran it, and those deleted since attn read them; not
-claude -p's, nor the chief of staff's. Tool calls and their output aren't
-searched.
+conversation Claude Code keeps, and Codex, OpenCode and Antigravity where they
+are on, on this machine and on your hosts, whether or not attn ran it, and those
+Claude deleted since attn read them; not claude -p's, codex exec's, nor the chief
+of staff's. Tool calls and their output aren't searched. A host attn isn't
+connected to is searched as attn last read it.
 
 A conversation is found where one message holds every word, each by its
 start, whatever the case and accents. The 50 last spoken in are listed, the
 latest first, each with up to three of its messages and, below them, the
-agent to open (attn agent log <id> --session <session>), or for one of
-Claude's attn never knew, the commands that resume it. attn runs neither. One Claude
-deleted, with no copy in attn's home, says it can't be resumed.
+agent to open (attn agent log <id> --session <session>), or for one on this
+machine that attn never knew, the commands that resume it, where attn knows
+them. attn runs neither. One that was deleted, with no copy in attn's home, says
+it can't be resumed.
 
 --json prints what was found as the API serves it.
 
 --rebuild deletes the index and builds it again in the background from the
-transcripts there are. What was said in conversations with no transcript or
-copy left is lost with it, and so are subagents' reports in those attn has
-only a copy of, so it says how many the first are and asks first; --yes
-answers it.
+transcripts there are, those on a host once attn is connected to it. What was
+said in conversations with no transcript or copy left is lost with it, and so
+are subagents' reports in those attn has only a copy of, so it says how many the
+first are and asks first; --yes answers it.
 
 search: off in config.yaml deletes the index and stops searching.
 ```

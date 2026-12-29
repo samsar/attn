@@ -1,10 +1,10 @@
 // Package search is attn's index of what was said in every conversation that the
-// harnesses of this machine's agents keep, and in those they deleted that attn
-// has a copy of. In the daemon's background it reads what is new in their
-// transcripts (harness.Searched) into a database of its own
-// (store.SearchIndex), and finds words in it. The index is a cache: damaged or
-// of another version, it is deleted and built again, and nothing else of
-// attn's waits on it.
+// harnesses of this machine's agents keep, and of its hosts', and in those they
+// deleted that attn has a copy of. In the daemon's background it reads what is new
+// in their transcripts (harness.Searched; on a host, node.Speaks) into a database of
+// its own (store.SearchIndex), and finds words in it. The index is a cache, but for
+// the words of conversations whose transcripts are gone: damaged, it is deleted and
+// built again, and nothing else of attn's waits on it.
 package search
 
 import (
@@ -79,6 +79,9 @@ type Options struct {
 	// isn't among them.
 	Sources       []Source
 	HarnessesRead bool
+	// Hosts are the hosts attn has, and whether those are all: what was said on
+	// any other is deleted then. Nil for a daemon with none.
+	Hosts func() (hosts []Host, all bool)
 	// LeaveOut reports whether conversations in folder aren't indexed: the
 	// chief of staff's.
 	LeaveOut func(folder string) bool
@@ -114,33 +117,28 @@ type Index struct {
 	// that takes it first gives it up.
 	rebuilds int
 	wake     chan struct{}
+	// beside are the passes over hosts.
+	beside sync.WaitGroup
 
-	// The rest is a pass's own, under passing. files is how far each transcript
-	// was read, changed the conversations' sizes when their subagents were last
-	// listed, sources where each was last said to be readable (sourcedAll for
-	// every one of them), retries when to try again those that couldn't be read,
-	// warned what was last logged of each, "" for the pass itself, and whole
-	// whether every transcript was read once.
-	files      map[place]store.SearchFile
-	changed    map[string]int64
-	sources    map[string]model.SaidSource
-	sourcedAll bool
-	retries    map[place]retry
-	warned     map[string]string
-	whole      bool
-	// listAll is when to list every conversation's subagents again, openAt when
-	// to try opening the index again, and damagedAt when it was last found
-	// damaged.
-	listAll, openAt, damagedAt time.Time
+	// The rest is a pass's own, under passing: here is what passes remember of
+	// this machine's conversations, failed what was last logged of the index
+	// itself, openAt when to try opening it again, and damagedAt when it was last
+	// found damaged.
+	here              *machine
+	failed            string
+	openAt, damagedAt time.Time
 }
 
-// opened is an index with the searches under way in it, which closing it waits
-// for, and the damage one found, guarded by Index.mu, for the next pass to
-// repair.
+// opened is an index with the searches and the passes over hosts under way in it,
+// which closing it waits for. The rest is guarded by Index.mu: the damage one found,
+// for the next pass to repair, each host's conversations, and the hosts attn has
+// (named).
 type opened struct {
 	store.SearchIndex
 	using   sync.WaitGroup
 	damaged error
+	hosts   map[string]*host
+	named   []Host
 }
 
 func New(o Options) *Index {
@@ -150,7 +148,7 @@ func New(o Options) *Index {
 	if o.Rest == nil {
 		o.Rest = rest
 	}
-	ix := &Index{o: o, wake: make(chan struct{}, 1), warned: map[string]string{}}
+	ix := &Index{o: o, wake: make(chan struct{}, 1)}
 	ix.status.State = model.SearchBuilding
 	ix.forget()
 	return ix
@@ -165,13 +163,37 @@ func rest(ctx context.Context, d time.Duration) {
 	}
 }
 
-// Run keeps the index until ctx ends, then closes it.
+// stopWait is how long a pass under way has to end once attn stops. It looks between
+// lines, so one that takes longer waits on files that don't answer.
+const stopWait = 3 * time.Second
+
+// Run keeps the index until ctx ends, then closes it. A pass that a stalled volume
+// holds up is left behind, the index open: what is written of it is whole, and the
+// daemon isn't kept from ending.
 func (ix *Index) Run(ctx context.Context) {
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		ix.run(ctx)
+	}()
+	<-ctx.Done()
+	late := time.NewTimer(stopWait)
+	defer late.Stop()
+	select {
+	case <-ended:
+	case <-late.C:
+		ix.o.Log.Warn("stopping while a harness's files don't answer: the search index is left as it is")
+	}
+}
+
+func (ix *Index) run(ctx context.Context) {
+	defer ix.beside.Wait()
 	defer ix.end()
 	look := time.NewTicker(lookEvery)
 	defer look.Stop()
 	for {
 		ix.Pass(ctx)
+		ix.PassHosts(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -195,6 +217,10 @@ func (ix *Index) Status() model.SearchStatus {
 	defer ix.mu.Unlock()
 	s := ix.status
 	s.Harnesses = ix.harnesses()
+	if ix.open != nil {
+		hosts, unread := ix.open.standing()
+		s.Hosts, s.Unread = hosts, s.Unread+unread
+	}
 	return s
 }
 
@@ -239,13 +265,18 @@ func (ix *Index) read(fn func(store.SearchIndex) error) error {
 	if !errors.Is(err, store.ErrSearchDamaged) {
 		return err
 	}
+	ix.damage(in, err)
+	return errRepairing
+}
+
+// damage has the next pass, begun at once, repair in, in which err was found.
+func (ix *Index) damage(in *opened, err error) {
 	ix.mu.Lock()
 	in.damaged = err
 	ix.interrupt()
 	ix.mu.Unlock()
 	ix.setStatus(func(s *model.SearchStatus) { s.State, s.Why = model.SearchBuilding, whyDamaged })
 	ix.look()
-	return errRepairing
 }
 
 // interrupt ends the pass under way, if any. Callers hold mu.
@@ -271,7 +302,7 @@ func (ix *Index) Find(ctx context.Context, query string, limit int) (model.Found
 		limit = MaxFound
 	}
 	st := ix.Status()
-	out := model.Found{Search: query, Conversations: []model.FoundConversation{}, State: st.State, Note: model.SearchNote(st.State, st.Why)}
+	out := model.Found{Search: query, Conversations: []model.FoundConversation{}, State: st.State, Note: st.Note()}
 	hits, total, err := ix.find(ctx, findWait, query, each, limit)
 	if err != nil {
 		return model.Found{}, err
@@ -279,9 +310,9 @@ func (ix *Index) Find(ctx context.Context, query string, limit int) (model.Found
 	typed := words.Parse(query)
 	out.Matching = total
 	for _, h := range hits {
-		if n := len(out.Conversations); n == 0 || out.Conversations[n-1].SessionID != h.Session {
+		if n := len(out.Conversations); n == 0 || out.Conversations[n-1].SessionID != h.Session || out.Conversations[n-1].Host != h.Host {
 			out.Conversations = append(out.Conversations, model.FoundConversation{
-				Harness: h.Harness, SessionID: h.Session, Title: h.Title, Cwd: h.Folder, LastAt: h.LastAt, Source: h.Source, Matches: h.Matches,
+				Host: h.Host, Harness: h.Harness, SessionID: h.Session, Title: h.Title, Cwd: h.Folder, LastAt: h.LastAt, Source: h.Source, Matches: h.Matches,
 			})
 		}
 		c := &out.Conversations[len(out.Conversations)-1]
@@ -291,16 +322,16 @@ func (ix *Index) Find(ctx context.Context, query string, limit int) (model.Found
 }
 
 // Best returns the message that matches query best in every conversation that
-// has one, by session.
-func (ix *Index) Best(ctx context.Context, query string) (map[string]Hit, error) {
+// has one.
+func (ix *Index) Best(ctx context.Context, query string) (map[store.ConversationKey]Hit, error) {
 	hits, _, err := ix.find(ctx, bestWait, query, 1, 0)
 	if err != nil {
 		return nil, err
 	}
 	typed := words.Parse(query)
-	out := make(map[string]Hit, len(hits))
+	out := make(map[store.ConversationKey]Hit, len(hits))
 	for _, h := range hits {
-		out[h.Session] = Hit{Score: h.Score, At: h.At, typed: typed, hit: h}
+		out[store.ConversationKey{Host: h.Host, Session: h.Session}] = Hit{Score: h.Score, At: h.At, typed: typed, hit: h}
 	}
 	return out, nil
 }
@@ -335,21 +366,19 @@ func (ix *Index) find(ctx context.Context, wait time.Duration, query string, eac
 	return hits, total, err
 }
 
-// In returns the harness and folder of session, a conversation the index holds,
-// or store.ErrNotFound.
-func (ix *Index) In(ctx context.Context, session string) (harnessID, folder string, err error) {
+// In returns what the index holds of c, or store.ErrNotFound.
+func (ix *Index) In(ctx context.Context, c store.ConversationKey) (in store.SaidIn, err error) {
 	err = ix.read(func(index store.SearchIndex) error {
-		harnessID, folder, err = index.SaidIn(ctx, session)
+		in, err = index.SaidIn(ctx, c)
 		return err
 	})
-	return harnessID, folder, err
+	return in, err
 }
 
-// Said returns a page of what the index has of session, or of item, a subagent
-// of its.
-func (ix *Index) Said(ctx context.Context, session, item string, q store.SaidQuery) (page store.SaidPage, err error) {
+// Said returns a page of what the index has of c, or of item, a subagent of its.
+func (ix *Index) Said(ctx context.Context, c store.ConversationKey, item string, q store.SaidQuery) (page store.SaidPage, err error) {
 	err = ix.read(func(index store.SearchIndex) error {
-		page, err = index.SaidAround(ctx, session, item, q)
+		page, err = index.SaidAround(ctx, c, item, q)
 		return err
 	})
 	return page, err
@@ -387,6 +416,13 @@ func (ix *Index) close() error {
 	ix.mu.Lock()
 	was := ix.open
 	ix.open = nil
+	if was != nil {
+		for _, h := range was.hosts {
+			if h.stop != nil {
+				h.stop()
+			}
+		}
+	}
 	ix.mu.Unlock()
 	if was == nil {
 		return nil
@@ -402,7 +438,4 @@ func (ix *Index) remove() error {
 }
 
 // forget drops what passes remember of the index. Callers hold passing.
-func (ix *Index) forget() {
-	ix.files, ix.changed, ix.sources, ix.sourcedAll = map[place]store.SearchFile{}, map[string]int64{}, nil, false
-	ix.retries, ix.whole, ix.listAll, ix.openAt = map[place]retry{}, false, time.Time{}, time.Time{}
-}
+func (ix *Index) forget() { ix.here, ix.openAt = newMachine(""), time.Time{} }

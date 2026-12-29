@@ -73,9 +73,90 @@ func TestPickUpAnOpenCodeAgent(t *testing.T) {
 	}
 }
 
-// The palette offers an OpenCode agent no move into attn and no restart of
-// its own, since attn doesn't move or restart OpenCode agents. Restarting
-// every Claude stays offered.
+// openCodeBehind is the board on its first column's second agent, an OpenCode session
+// of yours as edit has it, OpenCode 2.6.7 installed and its server still 2.5.1.
+func openCodeBehind(t *testing.T, edit func(*model.Agent)) (Model, *fakeAPI) {
+	t.Helper()
+	f := cardFixture(t)
+	f.Status.Harnesses = append(f.Status.Harnesses, model.HarnessStatus{
+		ID: model.HarnessOpenCode, Name: "OpenCode", Version: "2.6.7", ServerVersion: "2.5.1",
+		Capabilities: []string{"hooks", "transcripts", "end", "arguments", "versions", "served", "begin", "interrupt", "restart", "move", "reply", "queue"},
+	})
+	f.Board.Harnesses = append(f.Board.Harnesses, model.HarnessVersions{ID: model.HarnessOpenCode, Installed: "2.6.7", Behind: 1})
+	a := &f.Board.Columns[0].Rows[1]
+	openCodeSession(a)
+	edit(a)
+	m, api := apiModel(t, f, 120, 32)
+	return press(t, m, "j"), api
+}
+
+// The palette restarts an OpenCode agent attn hosts on the version installed, saying
+// under the row, while it is selected, that its server restarts for every session.
+func TestThePaletteRestartsAnOpenCodeAgent(t *testing.T) {
+	m, _ := openCodeBehind(t, func(a *model.Agent) { a.Runtime, a.RunID, a.Version = model.RuntimeTmux, "r-0123456789ab", "2.5.1" })
+	m = press(t, m, ":")
+	want := []string{"action Restart on OpenCode 2.6.7", "action Restart on OpenCode 2.6.7 without saving", "action Restart all on OpenCode 2.6.7"}
+	if rows := restartRows(m); !slices.Equal(rows, want) {
+		t.Errorf("rows %q, want %q", rows, want)
+	}
+	const warns = "restarts OpenCode's server for every session too: turns there pick up again"
+	if note := m.paletteNote(); note == warns {
+		t.Errorf("on another row, the note is %q", note)
+	}
+	for _, text := range []string{"restart on opencode", "restart all"} {
+		if note := typePalette(t, m, text).paletteNote(); note != warns {
+			t.Errorf("on %q the note is %q, want %q", text, note, warns)
+		}
+	}
+	for i := range m.status.Harnesses {
+		m.status.Harnesses[i].ServerVersion = m.status.Harnesses[i].Version
+	}
+	m = press(t, press(t, m, "esc"), ":")
+	if note := typePalette(t, m, "restart on opencode").paletteNote(); note == warns {
+		t.Errorf("its server the version installed: %q", note)
+	}
+}
+
+// A move of an OpenCode session says that nothing ends and that its tab goes on showing
+// it, is taken at once, and leaves that tab alone.
+func TestThePaletteMovesAnOpenCodeSession(t *testing.T) {
+	m, api := openCodeBehind(t, func(a *model.Agent) { a.Activity, a.Because = model.ActivityRunning, "" })
+	a, _ := m.selected()
+	openerOf(m).tab = iTermTab
+	if rows := moveRows(press(t, m, ":")); !slices.Equal(rows, []string{"action Move into attn"}) {
+		t.Fatalf("offered %q", rows)
+	}
+	api.preview = model.MovePreview{Variables: []string{"AWS_PROFILE"}, Replaces: &model.ServerReplaced{From: "2.5.1", To: "2.6.7"}}
+	m = runPalette(t, m, "move into attn")
+	if m.moving == nil {
+		t.Fatalf("no confirmation: %q", toastTexts(m))
+	}
+	box := boxWords(m)
+	for _, words := range []string{
+		"its OpenCode goes on; attn opens it in its tmux too, the same agent with its arguments its tab goes on showing it, until you close it there",
+		"It restarts OpenCode's server for every session too: turns there pick up again.",
+		"left behind AWS_PROFILE",
+	} {
+		if !strings.Contains(box, words) {
+			t.Errorf("the confirmation lacks %q:\n%s", words, box)
+		}
+	}
+	api.moved = model.Operation{ID: "o-1", Kind: model.OperationMove, Agent: a.ID, State: model.OperationWaiting}
+	api.looks = []model.Operation{{ID: "o-1", Kind: model.OperationMove, Agent: a.ID, State: model.OperationStarted}}
+	m, cmd := pressCmd(t, m, "y")
+	m = settle(t, m, cmd)
+	if got := openerOf(m).reattached; len(got) != 0 {
+		t.Errorf("ran attn attach in the tab for %q; its OpenCode runs there yet", got)
+	}
+	title := "“" + a.Title + "”"
+	if texts := toastTexts(m); !slices.Contains(texts, title+" moves into attn's tmux now") || !slices.Contains(texts, title+" moved into attn · Enter opens it") {
+		t.Errorf("toasts %q", texts)
+	}
+}
+
+// Where the daemon says no OpenCode is behind, or moves, as one of an earlier attn
+// does, the palette offers an OpenCode agent neither. Restarting every Claude stays
+// offered.
 func TestThePaletteOnAnOpenCodeAgent(t *testing.T) {
 	f := behindFixture(t)
 	openCodeSession(&f.Board.Columns[0].Rows[1])

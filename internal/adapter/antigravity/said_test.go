@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/samsar/attn/internal/harness"
 )
@@ -76,7 +77,7 @@ func TestWhatWasSaid(t *testing.T) {
 			}
 		}
 
-		// One attn can't read leaves the others, and says there are more.
+		// One attn can't read is listed beside the others, and says why it isn't read.
 		w.transcript(convA, stepLine(0, linePrompt, "DONE", "go"))
 		w.a.transcripts.stat = func(path string) (fs.FileInfo, error) {
 			if strings.Contains(path, convA) {
@@ -84,12 +85,41 @@ func TestWhatWasSaid(t *testing.T) {
 			}
 			return os.Stat(path)
 		}
+		w.a.transcripts.openFile = func(path string) (*os.File, error) {
+			if strings.Contains(path, convA) {
+				return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+			}
+			return openRegular(path)
+		}
 		all, err := w.a.Conversations()
-		if len(all) != 1 || err == nil || strings.Contains(err.Error(), convA) {
-			t.Errorf("with one it can't read: %+v, %v", all, err)
+		i := slices.IndexFunc(all, func(s harness.Spoken) bool { return s.Session == convA })
+		if len(all) != 2 || i < 0 || err != nil {
+			t.Fatalf("with one it can't read: %+v, %v", all, err)
+		}
+		if _, _, err := w.said(all[i], 0); err == nil || strings.Contains(err.Error(), convA) {
+			t.Errorf("reading it: %v", err)
 		}
 		if strings.Contains(w.log.String(), "mend") || slices.ContainsFunc([]string{"Mended", "paint", "Left"}, func(s string) bool { return strings.Contains(w.log.String(), s) }) {
 			t.Error("the log has what was said")
+		}
+	})
+}
+
+// A transcript that takes longer to read than anyone would wait for is read all the
+// same.
+func TestWhatWasSaidAtLength(t *testing.T) {
+	inWorld(t, func(t *testing.T, w *world) {
+		w.transcript(convMain, stepLine(0, linePrompt, "DONE", "mend it"))
+		all, err := w.a.Conversations()
+		if err != nil || len(all) != 1 {
+			t.Fatal(all, err)
+		}
+		w.a.transcripts.readAt = func(f *os.File, b []byte, at int64) (int, error) {
+			time.Sleep(readLimit)
+			return f.ReadAt(b, at)
+		}
+		if got, _, err := w.said(all[0], 0); err != nil || got != "prompt: mend it" {
+			t.Errorf("said %q, %v", got, err)
 		}
 	})
 }

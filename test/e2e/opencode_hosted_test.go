@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bufio"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -25,13 +26,34 @@ import (
 )
 
 // ocDirEnv names the folder the fake opencode records in: the commands it
-// ran (service, api), each TUI's start (tuis) and end (ends), and the
-// FIFOs the test drives its TUIs over (<session>.ctl). Its name has no
+// ran (service, api), each TUI's start (tuis) and end (ends), the replies its
+// TUIs took (replies), and the FIFOs the test drives its TUIs over
+// (<session>.ctl). Its name has no
 // ATTN_ prefix, which attn keeps from OpenCode's server.
 const ocDirEnv = "E2E_OPENCODE_DIR"
 
-// ocVersion is the version the fake OpenCode reports.
+// ocVersion is the version of the fake OpenCode openCodeBin makes.
 const ocVersion = "2.5.1"
+
+// fakeOpenCodeVersion is the version in the file beside the fake OpenCode that
+// runs, which says it even to an attn that asks with none of the test's
+// environment; otherwise where there is none.
+func fakeOpenCodeVersion(otherwise string) string {
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), "version"))
+	if err != nil {
+		return otherwise
+	}
+	return string(b)
+}
+
+// ocReply is a reply attn left for its plugin in OpenCode, as a fake TUI takes
+// it, and that TUI's pid.
+type ocReply struct {
+	ID      string `json:"id"`
+	Session string `json:"sessionID"`
+	Text    string `json:"text"`
+	PID     int    `json:"pid"`
+}
 
 // ocStart is what a fake OpenCode TUI records as it starts: its arguments,
 // its folder, and what of its environment attn chose: its tabs, its tmux, and,
@@ -62,7 +84,7 @@ func fakeOpenCodeCLI(args []string) int {
 	case dir == "":
 		return openCodeOnAHost(args)
 	case slices.Equal(args, []string{"--version"}):
-		fmt.Println(ocVersion)
+		fmt.Println(fakeOpenCodeVersion(ocVersion))
 		return 0
 	case len(args) >= 2 && args[0] == "service" && args[1] == "start":
 		if recordService(dir, "service") != nil {
@@ -113,8 +135,8 @@ func linesOf(path string) (*bufio.Scanner, error) {
 // session's screen. "prompt" on its FIFO puts it on the session's screen,
 // as the first prompt does; on a host, a line typed there does, its server
 // told of it, and it reports every hostBeat too, as the plugin does, so that
-// a node started since hears of it. On a hangup or SIGTERM it sends its
-// closing report and exits, recording its end.
+// a node started since hears of it. It takes attn's replies as the plugin does.
+// On a hangup or SIGTERM it sends its closing report and exits, recording its end.
 func fakeOpenCodeTUI(dir string, args []string) int {
 	i := slices.Index(args, "--session")
 	if i < 0 || i+1 >= len(args) {
@@ -139,8 +161,9 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 			return fakeFailed(fmt.Errorf("no plugin to report with: %w", err))
 		}
 	}
+	version := fakeOpenCodeVersion(ocVersion)
 	report := func(onScreen, closing bool) error {
-		in := map[string]any{"tabs": []any{}, "screen": "", "version": ocVersion, "pid": os.Getpid()}
+		in := map[string]any{"tabs": []any{}, "screen": "", "version": version, "replies": true, "pid": os.Getpid()}
 		switch {
 		case closing:
 			in["closing"] = true
@@ -199,8 +222,13 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 	if onHost {
 		beat = time.Tick(hostBeat)
 	}
+	looks := time.Tick(200 * time.Millisecond)
 	for {
 		select {
+		case <-looks:
+			if err := takeReplies(dir, attn); err != nil {
+				return fakeFailed(err)
+			}
 		case <-beat:
 			_ = report(onScreen, false) // the next beat, where attn is away
 		case <-prompts:
@@ -222,6 +250,30 @@ func fakeOpenCodeTUI(dir string, args []string) int {
 	}
 }
 
+// takeReplies takes the replies attn left for this TUI, records them, and says
+// that each is on its session's queue.
+func takeReplies(dir, attn string) error {
+	left := filepath.Join(cmp.Or(os.Getenv("ATTN_HOME"), filepath.Join(os.Getenv("HOME"), ".attn")), "opencode")
+	files, err := filepath.Glob(filepath.Join(left, fmt.Sprintf("%d-*.json", os.Getpid())))
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		r := ocReply{PID: os.Getpid()}
+		if err := errors.Join(json.Unmarshal(b, &r), os.Remove(file), appendLine(filepath.Join(dir, "replies"), r)); err != nil {
+			return err
+		}
+		if err := startHook(attn, "reply", fmt.Sprintf(`{"id":%q}`, r.ID)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // sessionHeld reports whether OpenCode's database holds session.
 func sessionHeld(database, session string) bool {
 	db, err := sql.Open("sqlite", database)
@@ -239,6 +291,9 @@ func openCodeBin(t *testing.T, self, attn string) string {
 	t.Helper()
 	dir := t.TempDir()
 	copyAs(t, self, dir, "opencode")
+	if err := os.WriteFile(filepath.Join(dir, "version"), []byte(ocVersion), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(attn, filepath.Join(dir, "attn")); err != nil {
 		t.Fatal(err)
 	}
@@ -325,10 +380,11 @@ var ocSession = regexp.MustCompile(`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`)
 // through what attn does with an agent it hosts: on the board before its
 // first prompt, titled by it after; D ending its TUI; u resuming it on the
 // same session; X with e stopping its turn, then its TUI; done with l
-// leaving both; attn's tmux killed and the agent resumed; an agent never
-// prompted resumed on its id; the refusals; and default: opencode. Its
-// server starts once per start, never with attn's tmux in its environment,
-// and the log names no session, title or folder.
+// leaving both; a reply; a restart onto a newer version; a session of yours
+// moved in; what attn refuses; attn's tmux killed and the agent resumed; an
+// agent never prompted resumed on its id; and default: opencode. Its server
+// starts once per start, never with attn's tmux in its environment, and the log
+// names no session, title, folder or reply.
 func TestOpenCodeHosted(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -383,7 +439,7 @@ func TestOpenCodeHosted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if i := slices.IndexFunc(st.Harnesses, func(hs model.HarnessStatus) bool { return hs.ID == model.HarnessOpenCode }); i < 0 ||
-		strings.Join(st.Harnesses[i].Capabilities, ",") != "hooks,transcripts,end,arguments,versions,served,begin,interrupt" {
+		strings.Join(st.Harnesses[i].Capabilities, ",") != "hooks,transcripts,end,arguments,versions,served,begin,interrupt,restart,move,reply,queue" {
 		t.Errorf("the status's harnesses: %+v", st.Harnesses)
 	}
 
@@ -500,14 +556,99 @@ func TestOpenCodeHosted(t *testing.T) {
 		t.Fatalf("attn agent resume, its TUI running: exit %d\n%s", code, out)
 	}
 
+	// A reply goes on its session's queue through the TUI, in no file after, and
+	// is delivered once a turn takes it.
+	reply := func(id, session, text string) ocReply {
+		t.Helper()
+		before := len(ocLines[ocReply](t, ocDir, "replies"))
+		type answer struct {
+			out  string
+			code int
+		}
+		said := make(chan answer, 1)
+		go func() {
+			out, code := attn(t, bin, env, "reply", id, text)
+			said <- answer{out, code}
+		}()
+		waitUntil(t, "its TUI to take the reply", func() bool { return len(ocLines[ocReply](t, ocDir, "replies")) > before })
+		r := ocLines[ocReply](t, ocDir, "replies")[before]
+		server.hand("event", ocEvent(fmt.Sprintf("evt_%d", time.Now().UnixNano()), "session.inbox.delivered", time.Now(), `{"sessionID":"`+session+`","inboxID":"`+r.ID+`"}`))
+		if a := <-said; a.code != 0 || !strings.Contains(a.out, "OpenCode took the reply") {
+			t.Errorf("attn reply: exit %d\n%s", a.code, a.out)
+		}
+		if r.Session != session || r.Text != text || !strings.HasPrefix(r.ID, "msg_") {
+			t.Errorf("the reply its TUI took: %+v", r)
+		}
+		if files, err := os.ReadDir(h.OpenCode()); err != nil || len(files) != 0 {
+			t.Errorf("replies left in files: %v, %v", files, err)
+		}
+		return r
+	}
+	reply(id, session, "e2e oc words\non two lines")
+
+	// A newer OpenCode installed: restarted onto it in the same run.
+	was := hostedAgent(t, bin, env, id)
+	tuis = ocLines[ocStart](t, ocDir, "tuis")
+	old := tuis[len(tuis)-1].PID
+	if err := os.WriteFile(filepath.Join(ocBin, "version"), []byte("2.6.0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(ocBin, "opencode"), time.Now(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "attn to restart it on the version installed", func() bool {
+		out, code := attn(t, bin, env, "agent", "restart", id, "--no-save")
+		if code != 0 && !strings.Contains(out, "the one installed") {
+			t.Fatalf("attn agent restart: exit %d\n%s", code, out)
+		}
+		return code == 0
+	})
+	awaitRestart(t, bin, env, id, "it on the newer OpenCode", func(a model.Agent) bool { return a.Restart == nil && a.Version == "2.6.0" })
+	tuis = ocLines[ocStart](t, ocDir, "tuis")
+	if a := hostedAgent(t, bin, env, id); a.RunID != was.RunID || a.SessionID != session || alive(old) || !slices.Equal(tuis[len(tuis)-1].Args, []string{"--session", session}) {
+		t.Errorf("restarted: %+v, the old TUI alive: %v, with %q", a, alive(old), tuis[len(tuis)-1].Args)
+	}
+
+	// A session you began in a tab of yours: opened in attn's tmux too, as the same
+	// agent, and your TUI goes on. A reply goes through attn's.
+	const mine = "ses_0123456789abcdefghijklmnop"
+	write(t, db, insertSession(mine, "", tuis[0].Cwd, "e2e oc mine", time.Now()))
+	yours := newYourTmux(t, installed, env)
+	yours.tabOf(t, "yours", work, nil, filepath.Join(ocBin, "opencode"), "--session", mine)
+	var moving model.Agent
+	waitUntil(t, "your session on the board", func() bool {
+		all := agentsOf(t, bin, env)
+		i := slices.IndexFunc(all, func(a model.Agent) bool { return a.SessionID == mine })
+		if i >= 0 {
+			moving = all[i]
+		}
+		return i >= 0
+	})
+	tuis = ocLines[ocStart](t, ocDir, "tuis")
+	kept, agents := tuis[len(tuis)-1].PID, countAgents(t, bin, env)
+	if moving.Hosted() {
+		t.Errorf("your session, before its move: %+v", moving)
+	}
+	if out, code := attn(t, bin, env, "agent", "move", moving.ID); code != 0 || !strings.Contains(out, "nothing ends: its tab goes on showing it") {
+		t.Fatalf("attn agent move: exit %d\n%s", code, out)
+	}
+	awaitRestart(t, bin, env, moving.ID, "it hosted", func(a model.Agent) bool { return a.Hosted() && a.Move == nil })
+	tuis = ocLines[ocStart](t, ocDir, "tuis")
+	last := tuis[len(tuis)-1]
+	if !alive(kept) || last.PID == kept || !last.TMUX || !last.TabsOff || !slices.Equal(last.Args, []string{"--session", mine}) || countAgents(t, bin, env) != agents {
+		t.Errorf("moved: your TUI alive %v, attn's %+v, %d agents, %d before", alive(kept), last, countAgents(t, bin, env), agents)
+	}
+	if r := reply(moving.ID, mine, "e2e oc words to mine"); r.PID != last.PID {
+		t.Errorf("the reply went through %d; attn's TUI is %d", r.PID, last.PID)
+	}
+
 	// What attn refuses of it, in words.
 	for _, r := range []struct {
 		args []string
 		says string
 	}{
-		{[]string{"agent", "restart", id}, "attn doesn't restart OpenCode agents onto a new version yet"},
-		{[]string{"reply", id, "hello"}, "attn doesn't reply to OpenCode agents yet"},
-		{[]string{"agent", "move", id}, "attn doesn't move OpenCode agents into its tmux yet"},
+		{[]string{"agent", "restart", id}, "it runs OpenCode 2.6.0, the one installed"},
+		{[]string{"agent", "move", id}, "attn hosts it already: it runs in attn's tmux"},
 		{[]string{"new", "--harness", "opencode", work, "--", "--session", "ses_x"}, "attn chooses the session: leave out --session"},
 		{[]string{"new", "--harness", "opencode", work, "--", "--model", "x/y"}, "attn starts OpenCode with --auto and --prompt alone: leave out --model"},
 		{[]string{"new", "--harness", "opencode", work, "--", "--auto=false"}, "attn takes --auto without a value: write --auto, or leave it out"},
@@ -519,15 +660,15 @@ func TestOpenCodeHosted(t *testing.T) {
 
 	// attn's tmux killed: the agent resumed there on the same session.
 	run = hostedAgent(t, bin, env, id).RunID
-	ends := len(ocLines[string](t, ocDir, "ends"))
+	ends, starts := len(ocLines[string](t, ocDir, "ends")), len(ocLines[ocStart](t, ocDir, "tuis"))
 	killTmux(t, h, srv, installed)
 	waitUntil(t, "its TUI to end with attn's tmux", func() bool { return len(ocLines[string](t, ocDir, "ends")) > ends })
 	waitUntil(t, "it resumed in attn's tmux", func() bool {
 		a := hostedAgent(t, bin, env, id)
 		return a.RunID != "" && a.RunID != run
 	})
-	if tuis := ocLines[ocStart](t, ocDir, "tuis"); !slices.Equal(tuis[len(tuis)-1].Args, []string{"--session", session}) {
-		t.Errorf("resumed after attn's tmux ended with %q", tuis[len(tuis)-1].Args)
+	if tuis := ocLines[ocStart](t, ocDir, "tuis")[starts:]; !slices.ContainsFunc(tuis, func(s ocStart) bool { return slices.Equal(s.Args, []string{"--session", session}) }) {
+		t.Errorf("resumed after attn's tmux ended with %+v", tuis)
 	}
 
 	// An agent never prompted, ended and resumed: the same session again.
@@ -573,7 +714,7 @@ func TestOpenCodeHosted(t *testing.T) {
 	}
 
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
-	checkLog(t, h, []string{session, unbegun, "e2e oc task", work, "e2e-oc-project"})
+	checkLog(t, h, []string{session, unbegun, mine, "e2e oc task", "e2e oc mine", "e2e oc words", work, "e2e-oc-project"})
 	if b, err := os.ReadFile(home.Home{Path: h.Path}.DaemonLog()); err != nil || !strings.Contains(string(b), `"msg":"stopped the turn of an agent you archived"`) {
 		t.Errorf("the log doesn't say attn stopped a turn (%v)", err)
 	}

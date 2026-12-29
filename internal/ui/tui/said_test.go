@@ -126,6 +126,14 @@ func TestSaidGolden(t *testing.T) {
 			fitsTheWindow(t, m)
 		})
 	}
+	for _, size := range [][2]int{{80, 24}, {120, 32}} {
+		name := fmt.Sprintf("said_hosts_%dx%d", size[0], size[1])
+		t.Run(name, func(t *testing.T) {
+			m, _ := commasOnHosts(t, size[0], size[1])
+			golden(t, name, m)
+			fitsTheWindow(t, m)
+		})
+	}
 	t.Run("said_nothing_typed_120x32", func(t *testing.T) {
 		m, _ := saidModel(t, 120, 32)
 		golden(t, "said_nothing_typed_120x32", m)
@@ -390,6 +398,45 @@ func TestSaidOpensWhatTheIndexKept(t *testing.T) {
 	report := strings.Join(m.copyLines(transcriptView{item: "a17b", indexed: true}, 200), "")
 	if !strings.Contains(report, "this subagent's transcript") || strings.Contains(report, "no copy") {
 		t.Errorf("a report: %q", report)
+	}
+}
+
+// commasOnHosts is foundCommas with one of the conversations no agent had on
+// devbox, where the first one's id is one's too, the last found.
+func commasOnHosts(t *testing.T, w, h int, pressed ...string) (Model, *fakeAPI) {
+	t.Helper()
+	m, api := saidModel(t, w, h)
+	found := &api.found
+	found.Conversations[3].Host, found.Conversations[3].Resume = "devbox", nil
+	twin := found.Conversations[0]
+	twin.Host, twin.Agent, twin.AgentTitle, twin.Title = "devbox", "", "", "the same id on devbox"
+	found.Conversations, found.Matching = append(found.Conversations, twin), 6
+	found.Note = "not every conversation on staging is searched yet: attn isn't connected to it"
+	api.apart = map[string]string{transcriptKey("", twin.SessionID): "devbox"}
+	api.transcripts[transcriptKey("", twin.SessionID)] = transcriptRecords()[:2]
+	return switchBy(t, typeText(t, m, "comma"), append([]string{"enter"}, pressed...)...), api
+}
+
+// A conversation on a host names it and opens from there; with the host not
+// answering, what is read says so, and nothing follows it.
+func TestSaidOnAHost(t *testing.T) {
+	m, api := commasOnHosts(t, 120, 32, "j", "j", "j", "j", "enter")
+	last := api.transcriptQueries[len(api.transcriptQueries)-1]
+	if screen := stripped(m); !m.said.reading() || last.Host != "devbox" || last.Session != sessionAlone || !strings.Contains(screen, "on devbox · in /Users/you/projects/quill") || strings.Contains(screen, "to go on with it") {
+		t.Errorf("read %+v:\n%s", last, screen)
+	}
+	m = switchBy(t, m, "/", "c", "enter")
+	if q := api.matchQueries[len(api.matchQueries)-1]; q.Host != "devbox" || q.Session != sessionAlone {
+		t.Errorf("searched %+v", q)
+	}
+	m, api = commasOnHosts(t, 120, 32, "G")
+	if h := hitSelected(t, m); h.in.Host != "devbox" || h.in.SessionID != m.said.found.Conversations[0].SessionID {
+		t.Fatalf("the last: %+v", h)
+	}
+	m = switchBy(t, m, "enter")
+	screen := strings.Join(strings.Fields(stripped(m)), " ")
+	if last := api.transcriptQueries[len(api.transcriptQueries)-1]; !m.said.read.indexed || last.After != "" || !strings.Contains(screen, "devbox isn't answering") || strings.Contains(screen, "deleted") {
+		t.Errorf("read %+v:\n%s", last, screen)
 	}
 }
 

@@ -84,6 +84,7 @@ func TestTranscriptMatchesRefused(t *testing.T) {
 		{"a host that isn't answering", matchesPath(of, "zebra"), errBoxDown, http.StatusServiceUnavailable, problemHostNotAnswering, "box offline"},
 		{"an older attn's host", matchesPath(of, "zebra"), fmt.Errorf("box: %w", node.ErrOlder), http.StatusConflict, problemHostOlder, "its host's attn is older"},
 		{"a harness attn can't search", matchesPath(of, "zebra"), fmt.Errorf("%w: Codex", node.ErrNotSearched), http.StatusConflict, problemNotSearched, "attn can't search Claude Code's transcripts yet"},
+		{"one too long", matchesPath(of, "zebra"), fmt.Errorf("box: %w", node.ErrTooLong), http.StatusConflict, problemTooLong, "this transcript is too long to search"},
 		{"a failure", matchesPath(of, "zebra"), errors.New("a disk filled up"), http.StatusInternalServerError, problemInternal, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

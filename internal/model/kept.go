@@ -175,8 +175,23 @@ type TranscriptsStatus struct {
 
 // IndexWords says, over a transcript only the search index still has, that it
 // is all there is.
-const IndexWords = "Claude deleted this transcript, and attn kept no copy · these prompts and replies are all there is · it can't be resumed"
+const IndexWords = "this transcript was deleted, and attn kept no copy · these prompts and replies are all there is · it can't be resumed"
 
 // IndexReport is IndexWords of a subagent's report: attn copies conversations'
 // transcripts, not their subagents', so its conversation may still have one.
-const IndexReport = "Claude deleted this subagent's transcript · its report, which attn's search index kept, is all there is"
+const IndexReport = "this subagent's transcript was deleted · its report, which attn's search index kept, is all there is"
+
+// IndexedWords says over a transcript read from the search index, or item's of its,
+// what it is: all there is, or, with apart, what attn has of it while the host of
+// that name isn't answering.
+func IndexedWords(item, apart string) string {
+	switch {
+	case apart != "" && item != "":
+		return apart + " isn't answering · this subagent's report, which attn's search index has, is all there is to read until it does"
+	case apart != "":
+		return apart + " isn't answering · these prompts and replies, which attn's search index has, are all there is to read until it does"
+	case item != "":
+		return IndexReport
+	}
+	return IndexWords
+}

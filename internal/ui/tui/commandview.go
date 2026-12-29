@@ -143,13 +143,16 @@ func (m Model) paletteRow(k kit, it paletteItem, selected bool) string {
 	return k.row(r, selected)
 }
 
-// paletteNote is the line under the rows: why Archived couldn't be
-// searched; how many more match than shown; that the daemon saves no
+// paletteNote is the line under the rows: what the selected row does besides; why
+// Archived couldn't be searched; how many more match than shown; that the daemon saves no
 // settings (or not the status line) while such a row is selected (the
 // browse list always has them); or that the selection has moved off the agent
 // the actions act on, which the box's edge names.
 func (m Model) paletteNote() string {
+	it, ok := m.command.selected()
 	switch c := m.command; {
+	case ok && it.warns != "" && it.why == "":
+		return it.warns
 	case c.searchErr != "":
 		return "can't search Archived: " + c.searchErr
 	case c.more > 0:

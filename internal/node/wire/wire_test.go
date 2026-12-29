@@ -195,6 +195,7 @@ type linkOptions struct {
 	takes          []string // the Mac's harnesses
 	told           func(ids []string)
 	asks           func(ctx context.Context, harness string) error // POST ask-sign-in
+	speaks         node.Speaks
 }
 
 func serveWith(t *testing.T, n node.Node, h wire.Hello, o linkOptions) *link {
@@ -209,6 +210,9 @@ func serveWith(t *testing.T, n node.Node, h wire.Hello, o linkOptions) *link {
 	srv := wire.NewServer(n, h, cmp.Or(o.log, discard))
 	srv.SetTakes(o.told)
 	srv.SetAsksSignIn(o.asks)
+	if o.speaks != nil {
+		srv.SetSpeaks(o.speaks)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	if o.wrap == nil {
@@ -302,7 +306,7 @@ func TestErrorsCrossTheWire(t *testing.T) {
 			node.ErrNoProcess, node.ErrBadCursor, node.ErrBusy, node.ErrCantStart, node.ErrCantBegin, node.ErrExited,
 			node.ErrNotExited, node.ErrNoRun, node.ErrAttached, node.ErrNotReady, node.ErrNotBegun, node.ErrHeld, node.ErrMaybeTyped, node.ErrNoEnter, node.ErrLeft, node.ErrNoEnv,
 			node.ErrNoHarness, node.ErrNotAnswering, node.ErrFollowed, node.ErrBadPosition, node.ErrLocked, node.ErrNoFolder,
-			node.ErrNotInstalled, node.ErrNoHooks, node.ErrMaybeHungUp, node.ErrInUse, node.ErrMayBeInUse, node.ErrNoConversation, node.ErrNotSearched,
+			node.ErrNotInstalled, node.ErrNoHooks, node.ErrMaybeHungUp, node.ErrInUse, node.ErrMayBeInUse, node.ErrNoConversation, node.ErrNotSearched, node.ErrTooLong,
 		} {
 			answer = fmt.Errorf("the node's words: %w", want)
 			err := l.remote.End(t.Context(), "pid:1:1")

@@ -224,7 +224,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		}
 		kept = keeper
 	}
-	index := newSearch(h, local, opts.HarnessesRead, st, ks, db, keeper, func() { srv.Notify() }, log)
+	index := newSearch(h, local, opts.HarnessesRead, saidOnHosts(hosts, providers), st, ks, db, keeper, func() { srv.Notify() }, log)
 	var found api.Search
 	if index != nil {
 		found = index
@@ -544,8 +544,8 @@ func newKeeper(h home.Home, n node.Node, st *state.State, ks *config.Keys, db *s
 // harnesses, all of them on, that attn can read them of (harness.Searched), those one
 // deleted from keeper's copies of them (nil for none), telling changed as it comes to
 // stand otherwise; nil for a node with no such harness. read says that config.yaml
-// said which are on.
-func newSearch(h home.Home, n node.Node, read bool, st *state.State, ks *config.Keys, db *sqlite.DB, keeper *transcripts.Keeper, changed func(), log *slog.Logger) *search.Index {
+// said which are on, and hosts gives those whose conversations it has too.
+func newSearch(h home.Home, n node.Node, read bool, hosts func() ([]search.Host, bool), st *state.State, ks *config.Keys, db *sqlite.DB, keeper *transcripts.Keeper, changed func(), log *slog.Logger) *search.Index {
 	local, ok := n.(interface{ Harnesses() *harness.Registry })
 	if !ok {
 		return nil
@@ -568,7 +568,7 @@ func newSearch(h home.Home, n node.Node, read bool, st *state.State, ks *config.
 	return search.New(search.Options{
 		Path:   h.SearchDB(),
 		Open:   func(ctx context.Context, path string) (store.SearchIndex, error) { return sqlite.OpenSearch(ctx, path) },
-		Remove: sqlite.RemoveSearch, Sources: sources, HarnessesRead: read, LeaveOut: st.ChiefFolder, Setting: ks.Search, Changed: changed, Log: log,
+		Remove: sqlite.RemoveSearch, Sources: sources, HarnessesRead: read, Hosts: hosts, LeaveOut: st.ChiefFolder, Setting: ks.Search, Changed: changed, Log: log,
 	})
 }
 

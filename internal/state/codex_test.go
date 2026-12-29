@@ -631,7 +631,7 @@ func TestMoveACodexRefused(t *testing.T) {
 		if _, _, err := f.BeginMove(id, nextKey(), t0.Add(time.Second)); !errors.Is(err, ErrCantMove) || err.Error() != tt.want {
 			t.Errorf("%s: BeginMove: %v; want %q", name, err, tt.want)
 		}
-		if _, err := f.MoveSource(id); !errors.Is(err, ErrCantMove) || err.Error() != tt.want {
+		if _, _, err := f.MoveSource(id); !errors.Is(err, ErrCantMove) || err.Error() != tt.want {
 			t.Errorf("%s: MoveSource: %v; want %q", name, err, tt.want)
 		}
 	}
