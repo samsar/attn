@@ -61,10 +61,15 @@ type TitleSource string
 
 const (
 	TitleFromYou     TitleSource = "you"      // the title you gave it, in place of Claude's
+	TitleFromChief   TitleSource = "chief"    // the one the chief of staff gave its task, in place of Claude's too
 	TitleFromAITitle TitleSource = "ai_title" // the latest ai-title record in the transcript
 	TitleFromName    TitleSource = "name"     // the session name Claude derived
 	TitleFromFolder  TitleSource = "folder"   // the last element of the cwd
 )
+
+// Given reports whether the title is one given to the agent, by you or the
+// chief of staff, in place of its session's own.
+func (s TitleSource) Given() bool { return s == TitleFromYou || s == TitleFromChief }
 
 // Kinds of Claude session attn shows.
 const (
@@ -149,22 +154,25 @@ type Display struct {
 // Agent is one row: a harness instance on a host.
 type Agent struct {
 	ID string `json:"id"`
-	// Title is yours, else the harness's session title. SessionTitle keeps
-	// the harness's while yours replaces it.
+	// Title is yours, else the chief of staff's, for a task of its, else the
+	// harness's session title. SessionTitle keeps the harness's while another
+	// replaces it.
 	Title              string      `json:"title"`
 	TitleSource        TitleSource `json:"title_source"`
 	SessionTitle       string      `json:"session_title,omitempty"`
 	SessionTitleSource TitleSource `json:"session_title_source,omitempty"`
-	// Goal and DoneWhen are yours: what it is for, and how you'll know
-	// it's done.
+	// Goal and DoneWhen are yours, or the chief of staff's until you write
+	// them: what it is for, and how you'll know it's done.
 	Goal     string `json:"goal,omitempty"`
 	DoneWhen string `json:"done_when,omitempty"`
 	// CreatedAt is when the process attn first saw it in started, as far
 	// as the node can tell.
 	CreatedAt time.Time `json:"created_at"`
-	Folder    string    `json:"folder"`
-	Cwd       string    `json:"cwd"`
-	Host      string    `json:"host"`
+	// Task is the task the chief of staff started it for.
+	Task   string `json:"task,omitempty"`
+	Folder string `json:"folder"`
+	Cwd    string `json:"cwd"`
+	Host   string `json:"host"`
 	// Machine is its host's machine, as that host's provider last said,
 	// while the host doesn't answer and the machine isn't running (asleep,
 	// stopped, starting, missing or in error), and MachineSince since when.
@@ -420,7 +428,7 @@ const HarnessAntigravity = "antigravity"
 // daemon's status name them (internal/harness, Capabilities).
 const (
 	// CapTranscripts reads a harness's sessions: transcripts, background
-	// work, facts, and the chief's errands.
+	// work and facts.
 	CapTranscripts = "transcripts"
 	// CapUsage meters its account's use against limits.
 	CapUsage = "usage"
@@ -451,7 +459,7 @@ const (
 // it when none is asked for. Path and Version are absent until the node
 // resolves them. Capabilities are the harness interface parts its adapter
 // has ("hooks", "transcripts", "end", "quit", "arguments", "usage",
-// "versions", "desk", "errands", "tokens", "served", "hosts_alone", "begin",
+// "versions", "desk", "tokens", "served", "hosts_alone", "begin",
 // "interrupt", "restart", "move", "reply", "queue").
 type HarnessStatus struct {
 	ID      string `json:"id"`

@@ -1,0 +1,20 @@
+ chief › upgrade the linter    ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%            
+ ✓ done · 2d                                      
+                                                  
+ outcome                                          
+ ▌ merged as #412, with two rules off             
+                                                  
+ checked                                          
+ ▌ every repo lints clean on the new version      
+                                                  
+ unchecked                                        
+ ▌ the two rules that are off                     
+                                                  
+ you asked                                 2d ago 
+ ▌ “bring the tools up to date”                   
+                                                  
+ done when                                        
+ ▌ it is merged                                   
+ ▼ 7 more lines                                   
+  esc  chief ←   j/k  ↓/↑   ?  keys               

@@ -369,5 +369,8 @@ func (m Model) titleNote(a model.Agent) string {
 	if a.TitleSource == model.TitleFromYou {
 		return "yours · clear it for " + m.titleOwner(a) + ", “" + a.SessionTitle + "”"
 	}
+	if a.TitleSource == model.TitleFromChief {
+		return "the chief's · type your own to name it, or clear it for " + m.titleOwner(a) + ", “" + a.SessionTitle + "”"
+	}
 	return m.titleOwner(a) + " · type your own to name it, as the board will"
 }

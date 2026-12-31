@@ -1,0 +1,44 @@
+ board › token refresh, safely              ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Overview   Transcript   Chats   Events   Work  
+ ─────────────────────────────────────────━━━━─ 
+   ◆ write the release notes · approve Bas… 5m  
+ ▌ ● triage the flaky test                  3m  
+   ✓ Watch the build log                   10m  
+   ✖ make build-all                         2m  
+   ● Run the tests                         12m  
+   · review-loop                            1h  
+   ?   review the fix                        –  
+   ✓   implement the fix                   18m  
+   ✓ Survey the parser tests               10m  
+   ? Read every caller of the widget parser… –  
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+ ────────────────────────────────────────────── 
+  triage the flaky test                         
+                                                
+  status   ● running                            
+  kind     job                                  
+  type     –                                    
+  started  today 11:57                          
+                                                
+  ⏎  its transcript →   ←→  tabs   esc  board ← 

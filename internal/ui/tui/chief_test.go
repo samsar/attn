@@ -261,6 +261,63 @@ func TestChiefWaitsOnYou(t *testing.T) {
 	}
 }
 
+// A line the chief has for you lights the top right with its own words, the desk
+// itself waiting on you first, and running or not.
+func TestChiefHasNews(t *testing.T) {
+	unread, read := deskAgent(false), deskAgent(true)
+	for _, tt := range []struct {
+		name  string
+		chief model.Chief
+		says  string
+	}{
+		{"the desk waits, read", chiefOf(&read, true), "chief has news"},
+		{"the desk waits, unread", chiefOf(&unread, true), "chief replied"},
+		{"no desk runs", chiefOf(nil, false), "chief has news"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.chief.Says = []model.ChiefSays{{At: testNow, Text: "look"}}
+			m, _, _ := chiefModel(t, tt.chief, 120, 32)
+			if n := news(m); n != tt.says {
+				t.Errorf("the top line %q, want %s at its right", topWords(m), tt.says)
+			}
+			m.board.Counts.NeedsYou = 0
+			if want := statusApp + " · " + tt.says; m.title() != want {
+				t.Errorf("title %q, want %q", m.title(), want)
+			}
+		})
+	}
+}
+
+// Once news has waited minutes for you to send what may be typed at the desk's
+// prompt, the top right of every view says so, behind what the chief itself has.
+func TestChiefPromptNeedsYou(t *testing.T) {
+	read, unread := deskAgent(true), deskAgent(false)
+	for _, tt := range []struct {
+		name string
+		desk *model.Agent
+		says string
+		on   time.Duration
+		want string
+	}{
+		{"just now", &read, "", 4 * time.Minute, ""},
+		{"for minutes", &read, "", 5 * time.Minute, "chief's prompt needs you"},
+		{"it has a line for you", &read, "look", time.Hour, "chief has news"},
+		{"it replied", &unread, "", time.Hour, "chief replied"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := chiefOf(tt.desk, true)
+			c.News = &model.ChiefNews{Tasks: 1, Waits: "you to send it", TypedSince: new(testNow.Add(-tt.on))}
+			if tt.says != "" {
+				c.Says = []model.ChiefSays{{At: testNow, Text: tt.says}}
+			}
+			m, _, _ := chiefModel(t, c, 120, 32)
+			if n := news(m); n != tt.want {
+				t.Errorf("the top line %q, want %q at its right", topWords(m), tt.want)
+			}
+		})
+	}
+}
+
 // The top line, and the tab title when no agent needs you, say what the
 // desk waits on you for: one case per reason.
 func TestChiefHintSaysWhy(t *testing.T) {
@@ -436,9 +493,8 @@ func TestChiefHintNarrow(t *testing.T) {
 	}
 }
 
-// The palette offers the desk by its key, and the chief view, which shows
-// where the desk is and how to start it; Esc returns to the board and its
-// key opens the desk.
+// The palette offers the desk by its key, and the chief's view, whose
+// key opens the desk; Esc returns to the board.
 func TestChiefView(t *testing.T) {
 	desk := deskAgent(false)
 	m, api, here := chiefModel(t, chiefOf(&desk, true), 120, 32)
@@ -451,7 +507,7 @@ func TestChiefView(t *testing.T) {
 		t.Fatalf("Chief didn't open the chief's view")
 	}
 	if _, ok := m.current(); ok {
-		t.Error("the chief's view acts on an agent")
+		t.Error("the chief's view, with no task, acts on an agent")
 	}
 	bar := ansi.Strip(m.statusBar())
 	if !strings.Contains(bar, "~  open the desk") || !strings.Contains(bar, "esc  board ←") {
@@ -511,52 +567,29 @@ func TestNewChiefDesk(t *testing.T) {
 		t.Errorf("toasts %q, want %q", got, newDeskWaits)
 	}
 
-	// n in the chief's view asks the same.
+	// n does nothing in the chief's view, which doesn't name it; on the desk's
+	// page it asks the same as the palette.
 	running, _ = running.openChief()
+	running, cmd = pressCmd(t, running, "n")
+	if cmd != nil || running.opening != nil || running.chiefIn != chiefCards {
+		t.Errorf("n in the chief's view: a command %v, opening %v, level %v; want nothing", cmd != nil, running.opening, running.chiefIn)
+	}
+	if bar := ansi.Strip(running.statusBar()); strings.Contains(bar, "new desk") || !strings.Contains(bar, "d  desk details") {
+		t.Errorf("the chief's view's status bar: %q", bar)
+	}
+	running = press(t, running, "d")
+	if bar := ansi.Strip(running.statusBar()); !strings.Contains(bar, "n  new desk") {
+		t.Errorf("the desk's page's status bar: %q", bar)
+	}
 	running, cmd = pressCmd(t, running, "n")
 	running = runAll(t, running, cmd)
 	if len(api.chiefStarts) != 2 || !api.chiefStarts[1].New {
-		t.Errorf("n in the chief's view asked %+v, want a new desk", api.chiefStarts)
-	}
-	if bar := ansi.Strip(running.statusBar()); !strings.Contains(bar, "n  new desk") {
-		t.Errorf("the chief's view's status bar: %q", bar)
+		t.Errorf("n on the desk's page asked %+v, want a new desk", api.chiefStarts)
 	}
 }
 
-// The chief view's golden frames: a desk waiting on you; an ended one with
-// chief: off, saying why attn can't start it; one whose last resume failed,
-// saying why; one never started.
-func TestChiefViewGolden(t *testing.T) {
-	waiting, ended := deskAgent(false), deskAgent(true)
-	ended.State, ended.Activity, ended.Because = model.StateEnded, model.ActivityEnded, ""
-	ended.Display = model.DisplayFor(model.StateEnded, "")
-	off := chiefOf(&ended, false)
-	off.Off, off.CantStart = true, "config.yaml says chief: off, so attn starts no chief until you take it out"
-	unresumed := deskAgent(false)
-	unresumed.Activity, unresumed.Because = model.ActivityEnded, model.BecauseExited
-	unresumed.Display = model.DisplayFor(model.StateNeedsYou, model.BecauseExited)
-	unresumed.Detail = "couldn't resume: its conversation's transcript is gone"
-	for _, tt := range []struct {
-		name  string
-		chief model.Chief
-		w, h  int
-	}{
-		{"chief_view_120x32", chiefOf(&waiting, true), 120, 32},
-		{"chief_view_80x24", chiefOf(&waiting, true), 80, 24},
-		{"chief_view_off_120x32", off, 120, 32},
-		{"chief_view_unresumed_120x32", chiefOf(&unresumed, false), 120, 32},
-		{"chief_view_never_120x32", chiefOf(nil, false), 120, 32},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			m, _, _ := chiefModel(t, tt.chief, tt.w, tt.h)
-			m, _ = m.openChief()
-			golden(t, tt.name, send(t, m, tea.WindowSizeMsg{Width: tt.w, Height: tt.h}))
-		})
-	}
-}
-
-// The chief view's lifecycle frames at each size: a reload waiting (onto a
-// new build and newer Claude) for its turn to end, plus the last reload;
+// The desk's page with its life, at each size: a reload waiting (onto a
+// new build and newer Claude) for its turn to end, its last having gone well;
 // then a desk with no recorded start, a failed last reload and a waiting
 // new desk.
 func TestChiefLifecycleGolden(t *testing.T) {
@@ -593,7 +626,7 @@ func TestChiefLifecycleGolden(t *testing.T) {
 			m, _, _ := chiefModel(t, tt.chief, tt.w, tt.h)
 			m.status.Daemon.Version = "v0.9.0"
 			m, _ = m.openChief()
-			golden(t, tt.name, send(t, m, tea.WindowSizeMsg{Width: tt.w, Height: tt.h}))
+			golden(t, tt.name, deskOpen(t, m))
 		})
 	}
 }
@@ -625,8 +658,7 @@ func footWords(m Model) string {
 	return strings.Join(strings.Fields(ansi.Strip(m.appBar()[1])), " ")
 }
 
-// news is topWords(m) minus the logo's top and any counts: the chief's
-// pause and word.
+// news is topWords(m) minus the logo's top and any counts: the chief's word.
 func news(m Model) string {
 	words := strings.TrimPrefix(topWords(m), logoRows[0])
 	if m.open.id != "" || m.chiefOpen || m.hostView.open || m.archived.open {
@@ -648,7 +680,7 @@ func ruleWords(m Model) string {
 
 // boardRule is the rule's words on the board in full: every top-level view's
 // name after its key, the board's lit.
-const boardRule = "1 board 2 agents 3 hosts 4 chief 5 memory 6 search"
+const boardRule = "1 board 2 agents 3 hosts 4 chief 5 memory 6 search 7 library"
 
 // narrowRule is the rule's words on the board in full, w wide: the views
 // after their keys; under 63 cells, where they don't fit, their names
@@ -658,7 +690,7 @@ func narrowRule(w int) string {
 	case w < 51:
 		return "board"
 	case w < 63:
-		return "board agents hosts chief memory search"
+		return "board agents hosts chief memory search library"
 	}
 	return boardRule
 }
@@ -703,227 +735,6 @@ func TestChiefWaitsInTheNeedsColor(t *testing.T) {
 			if cell == nil || cell.Content != "c" || !sameColor(cell.Style.Fg, s.pal.needs) || cell.Style.Attrs&uv.AttrBold == 0 {
 				t.Errorf("the words' cell %+v, want c, bold in the needs-you color", cell)
 			}
-		})
-	}
-}
-
-// someErrands are the errands as GET /v1/chief/errands serves them: one
-// done, one that left one of your fields, one failed, one tripwire-started
-// and running; a stuck agent; paused at 83% of 5h.
-func someErrands() model.Errands {
-	at := func(ago time.Duration) time.Time { return testNow.Add(-ago) }
-	return model.Errands{
-		Today:  model.ErrandsDay{Count: 12, Cap: 150, TokensIn: 104_000, TokensOut: 9_100, TokensCached: 610_000, CostUSD: 0.42},
-		Paused: "5h at 83%",
-		Stuck:  []model.Stuck{{Agent: "a-000000000002", Title: "token refresh, safely", Why: "TestRefresh failed 4 times the same way", At: at(3 * time.Minute)}},
-		Errands: []model.Errand{
-			{ID: "e-000000000004", Agent: "a-000000000002", Title: "token refresh, safely", Why: model.ErrandTripwire, Tripwire: model.TripRepeatedFailure,
-				State: model.ErrandRunning, TokensIn: 0, StartedAt: at(20 * time.Second)},
-			{ID: "e-000000000003", Agent: "a-000000000001", Title: "parser: trailing commas", Why: model.ErrandAfterTurn, State: model.ErrandDone,
-				TokensIn: 9_100, TokensOut: 640, Wrote: []string{"stands", "next_step", "health"}, Verdict: model.VerdictFine,
-				StartedAt: at(6 * time.Minute), EndedAt: at(6*time.Minute - 14*time.Second)},
-			{ID: "e-000000000002", Agent: "a-000000000003", Title: "migrate the docs site", Why: model.ErrandOpened, State: model.ErrandDone,
-				TokensIn: 8_400, TokensOut: 510, Wrote: []string{"health"}, Yours: []string{"stands"}, Verdict: model.VerdictWatch,
-				StartedAt: at(25 * time.Minute), EndedAt: at(25*time.Minute - 11*time.Second)},
-			{ID: "e-000000000001", Agent: "a-000000000001", Title: "parser: trailing commas", Why: model.ErrandAfterTurn, State: model.ErrandFailed,
-				TokensIn: 30_000, TokensOut: 900, Turns: 3, Detail: "its turns ran out before it answered",
-				StartedAt: at(48 * time.Minute), EndedAt: at(47 * time.Minute)},
-		},
-	}
-}
-
-// pausedChief is c with its errands paused at 83% of 5h.
-func pausedChief(c model.Chief) model.Chief {
-	c.Paused = "5h at 83%"
-	return c
-}
-
-// pausedModel is chiefModel with errands paused at 83% of 5h, matching the
-// account usage on the second line.
-func pausedModel(t *testing.T, c model.Chief, w, h int) (Model, *fakeAPI) {
-	t.Helper()
-	m, api, _ := chiefModel(t, pausedChief(c), w, h)
-	api.f.Usage.Accounts[0].Limits[0].Windows[0].UsedPercent = new(83.0)
-	return send(t, m, dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &api.chief, at: testNow}), api
-}
-
-// The app bar never says the errands are paused, on any screen or at any
-// width: the chief's view says it, under its errands (TestChiefErrands). The
-// chief's word still shortens when narrow, and the second line is the
-// logo's foot and usage alone.
-func TestChiefPauseNotAtTheTop(t *testing.T) {
-	waiting, read := deskAgent(false), deskAgent(true)
-	for _, tt := range []struct {
-		name   string
-		chief  model.Chief
-		w      int
-		counts bool
-		want   string
-	}{
-		{"alone", chiefOf(&read, true), 200, true, ""},
-		{"alone, 60 wide", chiefOf(&read, true), 60, true, ""},
-		{"with the chief's word", chiefOf(&waiting, true), 200, true, "chief replied"},
-		{"with the chief's word, 60 wide", chiefOf(&waiting, true), 60, true, "chief replied"},
-		{"narrower: the word shortens", chiefOf(&waiting, true), 40, true, "chief"},
-		{"the board, 80 wide", chiefOf(&waiting, true), 80, false, "chief replied"},
-		{"the board, 40 wide", chiefOf(&waiting, true), 40, false, "chief replied"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			m, _ := pausedModel(t, tt.chief, tt.w, 24)
-			if tt.counts {
-				m = inArchived(m)
-			}
-			if n := news(m); n != tt.want {
-				t.Errorf("the top line %q, want %q at its right", topWords(m), tt.want)
-			}
-			if top := topWords(m); strings.Contains(top, "paused") {
-				t.Errorf("the top line %q says the errands are paused", top)
-			}
-			if tt.counts && !strings.HasSuffix(topWords(m), "◆ 5 ● 3 ◌ 2 ‖ 2") {
-				t.Errorf("the top line %q, want it to end in the counts", topWords(m))
-			}
-			if foot := footWords(m); !strings.HasPrefix(foot, logoRows[1]+" claude 5h ") || strings.Contains(foot, "chief") || strings.Contains(foot, "paused") {
-				t.Errorf("the second line %q, want the logo's foot and the usage alone", foot)
-			}
-			for i, row := range m.appBar() {
-				if w := lipgloss.Width(row); w != tt.w {
-					t.Errorf("line %d is %d cells, want %d", i+1, w, tt.w)
-				}
-			}
-		})
-	}
-	m, _, _ := chiefModel(t, pausedChief(chiefOf(&read, true)), 120, 32)
-	if top := topWords(m); strings.Contains(top, "paused") {
-		t.Errorf("in the chief's view, the top line says %q", top)
-	}
-}
-
-// The board's frames with errands paused: nothing about it at the top, at
-// 120 cells or 60.
-func TestChiefPausedGolden(t *testing.T) {
-	desk := deskAgent(false)
-	for _, size := range [][2]int{{60, 24}, {120, 32}} {
-		name := fmt.Sprintf("chief_paused_%dx%d", size[0], size[1])
-		t.Run(name, func(t *testing.T) {
-			m, _ := pausedModel(t, chiefOf(&desk, true), size[0], size[1])
-			golden(t, name, m)
-		})
-	}
-}
-
-// errandsModel is the chief view at w×h with errands e fetched.
-func errandsModel(t *testing.T, e model.Errands, w, h int) (Model, *fakeAPI) {
-	t.Helper()
-	desk := deskAgent(true)
-	m, api := pausedModel(t, chiefOf(&desk, true), w, h)
-	api.errands = e
-	m, _ = m.openChief()
-	return send(t, m, dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &api.chief, errands: &errandsMsg{errands: e}, at: testNow}), api
-}
-
-// The chief view lists errands newest first, with the day's count and
-// spend, the pause and stuck agents; ↓ and ↑ move, Enter opens the selected
-// errand's agent, and Esc there returns to the chief view.
-func TestChiefErrands(t *testing.T) {
-	m, _ := errandsModel(t, someErrands(), 120, 32)
-	body := ansi.Strip(m.chiefBody(116, 26))
-	for _, want := range []string{
-		"ERRANDS  12 of 150 today · 104.0k in · 9.1k out · 610.0k cached · $0.42",
-		"paused: 5h at 83%",
-		"stuck token refresh, safely  TestRefresh failed 4 times the same way · 3m ago",
-		"tripwire: same failure", "running",
-		"wrote where it stands, next step, how it",
-		"wrote how it's going; left 1 of yours",
-		"failed: its turns ran out before it answered",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the chief's view lacks %q:\n%s", want, body)
-		}
-	}
-	if bar := ansi.Strip(m.statusBar()); !strings.Contains(bar, "⏎  its agent") {
-		t.Errorf("the status bar %q lacks ⏎ its agent", bar)
-	}
-	m = press(t, m, "j", "j", "k")
-	if e, ok := m.errandSelected(); !ok || e.ID != "e-000000000003" {
-		t.Fatalf("selected %+v, want the second errand", e)
-	}
-	m = press(t, m, "G")
-	if e, _ := m.errandSelected(); e.ID != "e-000000000001" {
-		t.Errorf("G selected %s, want the last", e.ID)
-	}
-	m = press(t, m, "g", "j", "enter")
-	if m.open.id != "a-000000000001" || m.open.tab != tabOverview {
-		t.Fatalf("Enter opened %q on %v, want the errand's agent's view", m.open.id, m.open.tab)
-	}
-	m = press(t, m, "esc")
-	if m.open.id != "" || !m.chiefOpen {
-		t.Errorf("Esc from its agent: open %q, chief's view %v", m.open.id, m.chiefOpen)
-	}
-	empty, _ := errandsModel(t, model.Errands{Today: model.ErrandsDay{Cap: 150}}, 120, 32)
-	if body := ansi.Strip(empty.chiefBody(116, 26)); !strings.Contains(body, "none yet: an agent's card is kept after its turn ends") {
-		t.Errorf("no errands:\n%s", body)
-	}
-	if empty = press(t, empty, "enter"); empty.open.id != "" {
-		t.Errorf("Enter with no errand opened %q", empty.open.id)
-	}
-}
-
-// A refusal's reason can be read to its end, on as many lines as it takes, in the
-// pause it brings and after it.
-func TestChiefErrandsRefused(t *testing.T) {
-	const why = "codex is set to another provider than OpenAI (model_provider in its config.toml), and attn runs errands on a ChatGPT plan alone"
-	for _, tt := range []struct{ paused, want string }{
-		{why + "; attn tries again at 15:04", "paused: " + why + "; attn tries again at 15:04; they run again once it lifts"},
-		{"", "the last one was refused: " + why + "; the next one due tries again"},
-	} {
-		m, _ := errandsModel(t, model.Errands{Paused: tt.paused, Refused: why, Today: model.ErrandsDay{Cap: 150}}, 80, 24)
-		head := m.errandsHead(60)
-		if got := strings.Join(strings.Fields(ansi.Strip(strings.Join(head[1:], " "))), " "); got != tt.want {
-			t.Errorf("the head says %q, want %q", got, tt.want)
-		}
-		for _, line := range head {
-			if w := lipgloss.Width(line); w > 60 {
-				t.Errorf("a line of %d cells: %q", w, ansi.Strip(line))
-			}
-		}
-	}
-}
-
-// With the errands on Codex, and on at all, the view says who gets what they read.
-func TestChiefErrandsGoTo(t *testing.T) {
-	const words = "on Codex: what they read, Claude agents' text included, goes to OpenAI"
-	for _, tt := range []struct {
-		harness, off string
-		says         bool
-	}{{"codex", "", true}, {"codex", "chief: errands: turns them on", false}, {"claude", "", false}} {
-		c := chiefOf(nil, false)
-		c.Harness = tt.harness
-		m, api, _ := chiefModel(t, c, 80, 24)
-		e := model.Errands{Off: tt.off, Paused: "5h at 83%", Today: model.ErrandsDay{Cap: 150}}
-		api.errands = e
-		m, _ = m.openChief()
-		m = send(t, m, dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &api.chief, errands: &errandsMsg{errands: e}, at: testNow})
-		if body := ansi.Strip(m.chiefBody(76, 20)); strings.Contains(body, words) != tt.says {
-			t.Errorf("on %s, off %q: says who gets it is not %v:\n%s", tt.harness, tt.off, tt.says, body)
-		}
-	}
-}
-
-// Errands of a harness that names no cost aren't shown as costing nothing.
-func TestErrandsWithNoCostNamed(t *testing.T) {
-	m, _ := errandsModel(t, model.Errands{Today: model.ErrandsDay{Count: 3, Cap: 150, TokensIn: 12_000, TokensOut: 900}}, 120, 32)
-	if head := ansi.Strip(m.errandsHead(116)[0]); !strings.HasSuffix(head, "3 of 150 today · 12.0k in · 900 out · 0 cached") {
-		t.Errorf("the head: %q", head)
-	}
-}
-
-// The chief view's golden frames with errands.
-func TestChiefErrandsGolden(t *testing.T) {
-	for _, size := range [][2]int{{80, 24}, {120, 32}} {
-		name := fmt.Sprintf("chief_view_errands_%dx%d", size[0], size[1])
-		t.Run(name, func(t *testing.T) {
-			m, _ := errandsModel(t, someErrands(), size[0], size[1])
-			golden(t, name, m)
 		})
 	}
 }

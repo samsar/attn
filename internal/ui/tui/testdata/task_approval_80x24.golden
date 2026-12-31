@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── chief › task  rotate the deploy keys ────────────────────────────────────── 
+                                                                        ?  keys 
+
+  you asked   “rotate the deploy keys, then bump protos                 1h ago  
+              everywhere”                                                       
+  state       ◆ needs you · approval · 11m                                      
+                                                                                
+  approve   ▌ Bash: gh secret set DEPLOY_KEY                                    
+            ▌ ⏎ goes to it, to answer there                                     
+                                                                                
+  done when ▌ the tests pass ten times in a row and the change is               
+            ▌ in review                                                         
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────╮ 
+ │ folder    /Users/test/src/importer   harness   Claude Code 2.1.304         │ 
+ │ started   1h ago                     model     opus-5-5                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+ ────────────────────────────────────────────────────────────────────────────── 
+  ⏎  open here   X  drop   esc  chief ←                            z  show less 

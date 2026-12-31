@@ -68,7 +68,6 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 	s.noteAnswers(snap, now)
 	b.samples = s.samples
 	s.hostPositions(b, snap.Hosts, now)
-	s.lookAtPrompts(snap, b)
 	if err := s.commitMerging(b, now); err != nil {
 		shown := s.withActivity(next)
 		s.updateSeen(&s.observed, shown)
@@ -87,7 +86,13 @@ func (s *State) Apply(snap node.Snapshot, now time.Time) bool {
 		s.forgetHeard(next)
 	}
 	changed := s.replace(next, usageChanged, now)
+	s.heardPrompts(snap, now)
+	s.movedOn(now)
 	if s.confirm(snap, now) {
+		s.settle(true, now)
+		changed = true
+	}
+	if s.heardDesk(now) {
 		s.settle(true, now)
 		changed = true
 	}
@@ -164,6 +169,7 @@ func (s *State) commitMerging(b *batch, now time.Time) error {
 		s.log.Info("merged agent", "from", m.from, "into", m.into, "run", m.run)
 		s.moveReplies(m.from, m.into)
 		s.moveProposals(m.from, m.into)
+		s.moveTasks(m.from, m.into)
 		s.moveHosted(m.from, m.into)
 		s.moveRestarts(m.from, m.into)
 		s.mergeMoves(m.from, m.into)
@@ -264,7 +270,7 @@ func (s *State) withActivity(next map[string]agent) map[string]agent {
 		a.context, a.model, a.spent, a.spends, a.version = n.context, n.model, n.spent, n.spends, n.version
 		a.activity, a.because, a.background, a.work, a.shellLeft, a.detail = n.activity, n.because, n.background, n.work, n.shellLeft, n.detail
 		a.unsure = n.unsure
-		a.since, a.known, a.turn, a.unshown, a.pending, a.startedBy, a.started = n.since, n.known, n.turn, n.unshown, n.pending, n.startedBy, n.started
+		a.since, a.sighted, a.known, a.turn, a.unshown, a.pending, a.startedBy, a.started = n.since, n.sighted, n.known, n.turn, n.unshown, n.pending, n.startedBy, n.started
 		a.lastLive, a.machine, a.machineSince = n.lastLive, n.machine, n.machineSince
 		out[id] = a
 	}
@@ -332,13 +338,9 @@ func (s *State) observe(snap node.Snapshot, only string, now time.Time) (map[str
 		}
 		// An ended run leaves the board and the state unless you hold its agent
 		// (then it stays in its column, marked ended), it is due, or attn is
-		// resuming it; leaving, it drops its health line.
+		// resuming it.
 		if s.follows(a) {
 			next[id] = a
-			continue
-		}
-		if _, err := s.clearHealth(b, a.rec, now); err != nil {
-			return nil, nil, err
 		}
 	}
 	if err := s.leftInPane(b, next, now); err != nil {
@@ -591,6 +593,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 	if hint := stamp(r.ChangedAt); !hint.After(now) {
 		a.changed = hint
 	}
+	a.sighted = !seen && a.changed.IsZero() || seen && was.sighted && a.since.Equal(was.since)
 
 	newRun := prev.run != r.Key
 	// Of a run that goes on, a look that can't tell what it does may not name its
@@ -701,7 +704,7 @@ func (s *State) observeRun(b *batch, found resolution, r node.Run, now time.Time
 		}
 	}
 	if !isNew && s.wentOn(a) {
-		rec, err := s.clearChiefsNeeds(b, a.rec, now)
+		rec, err := s.clearNeeds(b, a.rec, a.since, now)
 		if err != nil {
 			return agent{}, err
 		}

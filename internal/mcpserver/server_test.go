@@ -45,6 +45,8 @@ type fakeReader struct {
 	status   model.Status
 	cards    map[string]model.Card
 	changes  model.Changes
+	// wrote is each write of an agent's own card.
+	wrote []string
 	// stats holds each stats answer by name, and sql the answer to every
 	// statement.
 	stats map[string]any
@@ -263,10 +265,6 @@ func fixture() *fakeReader {
 				Stands:    model.Field[string]{Value: "the fix is pushed, \x1b[31mwaiting\x1b[0m on the soak test", Written: model.Written{By: model.AuthorChief, At: now.Add(-10 * time.Minute), Version: 4, Changed: true}},
 				Decisions: model.Field[[]string]{Value: []string{"refresh under a lock, not a queue"}, Written: model.Written{By: model.AuthorChief, At: now.Add(-2 * time.Hour), Version: 3, Changed: true}},
 				Links:     model.Field[[]model.Link]{Value: []model.Link{{URL: "https://github.com/test/api/pull/12", Label: "the PR"}}, Written: model.Written{By: model.AuthorYou, At: now.Add(-5 * time.Hour), Version: 2}},
-				Health: model.Field[model.HealthLine]{
-					Value:   model.HealthLine{Verdict: model.VerdictWatch, Why: "the soak test \x1b[31mkeeps\x1b[0m timing out"},
-					Written: model.Written{By: model.AuthorChief, At: now.Add(-10 * time.Minute), Version: 4, Changed: true},
-				},
 			},
 			done.ID: {
 				Agent: done.ID, Version: 1, Seen: 1,
@@ -638,7 +636,7 @@ func TestAgentWorkInTime(t *testing.T) {
 				d.Transcript = tt.of
 				r.agents[id] = d
 				r.work = model.Work{Agent: id, SessionID: d.Agent.SessionID, Missing: true}
-				cat := newCatalog(t, waitingDaemon{r, tt.each}, chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}})
+				cat := newCatalog(t, waitingDaemon{r, tt.each}, chiefOf{fixture(), &fakeMemory{}, &fakeProposals{}, &fakeTasks{}})
 				start := time.Now()
 				got := textOfResult(t, callOf(t, cat, "", "agent_work", `{"id":"`+id+`"}`))
 				if took := time.Since(start); got != tt.want || took >= 5*time.Second {
@@ -932,4 +930,11 @@ func golden(t *testing.T, name, got string) {
 	if got != string(want) {
 		t.Errorf("output differs from %s (run with -update if intended):\n got:\n%s\nwant:\n%s", path, got, want)
 	}
+}
+
+// WriteOwnCard keeps the write, one line of which stays the person's.
+func (f *fakeReader) WriteOwnCard(_ context.Context, p model.OwnCardPatch) (model.OwnCard, error) {
+	b, err := json.Marshal(p)
+	f.wrote = append(f.wrote, string(b))
+	return model.OwnCard{Card: model.Card{Version: 4}, Yours: []string{"needs"}}, err
 }

@@ -377,6 +377,8 @@ func (s *State) whyFailed(id string, err error) string {
 		return fmt.Sprintf(whyHeld, word)
 	case errors.Is(err, node.ErrAttached):
 		return whyAttached
+	case errors.Is(err, node.ErrTyped):
+		return firstLine(err.Error())
 	case errors.Is(err, node.ErrNotReady) && model.HarnessFactsOf(rec.Harness).Guarded:
 		return fmt.Sprintf(whyNotAtEase, word)
 	case errors.Is(err, node.ErrNotReady):
@@ -416,6 +418,23 @@ func (s *State) writeReply(b *batch, op store.Operation, source store.Source, no
 		return err
 	}
 	p := replyPayload{Operation: op.ID, Command: op.Command, Detail: op.Detail, Save: strings.HasPrefix(op.Key, saveKeyPrefix)}
+	switch {
+	case strings.HasPrefix(op.Key, wakeKeyPrefix):
+		p.Of = replyWake
+		if op.State.Final() {
+			if err := s.wakeEnded(b, op, now); err != nil {
+				return err
+			}
+		}
+	case strings.HasPrefix(op.Key, messageKeyPrefix):
+		p.Of = replyMessage
+		if op.State.Final() && op.State != model.OperationDelivered {
+			b.unsent = map[string]string{op.ID: op.Detail}
+		}
+	}
+	if p.Of != "" && source == store.SourceYou {
+		source = replySource[p.Of]
+	}
 	if err := b.event(rec, now, source, replyEvents[op.State], p); err != nil {
 		return err
 	}
@@ -428,6 +447,15 @@ func (s *State) writeReply(b *batch, op store.Operation, source store.Source, no
 	}
 	return nil
 }
+
+// Who a reply is from, where it isn't you: attn's line for the desk, or the
+// chief's message to an agent of its.
+const (
+	replyWake    = "wake"
+	replyMessage = "message"
+)
+
+var replySource = map[string]store.Source{replyWake: store.SourceAttn, replyMessage: store.SourceChief}
 
 // replyEvents maps each reply state to the event written on reaching it.
 var replyEvents = map[model.OperationState]string{
@@ -670,6 +698,12 @@ func (s *State) recoverReplies(open []store.Operation, now time.Time) error {
 		case op.State == model.OperationSent:
 			s.replies[op.ID] = op
 			continue
+		case strings.HasPrefix(op.Key, wakeKeyPrefix):
+			// The desk's hooks say whether it took it: told twice, or not at all,
+			// is worse than told a little late.
+			op.State, op.Deadline = model.OperationSent, now.Add(ReplyWait)
+			s.replies[op.ID] = op
+			continue
 		}
 		endReply(&op, model.OperationUnconfirmed, whyRestarted, now)
 		s.logOutcome(op)
@@ -809,10 +843,12 @@ func turnOf(a agent) string {
 }
 
 // replyPayload is a reply event's payload: its operation, whether it is a
-// command or a restart's save prompt, and why it ended so; never its text.
+// command, a restart's save prompt or not yours, and why it ended so; never its
+// text.
 type replyPayload struct {
 	Operation string `json:"operation"`
 	Command   bool   `json:"command,omitempty"`
 	Save      bool   `json:"save,omitempty"`
+	Of        string `json:"of,omitempty"` // replyWake or replyMessage
 	Detail    string `json:"detail,omitempty"`
 }

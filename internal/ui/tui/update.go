@@ -38,6 +38,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.said.reading() {
 			m.placeTranscript(&m.said.read)
 		}
+		if m.library.reading() {
+			m.library.read.scroll = min(m.library.read.scroll, m.maxItemScroll())
+		}
 		if m.archived.open {
 			m.followArchived()
 		}
@@ -75,7 +78,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.ProgramStatusSupportMsg:
 		m.termShowsStatus = true
 	case tickMsg:
-		m.now = time.Time(msg)
+		m.keepingCard(func() { m.now = time.Time(msg) })
 		m.expireToasts()
 		return m, m.nextTick()
 	case dataMsg:
@@ -92,6 +95,16 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onSaid(msg)
 	case saidDueMsg:
 		return m.onSaidDue()
+	case libraryMsg:
+		return m.onLibrary(msg)
+	case libraryDueMsg:
+		return m.onLibraryDue()
+	case editedMsg:
+		return m.onEdited(msg)
+	case itemMadeMsg:
+		return m.onItemMade(msg)
+	case itemRemovedMsg:
+		return m.onItemRemoved(msg)
 	case restartedMsg:
 		return m.onRestarted(msg)
 	case movePreviewMsg:
@@ -108,6 +121,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.lookAtExit(msg.watch)
 	case exitSeenMsg:
 		return m.onExitSeen(msg)
+	case deskReadMsg:
+		return m, m.onDeskRead(msg)
+	case deskDueMsg:
+		return m, m.onDeskDue(msg)
+	case cardsReadMsg:
+		m.deck.fresh = false
+		return m, nil
+	case lineAnsweredMsg:
+		return m.onLineAnswered(msg)
+	case taskOffedMsg:
+		return m.onTaskOffed(msg)
 	case proposalAnsweredMsg:
 		return m.onProposalAnswered(msg)
 	case actedMsg:
@@ -201,6 +225,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onWork(msg)
 	case workDueMsg:
 		return m, m.onWorkDue(msg)
+	case leftMsg:
+		if m.left != nil && m.left.gen == msg.gen {
+			m.left = nil
+		}
 	case tea.MouseClickMsg:
 		return m.onClick(msg.Mouse())
 	case tea.MouseWheelMsg:
@@ -243,6 +271,8 @@ func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 		return m.onHostFormPaste(text)
 	case m.keyForm != nil:
 		return m.onKeyFormPaste(text)
+	case m.newItem != nil:
+		return m.onNewItemPaste(text)
 	case m.editor != nil:
 		e := *m.editor
 		e.paste(text)
@@ -262,6 +292,12 @@ func (m Model) onPaste(text string) (tea.Model, tea.Cmd) {
 		if m.said.search.typing && m.said.search.paste(text) {
 			m.said.list = tableState{}
 			return m, m.findSaid()
+		}
+	case m.onCards():
+		m.pasteReply(text)
+	case m.library.open:
+		if m.library.search.typing && m.library.search.paste(text) {
+			return m.findInLibrary()
 		}
 	case m.archived.open:
 		if m.archived.search.typing && m.archived.search.paste(text) {
@@ -295,15 +331,20 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 		}
 		m.oldBuild = msg.oldBuild
 		memMoved := false
-		if msg.chief != nil {
-			was := m.chief.Memory
-			m.chief = cleanChief(*msg.chief)
-			memMoved = memoryMoved(was, m.chief.Memory)
+		m.keepingCard(func() {
+			if msg.chief != nil {
+				was := m.chief.Memory
+				m.takeChief(*msg.chief)
+				memMoved = memoryMoved(was, m.chief.Memory)
+			}
+			m.takeProposals(msg.proposals)
+			m.takeTasks(msg.tasks)
+		})
+		if m.deck.opened && msg.tasks != nil && m.chiefOpen {
+			m.openedCards()
+			m.deck.opened = false
 		}
-		if msg.errands != nil {
-			m.onErrands(*msg.errands)
-		}
-		m.takeProposals(msg.proposals)
+		m.takeTask(msg.task)
 		switch {
 		case msg.hosts != nil:
 			m.takeHosts(msg.hosts, msg.kept)
@@ -322,11 +363,17 @@ func (m Model) onData(msg dataMsg) (tea.Model, tea.Cmd) {
 			cmd = tea.Batch(cmd, m.onCard(*msg.card))
 		}
 		cmd = tea.Batch(cmd, m.refreshTab(), mouse)
+		if m.deskMoved() {
+			cmd = tea.Batch(cmd, m.readDesk())
+		}
 		if m.mem.open && memMoved {
 			cmd = tea.Batch(cmd, m.fetchMemory(len(m.mem.notes)))
 		}
 		if m.said.open && m.said.err != "" {
 			cmd = tea.Batch(cmd, m.findSaid())
+		}
+		if m.library.open && m.library.err != "" {
+			cmd = tea.Batch(cmd, m.readLibrary())
 		}
 		m.followPickUp()
 		m.refreshPalette()
@@ -413,6 +460,14 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onKeyFormKey(msg)
 	case m.destroying != nil:
 		return m.onDestroyKey(msg)
+	case m.newItem != nil:
+		return m.onNewItemKey(msg)
+	case m.removing != nil:
+		return m.onRemovingKey(msg)
+	case m.callingOff != nil:
+		return m.onCallingOffKey(msg)
+	case m.resuming != nil:
+		return m.onResumingKey(msg)
 	case m.form != nil:
 		return m.onFormKey(msg)
 	case m.moving != nil:
@@ -431,6 +486,8 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onHostsKey(msg)
 	case m.said.open:
 		return m.onSaidKey(msg)
+	case m.library.open:
+		return m.onLibraryKey(msg)
 	case m.archived.open:
 		return m.onArchivedKey(msg)
 	case m.search.typing:
@@ -440,7 +497,16 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if k == keys.Esc && m.search.on() {
 		return m, m.clearBoardSearch()
 	}
-	switch name := m.keys.in(model.KeyViewBoard, k); name {
+	name := m.keys.in(model.KeyViewBoard, k)
+	switch {
+	case !m.paused():
+		if m.left != nil && m.left.gen > 0 {
+			m.left = nil // seen
+		}
+	case m.actsOnSelected(name):
+		return m.ignore(keys.Cap(k))
+	}
+	switch name {
 	case keys.Quit:
 		return m.quit()
 	case keys.Setup:
@@ -482,9 +548,10 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // onSharedKey handles the bindings shared by the board and views: Enter, a
 // tab, a split, a new agent, a new host, pausing, resuming and destroying
-// one, the chief's desk, switching views,
-// the keys, the palette, the zen view, and the agent's actions; resume also
-// shows the pick-up panel for an agent the daemon can't bring back.
+// one, the chief's desk, switching views, a new item of the library, editing
+// and removing one, the keys, the palette, the zen view, and the agent's
+// actions; resume also shows the pick-up panel for an agent the daemon can't
+// bring back.
 func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 	switch name {
 	case "":
@@ -499,6 +566,14 @@ func (m Model) onSharedKey(name string) (tea.Model, tea.Cmd) {
 		return m.openMemory()
 	case keys.ViewSearch:
 		return m.openSearch()
+	case keys.ViewLibrary:
+		return m.openLibrary()
+	case keys.NewItem:
+		return m.askNewItem()
+	case keys.EditItem:
+		return m.editSelected()
+	case keys.RemoveItem:
+		return m.askRemoveItem()
 	case keys.ViewHosts:
 		return m.openHosts()
 	case keys.GoToTab:

@@ -1,0 +1,18 @@
+ library                     ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ library (8) ──────────────────────────────╮ 
+╭─ New in the library ─────────────────────────╮
+│                                              │
+│  › kind   rule   workflow   note             │
+│    name   its file's name                    │
+│                                              │
+│  What holds for every agent, on every task.  │
+│                                              │
+│                                              │
+├──────────────────────────────────────────────┤
+│   enter  add it    ←→  change   esc  cancel  │
+╰──────────────────────────────────────────────╯
+ ├────────────────────────────────────────────┤ 
+ │ about  Prefer none. A comment says why,…   │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  read →   e  edit   n  new   esc  board ←   

@@ -21,4 +21,4 @@
    ⏺ Bash(git status --short)                                                   
      ⎿   M parser.go                                                            
  ────────────────────────────────────────────────────────────────────────────── 
-  n N  next · previous match   esc  search ←   /  edit        ctrl+z  show less 
+  n N  next · previous match   esc  search ←   /  edit             z  show less 

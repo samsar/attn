@@ -485,7 +485,7 @@ func TestSearchAtTheBottom(t *testing.T) {
 				}
 				got := statusWords(m)
 				switch {
-				case zen && got != "ctrl+z show more":
+				case zen && got != "z show more":
 					t.Errorf("%s, kept: the status bar %q, want the zen key alone", name, got)
 				case !zen && !strings.Contains(got, "esc clear"):
 					t.Errorf("%s, kept: the status bar %q, want esc clear", name, got)
@@ -522,14 +522,14 @@ func TestSearchHidesTheMessage(t *testing.T) {
 		m, _ := zenModel(t, cardFixture(t), 120, 24)
 		m = send(t, m, disconnectedMsg{err: "EOF", at: testNow})
 		lost := "⚠ disconnected from the daemon since " + clock(testNow) + " · retrying"
-		if bar := ansi.Strip(m.statusBar()); !strings.HasSuffix(bar, "ctrl+z  show more   "+lost+" ") {
+		if bar := ansi.Strip(m.statusBar()); !strings.HasSuffix(bar, "z  show more   "+lost+" ") {
 			t.Fatalf("disconnected: %q", bar)
 		}
 		m = press(t, m, "/", "r")
-		if bar := ansi.Strip(m.statusBar()); strings.Contains(bar, "disconnected") || strings.Contains(bar, "ctrl+z") || !strings.HasPrefix(bar, " /r") {
+		if bar := ansi.Strip(m.statusBar()); strings.Contains(bar, "disconnected") || strings.Contains(bar, "show more") || !strings.HasPrefix(bar, " /r") {
 			t.Errorf("typing: %q", bar)
 		}
-		if bar := ansi.Strip(press(t, m, end).statusBar()); !strings.HasSuffix(bar, "ctrl+z  show more   "+lost+" ") {
+		if bar := ansi.Strip(press(t, m, end).statusBar()); !strings.HasSuffix(bar, "z  show more   "+lost+" ") {
 			t.Errorf("after %s: %q", end, bar)
 		}
 	}

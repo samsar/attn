@@ -135,11 +135,12 @@ func (m Model) agentsTable(rows []model.Agent, host bool) table[model.Agent] {
 	faint := st.faint
 	hostOf := func(a model.Agent) string { return cmp.Or(a.Host, model.HostLocal) }
 	cols := []column[model.Agent]{
-		{header: "TITLE", width: flexFrom(minAgentText), zen: true, name: true, cell: func(a model.Agent) string { return text.Render(a.Title) },
-			by: keys.SortTitle, sort: func(a, b model.Agent) int { return foldCompare(a.Title, b.Title) }},
-		{header: "STATE", width: fitUpTo(0), zen: true, cell: func(a model.Agent) string {
+		{header: "TITLE", width: flexFrom(minAgentText), zen: true, name: true, slim: slimText, cell: func(a model.Agent) string { return m.titleText(a, text, lipgloss.Width(a.Title)+2) },
+			within: func(a model.Agent, w int) string { return m.titleText(a, text, w) },
+			by:     keys.SortTitle, sort: func(a, b model.Agent) int { return foldCompare(a.Title, b.Title) }},
+		{header: "STATE", width: fitUpTo(0), zen: true, slim: slimLead, cell: func(a model.Agent) string {
 			return m.statusStyle(a.Display.Token).Render(a.Display.Glyph + " " + a.Display.Label)
-		}},
+		}, brief: m.stateGlyph},
 	}
 	if host {
 		cols = append(cols, column[model.Agent]{header: "HOST", width: fitUpTo(maxAgentHostWidth), zen: true, drop: 4, cell: func(a model.Agent) string {
@@ -149,7 +150,7 @@ func (m Model) agentsTable(rows []model.Agent, host bool) table[model.Agent] {
 	cols = append(cols,
 		column[model.Agent]{header: "FOLDER", width: fitUpTo(maxFolderWidth), drop: 5, cell: func(a model.Agent) string { return subtle.Render(a.Folder) },
 			by: keys.SortFolder, sort: func(a, b model.Agent) int { return foldCompare(a.Folder, b.Folder) }},
-		column[model.Agent]{header: "NOW", width: flexFrom(minAgentText), zen: true, cell: m.detailText},
+		column[model.Agent]{header: "NOW", width: flexFrom(minAgentText), zen: true, most: 2, cell: m.detailText},
 		column[model.Agent]{header: "HARNESS", width: fitUpTo(maxHarnessWidth), drop: 2, cell: func(a model.Agent) string { return subtle.Render(a.Harness) }},
 		column[model.Agent]{header: "MODEL", width: fitUpTo(maxModelWidth), drop: 3, cell: func(a model.Agent) string {
 			if a.Model == "" {
@@ -164,7 +165,7 @@ func (m Model) agentsTable(rows []model.Agent, host bool) table[model.Agent] {
 			return m.contextText(a.Context, meterForm{})
 		}, by: keys.SortContext, down: true, sort: func(a, b model.Agent) int { return cmp.Compare(a.Context.UsedPercent, b.Context.UsedPercent) },
 			unknown: func(a model.Agent) bool { return !showsContext(a) || a.Context == nil }},
-		column[model.Agent]{header: "SINCE", width: fitUpTo(0), right: true, zen: true, cell: func(a model.Agent) string {
+		column[model.Agent]{header: "SINCE", width: fitUpTo(0), right: true, zen: true, slim: slimEnd, cell: func(a model.Agent) string {
 			return subtle.Render(model.FormatSince(m.now.Sub(a.Since)))
 		}, by: keys.SortSince, down: true, sort: func(a, b model.Agent) int { return b.Since.Compare(a.Since) },
 			unknown: func(a model.Agent) bool { return a.Since.IsZero() }},
@@ -177,12 +178,17 @@ func (m Model) agentsTable(rows []model.Agent, host bool) table[model.Agent] {
 			unknown: func(a model.Agent) bool { return a.CreatedAt.IsZero() }},
 	)
 	return table[model.Agent]{
-		title: viewAgents, cols: cols, rows: rows, zen: m.zen(), pal: m.pal,
+		title: viewAgents, cols: cols, rows: rows, slim: m.narrow(), zen: m.zen(), pal: m.pal,
 		key: func(a model.Agent) string { return a.ID },
 		text: func(a model.Agent) string {
 			return strings.Join([]string{a.Title, a.SessionTitle, a.Cwd, a.Folder, a.Host}, "\n")
 		},
 	}
+}
+
+// stateGlyph is a's state as its glyph alone.
+func (m Model) stateGlyph(a model.Agent) string {
+	return m.statusStyle(a.Display.Token).Render(a.Display.Glyph)
 }
 
 // foldCompare orders a and b as words, whatever their case, without allocating

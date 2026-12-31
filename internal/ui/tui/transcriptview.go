@@ -42,17 +42,17 @@ func (m Model) transcriptBody(tv transcriptView, w, h int) []string {
 	}
 	switch {
 	case !tv.loaded && tv.err != "":
-		return []string{faint.Render(ansi.Truncate("can't read the transcript: "+tv.err, w, "…"))}
+		return m.tabSays("can't read the transcript: "+tv.err, w)
 	case !tv.loaded:
 		return []string{faint.Render("reading the transcript…")}
 	case tv.missing && tv.agent == "":
-		return []string{faint.Render("nothing to read: its transcript is gone, and attn has no copy")}
+		return m.tabSays("nothing to read: its transcript is gone, and attn has no copy", w)
 	case tv.missing && tv.item != "":
-		return []string{faint.Render("nothing of it to read: attn can't find a transcript or output of it, or " + m.harnessWord(a) + " no longer keeps it")}
+		return m.tabSays("nothing of it to read: attn can't find a transcript or output of it, or "+m.harnessWord(a)+" no longer keeps it", w)
 	case tv.missing && tv.session != "" && tv.session != a.SessionID:
-		return []string{faint.Render(m.harnessWords(a).NoEarlierTranscript())}
+		return m.tabSays(m.harnessWords(a).NoEarlierTranscript(), w)
 	case tv.missing:
-		return []string{faint.Render(m.noTranscript(a, model.NoCopyNow))}
+		return m.tabSays(m.noTranscript(a, model.NoCopyNow), w)
 	}
 	from := m.copyLines(tv, w)
 	if len(tv.records) == 0 {

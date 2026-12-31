@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search  7 library ──────────────────────────────────────────────── 
+                                                                                                                        
+                                                                                                                        
+                   Finished                                                ◆ 2 for you  esc goes back                   
+                  ╭──────────────────────────────────────────────────────────────────────────────────╮                  
+                  │ upgrade the linter                                                        ✓ done │                  
+                  │ merged as #412, with two rules off                                               │                  
+                  │                                                                                  │                  
+                  │ Checked: every repo lints clean on the new version                               │                  
+                  │ Not checked: the two rules that are off                                          │                  
+                  │                                                                                  │                  
+                  │                                                                                  │                  
+                  │                                                                                  │                  
+                  │                                                                                  │                  
+                  │                                                                                  │                  
+                  │                                                                                  │                  
+                  │ You asked: “bring the tools up to date”                                          │                  
+                  │ docs                                                                      2d ago │                  
+                  ╰──────────────────────────────────────────────────────────────────────────────────╯                  
+                                                                                                                        
+                   The work                                                                                             
+                    ○ with chief find the importer's leak                   ━━━━━━━━━━━━ 4 of 5    4m                   
+                    ● running    fix the flaky import test                  ━━━━━━━━━━━━ 2 of 5   38m                   
+                    ◌ waiting    audit the dependencies                                            2h                   
+                    ○ starting   write the changelog                                              20s                   
+                    ○ queued     読み込みを速くする ⚡                                             3m                   
+                    ○ queued     bump protos in 4 repos                                           40m                   
+                                                                                                                        
+                   Finished                                                                                             
+                    · dark mode for the docs  dropped                                              1d                   
+                  ▌ ✓ upgrade the linter  merged as #412, with two rules off                       2d                   
+                    · upgrade the test runner  called off                                          2d                   
+                    ✖ upgrade the formatter  failed: Claude isn't logged in                        2d                   
+                    ✓ tidy the scripts                                                             3d                   
+                                                                                                                        
+                    5 of 5 agents at work: the next task starts as one ends                                             
+                                                                                                                        
+  ⏎  its page →   ~  open the desk   d  desk details →   esc  for you ←   j/k  ↓/↑              ?  keys    z  show less 

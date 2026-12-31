@@ -27,8 +27,52 @@ const (
 // overlaid reports whether an overlay is open over the screen, taking its
 // keys.
 func (m Model) overlaid() bool {
-	return m.setup.panel != nil || m.renews.news != nil || m.command.open || m.form != nil || m.moving != nil || m.editor != nil || m.picker != nil || m.hostForm != nil || m.destroying != nil || m.keyForm != nil || m.pickUp != nil ||
-		m.help.open
+	return m.setup.panel != nil || m.renews.news != nil || m.command.open || m.form != nil || m.moving != nil || m.editor != nil || m.picker != nil || m.hostForm != nil || m.destroying != nil || m.keyForm != nil || m.newItem != nil || m.removing != nil || m.pickUp != nil ||
+		m.callingOff != nil || m.resuming != nil || m.help.open
+}
+
+// popupOpen is the open overlay drawn, or "".
+func (m Model) popupOpen() string {
+	switch {
+	case m.setup.panel != nil:
+		return m.setupBox(*m.setup.panel)
+	case m.renews.news != nil:
+		return m.newsBox()
+	case m.command.open:
+		return m.paletteBox()
+	case m.editor != nil:
+		return m.editorBox(*m.editor)
+	case m.picker != nil:
+		return m.pickerBox(*m.picker)
+	case m.hostForm != nil:
+		return m.hostFormBox(*m.hostForm)
+	case m.destroying != nil:
+		return m.destroyBox(*m.destroying)
+	case m.keyForm != nil:
+		return m.keyFormBox(*m.keyForm)
+	case m.newItem != nil:
+		return m.newItemBox(*m.newItem)
+	case m.removing != nil:
+		return m.removeItemBox(*m.removing)
+	case m.callingOff != nil:
+		return m.callOffBox(*m.callingOff)
+	case m.resuming != nil:
+		return m.resumeBox(*m.resuming)
+	case m.form != nil:
+		return m.formBox(*m.form)
+	case m.moving != nil:
+		return m.moveBox(*m.moving)
+	case m.pickUp != nil:
+		return m.pickUpBox(*m.pickUp)
+	case m.help.open:
+		return m.helpBox()
+	}
+	return ""
+}
+
+// popupCell is the screen cell a popup's top left corner is at.
+func (m Model) popupCell(box string) (x, y int) {
+	return max((m.w-lipgloss.Width(box))/2, 0), m.popTopRow(lipgloss.Height(box))
 }
 
 // compose draws the open overlay over the screen, dimmed behind it unless the
@@ -36,46 +80,35 @@ func (m Model) overlaid() bool {
 // right, newest lowest.
 func (m Model) compose(screen string) string {
 	layers := []*lipgloss.Layer{lipgloss.NewLayer(screen)}
-	var box string
-	switch {
-	case m.setup.panel != nil:
-		box = m.setupBox(*m.setup.panel)
-	case m.renews.news != nil:
-		box = m.newsBox()
-	case m.command.open:
-		box = m.paletteBox()
-	case m.editor != nil:
-		box = m.editorBox(*m.editor)
-	case m.picker != nil:
-		box = m.pickerBox(*m.picker)
-	case m.hostForm != nil:
-		box = m.hostFormBox(*m.hostForm)
-	case m.destroying != nil:
-		box = m.destroyBox(*m.destroying)
-	case m.keyForm != nil:
-		box = m.keyFormBox(*m.keyForm)
-	case m.form != nil:
-		box = m.formBox(*m.form)
-	case m.moving != nil:
-		box = m.moveBox(*m.moving)
-	case m.pickUp != nil:
-		box = m.pickUpBox(*m.pickUp)
-	case m.help.open:
-		box = m.helpBox()
-	}
+	box := m.popupOpen()
 	if _, previewing := m.previewTheme(); box != "" && !previewing {
 		layers[0] = lipgloss.NewLayer(m.dim(screen))
 	}
 	if box != "" {
 		w, h := lipgloss.Width(box), lipgloss.Height(box)
-		x, y := max((m.w-w)/2, 0), m.popTopRow(h)
-		moat := strings.TrimSuffix(strings.Repeat(spaces(w+2*popMoat)+"\n", h), "\n")
-		layers = append(layers, lipgloss.NewLayer(moat).X(max(x-popMoat, 0)).Y(y).Z(1), lipgloss.NewLayer(box).X(x).Y(y).Z(2))
+		x, y := m.popupCell(box)
+		moat := strings.TrimSuffix(strings.Repeat(spaces(w+2*m.moat())+"\n", h), "\n")
+		layers = append(layers, lipgloss.NewLayer(moat).X(max(x-m.moat(), 0)).Y(y).Z(1), lipgloss.NewLayer(box).X(x).Y(y).Z(2))
 	}
+	for _, t := range m.toastBoxes() {
+		layers = append(layers, lipgloss.NewLayer(t.box).X(t.x).Y(t.y).Z(3))
+	}
+	return lipgloss.NewCanvas(m.w, m.h).Compose(lipgloss.NewCompositor(layers...)).Render()
+}
+
+// placedBox is a box and the screen cell of its top left corner.
+type placedBox struct {
+	box  string
+	x, y int
+}
+
+// toastBoxes are the toasts that fit above the status bar, the newest first.
+func (m Model) toastBoxes() []placedBox {
 	y := m.h - 1
-	if m.roomy() {
+	if m.roomy() && !m.slimBands() {
 		y--
 	}
+	var out []placedBox
 	for _, t := range slices.Backward(m.toasts) {
 		// A toast taller than the rows above it is cut to fit rather than dropped:
 		// a fallback's first lines say where the agent is.
@@ -85,9 +118,16 @@ func (m Model) compose(screen string) string {
 		}
 		box := m.toastBox(t, room)
 		y -= lipgloss.Height(box)
-		layers = append(layers, lipgloss.NewLayer(box).X(max(m.w-lipgloss.Width(box)-1, 0)).Y(y).Z(3))
+		out = append(out, placedBox{box: box, x: max(m.w-lipgloss.Width(box)-1, 0), y: y})
 	}
-	return lipgloss.NewCanvas(m.w, m.h).Compose(lipgloss.NewCompositor(layers...)).Render()
+	return out
+}
+
+// onToast reports whether the screen's cell (x, y) is a toast's.
+func (m Model) onToast(x, y int) bool {
+	return slices.ContainsFunc(m.toastBoxes(), func(t placedBox) bool {
+		return x >= t.x && x < t.x+lipgloss.Width(t.box) && y >= t.y && y < t.y+lipgloss.Height(t.box)
+	})
 }
 
 // formBox is the form's current step: a list, a text field, or the
@@ -130,6 +170,10 @@ func (f form) tallest(now time.Time) int {
 	return n
 }
 
+// roomForMeans is the rows a narrow screen needs to say under each answer what it does;
+// with fewer it shows the answers alone.
+const roomForMeans = 14
+
 // confirmation asks whether f's action goes ahead, on the agent title: where
 // it ends the agent's harness at work, whether to end it or leave it running.
 func (m Model) confirmation(k kit, f form, title string) pop {
@@ -139,9 +183,21 @@ func (m Model) confirmation(k kit, f form, title string) pop {
 	}
 	harness := m.harnessWord(f.agent)
 	if f.busy != "" {
-		out.body = append(k.para("It "+strings.TrimSpace(strings.TrimPrefix(f.busy, "“"+f.agent.Title+"”"))+"."), "",
-			k.row(popRow{cap: keyEndIt, label: "End it", right: k.subtle("its " + harness + " stops; u resumes it later")}, false),
-			k.row(popRow{cap: keyLeaveRunning, label: "Leave it running", right: k.subtle("X in Archived ends it later")}, false))
+		out.body = append(k.para("It "+strings.TrimSpace(strings.TrimPrefix(f.busy, "“"+f.agent.Title+"”"))+"."), "")
+		for _, r := range []struct{ cap, label, means string }{
+			{keyEndIt, "End it", "its " + harness + " stops; u resumes it later"},
+			{keyLeaveRunning, "Leave it running", "X in Archived ends it later"},
+		} {
+			row := popRow{cap: r.cap, label: r.label, right: k.subtle(r.means)}
+			var under []string
+			if m.narrow() {
+				row.right = ""
+				if m.h >= roomForMeans {
+					under = k.under(r.means)
+				}
+			}
+			out.body = append(append(out.body, k.row(row, false)), under...)
+		}
 		return out
 	}
 	switch {

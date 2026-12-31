@@ -4,7 +4,6 @@ the session's own title: “Refresh tokens”
 goal: “no 401s after a deploy” (you, 1d ago, version 1)
 done when: “the soak test passes” (you, 5h ago, version 2)
 where it stands: “the fix is pushed, waiting on the soak test” (chief, 10m ago, version 4, changed since the user looked)
-how it's going: watch: “the soak test keeps timing out” (chief, 10m ago, version 4, changed since the user looked)
 decisions (chief, 2h ago, version 3, changed since the user looked):
 - “refresh under a lock, not a queue”
 links (you, 5h ago, version 2):
@@ -46,16 +45,6 @@ conversations: 2
       "by": "you",
       "value": "no 401s after a deploy",
       "version": 1
-    },
-    "health": {
-      "at": "2026-10-16T11:50:00Z",
-      "by": "chief",
-      "changed": true,
-      "value": {
-        "verdict": "watch",
-        "why": "the soak test keeps timing out"
-      },
-      "version": 4
     },
     "links": {
       "at": "2026-10-16T07:00:00Z",

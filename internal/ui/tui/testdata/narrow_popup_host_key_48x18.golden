@@ -1,0 +1,18 @@
+╭─ Trust lab's new host key? ──────────────────╮
+│  ops@lab.example's host key changed since    │
+│  ssh last saw it. A rebuilt machine has a    │
+│  new key; so does someone in between. Check  │
+│  the new one against the host's own before   │
+│  you trust it.                               │
+│                                              │
+│  was  ED25519                                │
+│       SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB  │
+│       BBBBBBBBBBBBB                          │
+│  now  ED25519                                │
+│       SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZI  │
+│       DTMczCvj3tD2s                          │
+│                                              │
+│  Type lab.example to trust the new key:      │
+│                                              │
+│   enter  trust it               esc  cancel  │
+╰──────────────────────────────────────────────╯

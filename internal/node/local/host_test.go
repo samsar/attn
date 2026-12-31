@@ -76,6 +76,10 @@ type fakeRuntime struct {
 	lastKeyErr error
 	notes      []string
 	noteErr    error
+	// rests records what AtRest and SendAtRest were asked, each failing with
+	// restErr.
+	rests   []string
+	restErr error
 }
 
 // The node sweeps abandoned run files through the runtime's optional
@@ -364,6 +368,23 @@ func (r *fakeRuntime) SetNote(_ context.Context, id, note string) error {
 	r.notes = append(r.notes, id+" "+note)
 	return r.noteErr
 }
+
+func (r *fakeRuntime) AtRest(_ context.Context, id string, rest tmux.Rest) error {
+	return r.SendAtRest(context.Background(), id, "", rest)
+}
+
+func (r *fakeRuntime) SendAtRest(_ context.Context, id, text string, rest tmux.Rest) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rests = append(r.rests, strings.TrimSpace(fmt.Sprint(id, " ", rest.Quiet, " ", text)))
+	return r.restErr
+}
+
+func (*fakeRuntime) Empty(context.Context, string, time.Time, time.Time) (bool, error) {
+	return true, nil
+}
+
+func (*fakeRuntime) Answered(context.Context, string, time.Time) error { return nil }
 
 func (r *fakeRuntime) EndIdle(context.Context) (bool, error) {
 	r.mu.Lock()
@@ -1584,6 +1605,34 @@ func TestSend(t *testing.T) {
 	}
 	if err := newNode(&fakeObserver{}, Options{}).Send(t.Context(), "r-1", node.Reply{Text: "yes"}); !errors.Is(err, node.ErrNoRun) {
 		t.Errorf("no runtime: Send = %v, want ErrNoRun", err)
+	}
+}
+
+// The runtime is asked whether a run's prompt is at rest, and types there; why it
+// isn't is in the contract's errors.
+func TestAtRest(t *testing.T) {
+	rest := node.Rest{Prompted: time.Now(), Quiet: 2 * time.Minute}
+	for _, tt := range []struct{ err, want error }{
+		{nil, nil},
+		{tmux.ErrTyped, node.ErrTyped},
+		{tmux.ErrAttached, node.ErrAttached},
+		{tmux.ErrNotReady, node.ErrNotReady},
+		{tmux.ErrNoSession, node.ErrNoRun},
+		{fmt.Errorf("%w: %w", tmux.ErrNoEnter, tmux.ErrTyped), node.ErrNoEnter},
+	} {
+		rt := &fakeRuntime{restErr: tt.err}
+		n := newNode(&fakeObserver{}, Options{Runtime: rt})
+		for _, err := range []error{n.AtRest(t.Context(), "r-1", rest), n.SendAtRest(t.Context(), "r-1", "news", rest)} {
+			if !errors.Is(err, tt.want) || tt.want == nil && err != nil {
+				t.Errorf("%v: %v, want %v", tt.err, err, tt.want)
+			}
+		}
+		if want := []string{"r-1 2m0s", "r-1 2m0s news"}; !slices.Equal(rt.rests, want) {
+			t.Errorf("asked %q, want %q", rt.rests, want)
+		}
+	}
+	if err := newNode(&fakeObserver{}, Options{}).AtRest(t.Context(), "r-1", rest); !errors.Is(err, node.ErrNoRun) {
+		t.Errorf("with no runtime: %v", err)
 	}
 }
 

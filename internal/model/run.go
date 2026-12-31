@@ -111,11 +111,6 @@ type HarnessFacts struct {
 	// attn types a reply only between two looks at what it does (harness.Guards),
 	// and none that could be a command or an answer.
 	Guarded bool
-	// Errands: it runs the chief of staff's errands. ErrandsTo is the company that
-	// gets what they read then, which attn says beside them; "" on Claude, where it
-	// says nothing.
-	Errands   bool
-	ErrandsTo string
 	// Accounts: it works through whatever accounts you connect to it, and may
 	// have a model to run with none. Any other has one sign-in, and runs nothing
 	// signed out, which a doctor calls a failure (but see SignInEnds).
@@ -158,17 +153,6 @@ func InstallWords(id string) string {
 // OnHosts reports whether attn has the harness's agents on a host too, rather
 // than on this Mac alone.
 func (f HarnessFacts) OnHosts() bool { return !f.Watched && !f.LocalOnly }
-
-// ErrandsGoTo says who gets what the chief's errands read as they run on harness
-// id, which is every agent's text, another company's agents' too; "" where attn
-// says nothing of it.
-func ErrandsGoTo(id string) string {
-	w := HarnessWordsOf(id)
-	if w.Facts.ErrandsTo == "" {
-		return ""
-	}
-	return "on " + w.Word + ": what they read, " + HarnessWord(HarnessClaude) + " agents' text included, goes to " + w.Facts.ErrandsTo
-}
 
 // NoneInstalledWords says that no harness attn runs is installed, naming the
 // commands of those it runs, ids.

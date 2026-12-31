@@ -1,20 +1,20 @@
   ╭─ Keys ───────────────────────────────────────────────────────────────────╮
   │   / transcript                                                           │
   │                                                                          │
-  │  ON THE BOARD                        IN A TRANSCRIPT                     │
-  │  › t       its transcript →            ⏎          whole output           │
-  │                                        F          follow it again        │
-  │  OUTSIDE AN AGENT'S VIEW               t          timestamps             │
-  │    6       search conversations        g home     first                  │
-  │                                        G end      last, following        │
+  │  ON THE BOARD                        IN THE ARCHIVED VIEW                │
+  │  › t       its transcript →            t          its transcript →       │
   │                                                                          │
-  │                                      IN THE ARCHIVED VIEW                │
-  │                                        t          its transcript →       │
+  │  OUTSIDE AN AGENT'S VIEW             ON CONVERSATIONS, IN SEARCH         │
+  │    6       search conversations        ⏎          its transcript →       │
   │                                                                          │
-  │                                      ON CONVERSATIONS, IN SEARCH         │
-  │                                        ⏎          its transcript →       │
+  │  IN A TRANSCRIPT                     ON THE BACKGROUND TAB               │
+  │    ⏎       whole output                ⏎          transcript or output…  │
+  │    F       follow it again                                               │
+  │    t       timestamps                IN THE AGENT VIEW                   │
+  │    g home  first                       2 l        Transcript             │
+  │    G end   last, following                                               │
   │                                                                          │
-  │  ▼ 5 more lines                                                          │
+  │                                                                          │
   │                                                                          │
   │  Transcript · on the board, in Agents and in Archived · default          │
   │                                                                          │

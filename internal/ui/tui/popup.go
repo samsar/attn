@@ -22,7 +22,8 @@ const (
 	// popEdges is a popup's cells beside its text: its edges, and two cells
 	// inside each.
 	popEdges = 6
-	// popMoat is the cells kept clear of the screen on each side of a popup.
+	// popMoat is the cells kept clear of the screen on each side of a popup, but on a
+	// narrow one.
 	popMoat = 2
 )
 
@@ -119,7 +120,16 @@ func (m Model) squeezed(p pop) (_ pop, _ popSpacing, whole bool) {
 	return p, spacing, whole
 }
 
-func (m Model) popWidth(width int) int { return max(min(width, m.w-2*popMoat), popEdges+1) }
+// moat is the cells kept clear on each side of a popup: none on a narrow screen,
+// which a popup takes the whole width of.
+func (m Model) moat() int {
+	if m.narrow() {
+		return 0
+	}
+	return popMoat
+}
+
+func (m Model) popWidth(width int) int { return max(min(width, m.w-2*m.moat()), popEdges+1) }
 
 // popup draws p.
 func (m Model) popup(p pop) string {
@@ -453,12 +463,30 @@ func (k kit) row(r popRow, selected bool) string {
 		if r.detail != "" {
 			label -= 2 + lipgloss.Width(r.detail)
 		}
-		line = spread(left, ansi.Truncate(r.right, max(k.w-min(label, k.w/2)-1, 1), "…"), k.w)
+		most := k.w / 2
+		if k.m.narrow() {
+			most = k.w - 8 // half of it would cut most of them
+		}
+		line = spread(left, ansi.Truncate(r.right, max(k.w-min(label, most)-1, 1), "…"), k.w)
 	}
 	if selected {
 		return withBg(line, k.w, k.m.pal.selected)
 	}
 	return line
+}
+
+// saysUnder reports whether what a row says beside its label goes under it: on a narrow
+// screen with the rows for it, where beside it only its first letters fit.
+func (m Model) saysUnder() bool { return m.narrow() && m.roomy() }
+
+// under is what is said under a row.
+func (k kit) under(s string) []string {
+	const indent = 6
+	lines := wrapped(fg(k.m.pal.subtle), s, max(k.w-indent, 1))
+	for i, l := range lines {
+		lines[i] = spaces(indent) + l
+	}
+	return lines
 }
 
 // The notes: help with the field in use, what is wrong, what to know first, and

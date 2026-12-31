@@ -543,9 +543,9 @@ func TestAResumedCodexThatAsksFirst(t *testing.T) {
 	}
 }
 
-// The chief keeps the card of a Codex agent you started, whose transcript attn
-// reads, and its work left running shows on it.
-func TestACodexAgentIsRead(t *testing.T) {
+// A Codex agent shows its context and the tokens it spent, as its node read
+// them of its transcript.
+func TestACodexAgentsNumbers(t *testing.T) {
 	f := codexFixture(t)
 	r := node.Run{
 		Key: "codex:" + codexThread, Harness: model.HarnessCodex, Kind: model.KindInteractive, Cwd: "/Users/test/projects/x", StartedAt: t0, Version: "0.180.0",
@@ -554,11 +554,7 @@ func TestACodexAgentIsRead(t *testing.T) {
 		Work: model.WorkCounts{Shells: 1}, ShellLeft: true,
 	}
 	f.Apply(node.Snapshot{Runs: []node.Run{r}, Health: codexObserved}, t0)
-	got := f.ErrandAgents()
-	if len(got) != 1 || got[0].Agent.Harness != model.HarnessCodex || got[0].News == 0 {
-		t.Fatalf("errand agents %+v, want it", got)
-	}
-	if a := got[0].Agent; a.Context == nil || a.Context.UsedPercent != 25 || a.Spent == nil || a.Spent.Input != 40 {
+	if a := f.agent(r.Key); a.Context == nil || a.Context.UsedPercent != 25 || a.Spent == nil || a.Spent.Input != 40 {
 		t.Errorf("its context %+v and tokens %+v", a.Context, a.Spent)
 	}
 }

@@ -4,7 +4,7 @@
   │                                                                          │
   │   :   views, actions, agents, themes, settings                           │
   │                                                                          │
-  │    ▲ 44 more                                                             │
+  │    ▲ 45 more                                                             │
   │    Light  attn's own light background                                    │
   │  MOUSE                                                                   │
   │    Mouse: wheel  the wheel scrolls, a drag selects text          in use  │
@@ -21,4 +21,4 @@
   │   enter  run    ↑↓  move                                     esc  close  │
   ╰──────────────────────────────────────────────────────────────────────────╯
  ────────────────────────────────────────────────────────────────────────────── 
-  ⏎  go to its iTerm2 tab ↗   d  details →   p  park          ctrl+z  show less 
+  ⏎  go to its iTerm2 tab ↗   d  details →   p  park               z  show less 

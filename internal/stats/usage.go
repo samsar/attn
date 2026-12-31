@@ -18,7 +18,7 @@ import (
 // anyUsageNotes are the notes of an answer for several accounts, or for one
 // whose harness has none of its own (model.HarnessWords.UsageNotes).
 var anyUsageNotes = []string{
-	"attn keeps a sample each time it reads new numbers from a harness (one a minute at most while they barely move), which has them when it fetches them, on its own or for attn (at most every 10 minutes while a board is open or errands are due): none from before attn kept them, and none while nothing fetched them.",
+	"attn keeps a sample each time it reads new numbers from a harness (one a minute at most while they barely move), which has them when it fetches them, on its own or for attn (at most every 10 minutes while a board is open): none from before attn kept them, and none while nothing fetched them.",
 	"An account is a harness and its config directory. A window is one of a limit's, and minutes says how long it is.",
 }
 

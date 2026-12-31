@@ -59,7 +59,6 @@ func TestCardCompareAndSet(t *testing.T) {
 		{"a negative version", "", `{"version":-1,"goal":"again"}`, http.StatusBadRequest, problemBadRequest},
 		{"a field cards don't have", `"2"`, `{"progress":"half"}`, http.StatusBadRequest, problemBadRequest},
 		{"no field", `"2"`, `{}`, http.StatusBadRequest, problemBadRequest},
-		{"how it's going, which is the chief's", `"2"`, `{"health":{"verdict":"fine","why":"mine"}}`, http.StatusBadRequest, problemBadRequest},
 	} {
 		rec := f.send(t, http.MethodPatch, path, jsonAt(tt.ifMatch), tt.body)
 		if p := decode[model.Problem](t, rec, "application/problem+json"); rec.Code != tt.status || p.Type != tt.typ {
@@ -68,15 +67,6 @@ func TestCardCompareAndSet(t *testing.T) {
 	}
 	if c, err := f.srv.opts.State.Card(state.AgentID("local", "pid:1:1"), nil); err != nil || c.Version != 2 || c.Goal.Value != "ship it" {
 		t.Errorf("after the refusals: %+v, %v; want nothing more written", c, err)
-	}
-	// The chief's health line, which you can clear.
-	stuck := model.HealthLine{Verdict: model.VerdictStuck, Why: "looping"}
-	if _, err := f.srv.opts.State.WriteErrandCard(state.AgentID("local", "pid:1:1"), 2, model.CardPatch{Health: &stuck}, "e-000000000001", 0, testNow); err != nil {
-		t.Fatal(err)
-	}
-	rec = f.send(t, http.MethodPatch, path, jsonAt(`"3"`), `{"health":{}}`)
-	if c := decode[model.Card](t, rec, "application/json"); rec.Code != http.StatusOK || !c.Health.Value.Empty() || c.Health.By != model.AuthorYou {
-		t.Errorf("clearing how it's going: %d %s", rec.Code, rec.Body)
 	}
 }
 

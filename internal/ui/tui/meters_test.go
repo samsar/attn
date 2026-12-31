@@ -115,7 +115,7 @@ func TestUsageResetsAndAge(t *testing.T) {
 // Usage takes the widest form that fits: in full; without meters; without
 // resets; the fullest window alone, named; the age of stale numbers goes
 // last, then nothing. The line's room is the width less the logo, a gap and
-// the margins.
+// the margins, and on a narrow board the width less the margins.
 func TestUsageFitsTheLine(t *testing.T) {
 	stale := func(used float64, resets time.Duration) *model.UsageWindow {
 		return reported(window(used, testNow.Add(resets)), time.Hour)
@@ -136,14 +136,14 @@ func TestUsageFitsTheLine(t *testing.T) {
 		{"both past 60%, stale", both, 77, "claude 5h 61% resets in 3 hrs  7d 85% resets in 5 days  as of 1h ago"},
 		{"both past 60%, stale", both, 76, "claude 5h 61%  7d 85%  as of 1h ago"},
 		{"both past 60%, stale", both, 75, "claude 5h 61%  7d 85%  as of 1h ago"},
-		{"both past 60%, stale", both, 55, "claude 5h 61%  7d 85%  as of 1h ago"},
-		{"both past 60%, stale", both, 44, "claude 5h 61%  7d 85%  as of 1h ago"},
-		{"both past 60%, stale", both, 43, "claude 7d 85%  as of 1h ago"},
-		{"both past 60%, stale", both, 40, "claude 7d 85%  as of 1h ago"},
+		{"both past 60%, stale", both, 60, "claude 5h 61%  7d 85%  as of 1h ago"},
+		{"both past 60%, stale", both, 40, "claude 5h 61%  7d 85%  as of 1h ago"}, // a line of its own on a narrow board
 		{"one past 60%, stale", oneStale, 75, "claude 5h ▰▰▰▱▱ 61% resets in 3 hrs  7d ▰▰▱▱▱ 34%  as of 1h ago"},
-		{"one past 60%, stale", oneStale, 55, "claude 5h 61%  7d 34%  as of 1h ago"},
+		{"one past 60%, stale", oneStale, 60, "claude 5h 61% resets in 3 hrs  7d 34%  as of 1h ago"},
+		{"one past 60%, stale", oneStale, 59, "claude 5h 61% resets in 3 hrs  7d 34%  as of 1h ago"},
 		{"one past 60%", oneFresh, 75, "claude 5h ▰▰▰▱▱ 61% resets in 3 hrs  7d ▰▰▱▱▱ 34%"},
-		{"one past 60%", oneFresh, 55, "claude 5h 61% resets in 3 hrs  7d 34%"},
+		{"one past 60%", oneFresh, 60, "claude 5h ▰▰▰▱▱ 61% resets in 3 hrs  7d ▰▰▱▱▱ 34%"},
+		{"one past 60%", oneFresh, 48, "claude 5h 61% resets in 3 hrs  7d 34%"},
 		{"calm", calm, 55, "claude 5h ▰▱▱▱▱ 8%  7d ▰▱▱▱▱ 11%"},
 		{"calm", calm, 41, "claude 5h ▰▱▱▱▱ 8%  7d ▰▱▱▱▱ 11%"},
 	}

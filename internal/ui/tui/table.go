@@ -74,6 +74,11 @@ type column[R any] struct {
 	sort    func(a, b R) int
 	down    bool
 	unknown func(R) bool
+	// slim is where a slim table has it, brief its cell in a row there where that is
+	// shorter than its cell, and most the lines it may take in the panel, one at 0.
+	slim  slimAt
+	brief func(R) string
+	most  int
 }
 
 // table is a table of R as one draw has it.
@@ -104,6 +109,8 @@ type table[R any] struct {
 	// for a table something else frames already, as an agent view's tabs
 	// frame theirs. It has no title or count then.
 	bare bool
+	// slim draws it for a narrow screen (slimtable.go).
+	slim bool
 	zen  bool
 	pal  palette
 }
@@ -278,17 +285,24 @@ func (t table[R]) move(s *tableState, name string, h int) {
 }
 
 // over is the lines over the rows: the box's top edge (none bare) and the
-// header.
+// header, which a slim table has none of.
 func (t table[R]) over() int {
-	if t.bare {
-		return 1
+	n := listHeaderRows
+	if t.slim {
+		n = 0
 	}
-	return 2
+	if t.bare {
+		return n
+	}
+	return n + 1
 }
 
 // room is the rows a table h rows tall shows: less the lines over them, the
 // box's bottom edge, and its foot with the blank row over it; one at least.
 func (t table[R]) room(h int) int {
+	if t.slim {
+		return t.slimRoom(h)
+	}
 	r := h - t.over()
 	if !t.bare {
 		r--
@@ -319,6 +333,10 @@ func (t table[R]) count(s tableState, shown int) string {
 	}
 	return fmt.Sprintf("(%d)", len(t.rows))
 }
+
+// moreAbove and moreBelow say how many rows are out of sight.
+func moreAbove(n int) string { return fmt.Sprintf("▲ %d more", n) }
+func moreBelow(n int) string { return fmt.Sprintf("▼ %d more", n) }
 
 // arrow is the mark after the header of the column the rows are sorted by:
 // ↑ the smallest first, ↓ the biggest.
@@ -429,6 +447,9 @@ func line[R any](cols []laid[R], cells []string, w int) string {
 // the selection (with ▲ and ▼ rows counting those out of sight), or the
 // empty line, then the foot; bare, the same lines without the box.
 func (t table[R]) draw(s tableState, w, h int) string {
+	if t.slim {
+		return t.drawSlim(s, w, h)
+	}
 	inner := w - 2
 	if t.bare {
 		inner = w
@@ -525,7 +546,7 @@ func (t table[R]) draw(s tableState, w, h int) string {
 		lines = append(lines, plain(fit(faint.Render(t.empty), body)))
 	}
 	if start > 0 {
-		lines = append(lines, center(fmt.Sprintf("▲ %d more", start)))
+		lines = append(lines, center(moreAbove(start)))
 	}
 	barSel := accent.Render("▌")
 	selBg := t.pal.bgSeq(t.pal.selected)
@@ -536,14 +557,16 @@ func (t table[R]) draw(s tableState, w, h int) string {
 		again := i > start && t.group != nil && t.group(t.rows[r]) == t.group(t.rows[shown[i-1]])
 		for j, c := range cols {
 			cell := visCells[c.at][i-start]
+			within := c.within != nil && lipgloss.Width(cell) > c.w
+			if within {
+				cell = c.within(t.rows[r], c.w)
+			}
 			switch {
 			case again && c.once:
 				cell = ""
-			case c.within != nil && lipgloss.Width(cell) > c.w:
-				cell = c.within(t.rows[r], c.w)
 			case i == sel && c.name:
 				cell = strong.Render(ansi.Strip(cell))
-			case dim && !c.lit:
+			case dim && !c.lit && !within:
 				cell = faint.Render(ansi.Strip(cell))
 			}
 			row[j] = cell
@@ -556,7 +579,7 @@ func (t table[R]) draw(s tableState, w, h int) string {
 		lines = append(lines, barSel+withBgSeq(" "+text+" ", inner-1, selBg))
 	}
 	if end < len(shown) {
-		lines = append(lines, center(fmt.Sprintf("▼ %d more", len(shown)-end)))
+		lines = append(lines, center(moreBelow(len(shown)-end)))
 	}
 	if len(t.foot) > 0 {
 		lines = append(lines, "")

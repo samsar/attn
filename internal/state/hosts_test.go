@@ -741,11 +741,13 @@ func asksAndBusy() (asks, busy node.Run) {
 	return asks, busy
 }
 
-// newsOf returns each errand agent's news, by id.
+// newsOf returns each agent's newest event that is news to you, by id.
 func (f *fixture) newsOf() map[string]int64 {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
 	news := map[string]int64{}
-	for _, a := range f.ErrandAgents() {
-		news[a.Agent.ID] = a.News
+	for id, a := range f.agents {
+		news[id] = a.rec.AttentionSeq
 	}
 	return news
 }

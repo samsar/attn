@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/keys"
 	"github.com/samsar/attn/internal/model"
@@ -17,11 +16,7 @@ import (
 // a header, what it needs from you, its card, where it runs and its process
 // use, and its session. Every number is labeled.
 
-const (
-	// labelWidth is the width of a labeled row's label.
-	labelWidth = 13
-	sectionGap = 3
-)
+const sectionGap = 3
 
 // agentBody is the open agent's view, w×h: its tabs, then the tab shown or
 // a drilled-in conversation. The Overview is scrolled to its scroll line,
@@ -37,7 +32,10 @@ func (m Model) agentBody(w, h int) string {
 		return "\n" + lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render(msg))
 	}
 	lines := []string{m.tabBar(w), ""}
-	ch := max(h-tabRows, 1)
+	if m.narrowAgent() {
+		lines = m.tabStrip(w)
+	}
+	ch := max(h-len(lines), 1)
 	switch {
 	case m.open.drilled():
 		lines = append(lines, m.transcriptBody(m.open.drill, w, ch)...)
@@ -66,6 +64,9 @@ func (m Model) scrolled(lines []string, h, scroll int) []string {
 	out := slices.Clone(lines[start : start+h])
 	more := func(n int, binding, does string) string {
 		text := fmt.Sprintf("%d more lines", n)
+		if m.narrow() {
+			return text
+		}
 		switch key, arrow := m.keys.moveKeys(binding); {
 		case arrow != "":
 			text += " · " + key + " or " + arrow + " " + does
@@ -147,7 +148,14 @@ func (m Model) needsYou(a model.Agent) (label, what, where string) {
 	if label, what = needsText(a); label == "" {
 		return "", "", ""
 	}
-	where = m.keys.says(keys.GoToTab, "goes to its "+orName(a.Terminal.Name(), "terminal")+" tab ↗")
+	if m.open.desk {
+		return label, what, m.deskAnswers(a)
+	}
+	goes := keys.GoToTab
+	if m.readsInstead(a) {
+		goes = keys.OpenTab // Enter opens the transcript
+	}
+	where = m.keys.says(goes, "goes to its "+orName(a.Terminal.Name(), "terminal")+" tab ↗")
 	opens := a.AttachCommand() + " opens it"
 	if m.here.InPlace() {
 		opens = cmp.Or(m.keys.says(keys.GoToTab, "opens it here"), opens)
@@ -158,7 +166,7 @@ func (m Model) needsYou(a model.Agent) (label, what, where string) {
 	case m.zooms(a):
 		where = cmp.Or(m.keys.says(keys.GoToTab, "zooms it"), "it's open in the split beside the board")
 	case openElsewhere(a):
-		where = cmp.Or(m.keys.says(keys.GoToTab, "goes to it ↗"), "it's open in a terminal")
+		where = cmp.Or(m.keys.says(goes, "goes to it ↗"), "it's open in a terminal")
 	case m.splits(a):
 		where = cmp.Or(m.keys.says(keys.Split, "opens it beside the board ↗"), opens)
 	case a.Hosted():
@@ -166,7 +174,7 @@ func (m Model) needsYou(a model.Agent) (label, what, where string) {
 	case unshown(a):
 		where = opensUnshown(a)
 	case !m.focus.CanFocus(a):
-		where = m.keys.says(keys.GoToTab, "says where it is")
+		where = m.keys.says(goes, "says where it is")
 	}
 	if a.Because == model.BecauseExited {
 		where = "resume it in its folder"
@@ -266,15 +274,6 @@ func (m Model) deletedWords(copied string) string {
 		return t.AbsentWords(copied)
 	}
 	return ""
-}
-
-func (m Model) sectionTitle(t string) string {
-	return lipgloss.NewStyle().Foreground(m.pal.subtle).Bold(true).Render(t)
-}
-
-func (m Model) row(label, value string, w int) string {
-	l := lipgloss.NewStyle().Foreground(m.pal.faint).Render(fit(label, labelWidth))
-	return l + lipgloss.NewStyle().Foreground(m.pal.text).Render(ansi.Truncate(value, max(w-labelWidth, 1), "…"))
 }
 
 func orDash(s string) string {
@@ -426,7 +425,7 @@ func (m Model) agentKeys(a model.Agent, ok bool) []string {
 		}
 		pairs = slices.Concat(pairs, back, tab)
 	case model.KeyViewAgent, model.KeyViewEvents, model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewKeys,
-		model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts, model.KeyViewSearch:
+		model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts, model.KeyViewSearch, model.KeyViewLibrary:
 		pairs = slices.Concat(m.keys.pair(keys.GoToTab, m.enterHint(a)), tab, back)
 	}
 	pairs = append(pairs, m.besideHint(a)...)
@@ -447,6 +446,9 @@ func workOpens(it model.WorkItem) string {
 	return "its transcript →"
 }
 
+// nextMatches is what n and N do in a searched transcript, as the keys' hint says.
+const nextMatches = "next · previous match"
+
 // transcriptKeys are a transcript's own hints with back: show or fold the
 // selected tool call's output, go through the matches of a search, which Esc
 // drops where it is yours, search, follow again, and timestamps.
@@ -461,7 +463,7 @@ func (m Model) transcriptKeys(back []string) []string {
 		pairs = m.keys.pair(keys.Expand, does)
 	}
 	if tv.find.search.on() {
-		pairs = append(pairs, m.keys.pairOf(keys.NextMatch, keys.PreviousMatch, " ", "next · previous match")...)
+		pairs = append(pairs, m.keys.pairOf(keys.NextMatch, keys.PreviousMatch, " ", nextMatches)...)
 	}
 	switch {
 	case tv.find.yours():

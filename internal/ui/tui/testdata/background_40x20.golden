@@ -1,20 +1,20 @@
- ┌┐┼┼┌┐              ◆ 5  ● 3  ◌ 2  ‖ 2 
- └┴└└┘└           claude 5h 61%  7d 34% 
-  board  ›  agent   token refresh, sa…  
-  1   2   3   4   5 Background          
+ board › token refresh, safely      ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%  
+ Overview Transcript Chats Events Work  
+ ▌ ◆ write the release notes · app… 5m  
+   ● triage the flaky test          3m  
+   ✓ Watch the build log           10m  
+   ✖ make build-all                 2m  
+   ● Run the tests                 12m  
+   · review-loop                    1h  
+   ?   review the fix                –  
+   ✓   implement the fix           18m  
+                ▼ 2 more                
+ ────────────────────────────────────── 
+  write the release notes · approve     
+  Bash: git push                        
+  status  ◆ needs you                   
+  kind    job                           
+  type    –                             
                                         
-   WHAT              STATUS        RAN  
- ▌ write the rele…   ◆ needs you    5m  
-   triage the fla…   ● running      3m  
-   Watch the buil…   ✓ finished    10m  
-   make build-all    ✖ failed       2m  
-   Run the tests     ● running     12m  
-   review-loop       · stopped      1h  
-     review the f…   ? unknown       –  
-     implement th…   ✓ finished    18m  
-   Survey the par…   ✓ finished    10m  
-   Read every cal…   ? unknown       –  
-                                        
-                                        
-                                        
-  esc  board ←        ctrl+z  show less 
+  ⏎  its transcript →   esc  board ←    

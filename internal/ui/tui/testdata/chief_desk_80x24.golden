@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── chief › desk ────────────────────────────────────────────────────────────── 
+                                                                                
+  the desk    Your conversation with the chief. It goes on until                
+              you begin a new one.                                              
+  state       ◆ needs you · turn done · 1h                                      
+                                                                                
+  asks you  ▌ Should the leak fix go out in this release, or wait               
+            ▌ for the next one?                                                 
+                                                                                
+  you       ▌ what did the agents finish today, and what is             1h ago  
+            ▌ waiting on me?                                                    
+                                                                                
+  the chief ▌ Two things wait on you:                                   1h ago  
+            ▌ • find the importer's leak: which release the fix                 
+            ▌   goes in. The fix is ready and its tests pass.                   
+ ▼ 13 more lines · j or ↓ scrolls down                                          
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────╮ 
+ │ model     opus-5-5                   folder    /Users/test/.attn/chief     │ 
+ │ context   ━━━━━━━━ 78% of 200k       terminal  attn's tmux ttys019         │ 
+ │ process   41822 · up 3h              host      this machine                │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  resume it   n  new desk   esc  chief ←             ?  keys    z  show less 

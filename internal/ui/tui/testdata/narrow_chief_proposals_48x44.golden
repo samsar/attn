@@ -1,0 +1,44 @@
+ chief  chief has news  ◇ 2  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+                                                
+  For you                1 of 7  ● ○ ○ ○ ○ ○ ○  
+ ╭─ ◆ DECISION  find the importer's leak ─────╮ 
+ │ Which release should the leak fix go in?   │ 
+ │ The fix is reviewed and tested, and memory │ 
+ │ stays flat for two hours. This release     │ 
+ │ ships today; the next one is two weeks     │ 
+ │ away.                                      │ 
+ │                                            │ 
+ │  1   This release ✓                        │ 
+ │  2   The next one                          │ 
+ │  r   say something else                    │ 
+ │                                            │ 
+ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 of 5 │ 
+ │ You asked: “fix the flaky import test an…” │ 
+ │ importer · 1h                   waiting 4m │ 
+ ╰────────────────────────────────────────────╯ 
+                                                
+  The work                                      
+   ● fix the flaky import test          2 of 5  
+   ◌ audit the dependencies                 2h  
+   ○ write the changelog                   20s  
+   ○ 読み込みを速くする ⚡                  3m  
+   ○ bump protos in 4 repos                40m  
+                                                
+  Finished                                      
+   · dark mode for the docs                 1d  
+   ✓ upgrade the linter  merged as #41…     2d  
+   · upgrade the test runner                2d  
+   ✖ upgrade the formatter                  2d  
+   ✓ tidy the scripts                       3d  
+                                                
+   5 of 5 agents at work: the next task starts  
+   as one ends                                  
+   The chief hasn't heard the news of 2 tasks   
+   yet: it waits for you to leave the desk, or  
+   2 minutes without a key there                
+                                                
+                                                
+                                                
+                                                
+  1-2  answer   esc  board ←                    

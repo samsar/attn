@@ -17,6 +17,7 @@ import (
 
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/terminal"
 	"github.com/samsar/attn/internal/textutil"
 )
 
@@ -49,10 +50,13 @@ type API interface {
 	Work(ctx context.Context, id string) (model.Work, error)
 	StartRun(ctx context.Context, req model.RunRequest, key string) (model.RunResult, error)
 	Chief(ctx context.Context) (model.Chief, error)
-	ChiefErrands(ctx context.Context, before string, limit int) (model.Errands, error)
 	Memory(ctx context.Context) (model.Memory, error)
 	MemoryNotes(ctx context.Context, q model.NotesQuery) (model.MemoryNotes, error)
 	Forget(ctx context.Context, req model.ForgetRequest) (model.Forgotten, error)
+	Library(ctx context.Context, search string) (model.Library, error)
+	LibraryItem(ctx context.Context, kind, name string) (model.LibraryText, error)
+	WriteLibraryItem(ctx context.Context, kind, name, text, version string) (model.LibraryItem, error)
+	RemoveLibraryItem(ctx context.Context, kind, name, version string) (model.LibraryRemoved, error)
 	StartChief(ctx context.Context, req model.ChiefRequest, key string) (model.Chief, error)
 	Restart(ctx context.Context, id string, req model.RestartRequest, key string) (model.Operation, error)
 	RestartAll(ctx context.Context, req model.RestartRequest, key string) (model.Restarts, error)
@@ -67,6 +71,10 @@ type API interface {
 	Proposals(ctx context.Context, q model.ProposalsQuery) (model.Proposals, error)
 	AcceptProposal(ctx context.Context, id string, req model.AcceptRequest) (model.ProposalAnswer, error)
 	DeclineProposal(ctx context.Context, id string) (model.ProposalAnswer, error)
+	Tasks(ctx context.Context) (model.Tasks, error)
+	Task(ctx context.Context, id string) (model.TaskDetail, error)
+	CancelTask(ctx context.Context, id string) (model.Task, error)
+	AnswerChief(ctx context.Context, id int64, text string) (model.Chief, error)
 }
 
 // Model is the board's state. Every string in it that came from the API has
@@ -81,6 +89,10 @@ type Model struct {
 	// and splits.
 	here  Opener
 	clock func() time.Time
+	// left is the agent the narrow board's selection left by itself, while that is
+	// said or waits to be, and leftGen counts those said.
+	left    *leaving
+	leftGen int
 	// after returns a command delivering msg after d; nil means tea.Tick.
 	after func(d time.Duration, msg tea.Msg) tea.Cmd
 	pal   palette
@@ -188,18 +200,26 @@ type Model struct {
 	archived archivedView
 	open     agentView
 	// chief is the last fetched chief of staff desk (the zero desk from a daemon
-	// without one); chiefOpen: its view, or its memory (mem.open), shows
-	// (chief.go).
+	// without one); chiefOpen: its view, at level chiefIn, or its memory
+	// (mem.open), shows (chief.go); chiefRow is the row its view's cursor is on.
 	chief     model.Chief
 	chiefOpen bool
-	// errands is the chief's errands as last fetched while its view is open, nil
-	// before a fetch succeeds; errandsErr is the last fetch's error until one
-	// works; errand is the list selection (chief.go).
-	errands    *model.Errands
-	errandsErr string
-	errand     listView
+	chiefIn   chiefLevel
+	chiefRow  int
+	// deck is where you are in the cards of the chief's view (cards.go).
+	deck cardsView
+	// tasks is what you asked the chief for as last read, which its view shows
+	// (tasks.go); task is the task's page open one level in
+	// (taskview.go), desk where you are on the desk's and deskRead what that page
+	// read of it (deskview.go), and callingOff the task asked about calling off,
+	// nil while nothing is asked.
+	tasks      tasksView
+	task       taskPage
+	desk       deskPage
+	deskRead   deskRead
+	callingOff *model.Task
 	// proposals are the chief's open proposals as last read (proposals.go),
-	// which the chief view's selection runs through first.
+	// which are cards in its view.
 	proposals proposalsView
 	// mem is the chief's memory, kept for the board's run and shown in the
 	// chief's frame while mem.open (memory.go); resuming is the earlier desk
@@ -212,6 +232,15 @@ type Model struct {
 	agentsView agentsView
 	// said is Search, kept for the board's run and shown while open (said.go).
 	said saidView
+	// library is your library, kept for the board's run and shown while open
+	// (library.go); newItem is the form that asks for a new item, and removing
+	// the item asked whether to remove, each nil while nothing is asked
+	// (libraryacts.go). edits hands your editor the board's terminal
+	// (terminal.NewEditor outside tests).
+	library  libraryView
+	newItem  *itemForm
+	removing *model.LibraryItem
+	edits    func(ctx context.Context, argv []string) *terminal.Handover
 
 	// setup is what the board knows of attn's setup, and its panel (setup.go).
 	setup setupState
@@ -291,7 +320,7 @@ type Model struct {
 // and the default theme (auto).
 func newModel(ctx context.Context, api API, focus Focuser, here Opener, clock func() time.Time) Model {
 	m := Model{ctx: ctx, api: api, focus: focus, here: here, clock: clock, pal: darkPalette(), now: clock(), fetching: true, keys: defaultKeymap(nil),
-		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat, runs: &hostRunner{}, quits: &atomic.Bool{}}
+		mouse: model.MouseWheel, theme: model.ThemeAuto, view: model.ViewZen, environ: os.Environ, stat: os.Stat, edits: terminal.NewEditor, runs: &hostRunner{}, quits: &atomic.Bool{}}
 	if here != nil {
 		m.relaunch = here.Relaunch()
 	}
@@ -315,13 +344,15 @@ type (
 		agent    *agentMsg
 		card     *cardMsg
 		// chief is the chief's desk, nil when it couldn't be fetched (an older
-		// daemon), keeping what the board had; errands are fetched while its view is
-		// open.
-		chief   *model.Chief
-		errands *errandsMsg
+		// daemon), keeping what the board had.
+		chief *model.Chief
 		// proposals are the open proposals, read while the chief counts any
 		// (readsProposals).
 		proposals *proposalsMsg
+		// tasks is what you asked the chief for, read while its view or one of
+		// its agents shows (readsTasks), and task the one whose page is open.
+		tasks *tasksMsg
+		task  *taskMsg
 		// hosts is every host the daemon holds, nil when it couldn't be fetched,
 		// keeping what the board had; hostsErr is why. kept is the machines attn
 		// made that none of them holds.
@@ -447,16 +478,18 @@ func (m Model) later(d time.Duration, msg tea.Msg) tea.Cmd {
 }
 
 // fetchCmd refetches the board (for its search), status, usage, keys and the
-// chief's desk (with errands while its view is open), plus the registry until
-// the board has it and the providers until it has this daemon's; the Archived
+// chief's desk, plus the registry until
+// the board has it and the providers until it has this daemon's; the chief's
+// tasks while they show (readsTasks), and the one whose page is open; the Archived
 // view while open; and the open agent's view and card, with facts while its
 // Overview shows (cardAsk). A registry, providers, usage
 // or keys that can't be fetched (say, an older daemon still running) leave
 // the board as it was and are retried next time; they never keep the board
 // from showing.
 func (m Model) fetchCmd() tea.Cmd {
-	ctx, api, clock, registry, outdated, open, chiefOpen := m.ctx, m.api, m.clock, m.actions == nil, m.outdated, m.open.id, m.chiefOpen
+	ctx, api, clock, registry, outdated, open := m.ctx, m.api, m.clock, m.actions == nil, m.outdated, m.open.id
 	cardAsk, providersRead := m.open.cardAsk(true, m.overview()), m.providersRead
+	tasks, task := m.readsTasks(), m.readsTask()
 	archived, archivedWords, boardWords := m.archived.open, m.archived.search.words(), m.boardWords()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
@@ -485,6 +518,12 @@ func (m Model) fetchCmd() tea.Cmd {
 		if readsProposals(msg.chief) {
 			msg.proposals = fetchProposals(ctx, api)
 		}
+		if tasks {
+			msg.tasks = fetchTasks(ctx, api)
+		}
+		if task != "" {
+			msg.task = fetchTask(ctx, api, task)
+		}
 		if hosts, err := api.Hosts(ctx); err == nil {
 			msg.hosts, msg.kept = cleanHosts(hosts.Hosts), cleanKept(hosts.Kept)
 		} else {
@@ -493,10 +532,6 @@ func (m Model) fetchCmd() tea.Cmd {
 		if !providersRead {
 			served, err := api.Providers(ctx)
 			msg.providers, msg.providersErr = cleanProviders(served.Providers), err
-		}
-		if chiefOpen {
-			e, err := api.ChiefErrands(ctx, "", errandsShown)
-			msg.errands = &errandsMsg{errands: e, err: err}
 		}
 		if archived {
 			list, err := api.Archived(ctx, archivedWords)
@@ -525,11 +560,17 @@ func (m *Model) requestFetch() tea.Cmd {
 }
 
 // setData takes in the cleaned API data and moves the selection to wherever
-// the selected agent went, or to the first match of a fresh search. A nil
-// board or usage leaves the shown one unchanged.
+// the selected agent went (on a narrow screen, see stay), or to the first match
+// of a fresh search. A nil board or usage leaves the shown one unchanged.
 func (m *Model) setData(board *model.Board, status model.Status, usage *model.Usage, at time.Time) {
+	var selected model.Agent
+	newWords := false
 	if board != nil {
+		was := m.board
+		selected, _ = m.selected()
 		m.board = cleanBoard(*board)
+		newWords = was.Search != m.board.Search
+		m.stay(was)
 		// A board fetched while the stream is down may predate the outage; only one
 		// fetched after reconnecting is fresh.
 		if m.disconnectedAt.IsZero() {
@@ -542,6 +583,9 @@ func (m *Model) setData(board *model.Board, status model.Status, usage *model.Us
 	}
 	m.haveData, m.dataAt, m.fetchErr = true, at, ""
 	m.follow()
+	if !newWords {
+		m.leaves(selected)
+	}
 	if board != nil && m.firstMatch {
 		m.selectFirstMatch()
 	}
@@ -628,7 +672,7 @@ func cleanBoard(b model.Board) model.Board {
 func cleanAgent(a model.Agent) model.Agent {
 	a.ID, a.Title, a.Folder, a.Detail, a.TTY, a.Host = clean(a.ID), clean(a.Title), clean(a.Folder), clean(a.Detail), clean(a.TTY), clean(a.Host)
 	a.SessionTitle, a.Goal, a.DoneWhen, a.Cwd = clean(a.SessionTitle), clean(a.Goal), clean(a.DoneWhen), clean(a.Cwd)
-	a.SessionID, a.Model, a.Version = clean(a.SessionID), clean(a.Model), clean(a.Version)
+	a.SessionID, a.Model, a.Version, a.Task = clean(a.SessionID), clean(a.Model), clean(a.Version), clean(a.Task)
 	a.Display.Glyph, a.Display.Label = clean(a.Display.Glyph), clean(a.Display.Label)
 	if r := a.Restart; r != nil {
 		cleaned := *r

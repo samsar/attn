@@ -84,8 +84,12 @@ var (
 // is the pane's. It refuses, wrapping node.ErrCantStart, an OpenCode it
 // can't find or that isn't OpenCode 2, and one whose attn plugin isn't this
 // attn's (on a host, wrapping node.ErrNotInstalled and node.ErrNoHooks);
-// and, wrapping node.ErrCantBegin, an id that isn't OpenCode's.
+// and, wrapping node.ErrCantBegin, an id that isn't OpenCode's. It refuses a
+// first message of attn's (RunSpec.Prompt) too.
 func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
+	if err := spec.NoPrompt(a.Name()); err != nil {
+		return harness.Command{}, err
+	}
 	path, err := a.startable()
 	if err != nil {
 		return harness.Command{}, err

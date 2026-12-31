@@ -320,6 +320,9 @@ func (s *State) JudgeHosting(host string, h node.Hosting, gone func(server strin
 			r.State, r.EndedAt = store.HostedEnded, now
 			b.hosted = append(b.hosted, r)
 			s.tuiWent(r, tuiEnded)
+		case s.startsForTask(r):
+			// Its task's start says how that went, tried again under its id where a
+			// daemon stopped before it did.
 		case resuming && !s.awaiting[op.ID]:
 			// Its start reports how that went.
 		case resuming && r.Server == "" && h.Server == "":
@@ -888,6 +891,13 @@ func (s *State) taken(b *batch, rec store.Agent, session string) string {
 // takenBy is why no other agent is brought back on rec's conversation.
 func takenBy(rec store.Agent) string {
 	return fmt.Sprintf("%s: “%s”", whyTaken, cmp.Or(rec.Card.Title, rec.Title))
+}
+
+// harnessCan reports whether the node runs harness with part among its
+// handshake's capabilities. Callers hold mu.
+func (s *State) harnessCan(harness, part string) bool {
+	i := slices.IndexFunc(s.opts.Harnesses, func(h node.HarnessInfo) bool { return h.ID == harness })
+	return i >= 0 && slices.Contains(s.opts.Harnesses[i].Capabilities, part)
 }
 
 // servedOnly reports whether a's live run has no process of its own and no

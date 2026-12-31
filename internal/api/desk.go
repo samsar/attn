@@ -10,7 +10,6 @@ import (
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
-	"github.com/samsar/attn/internal/store"
 )
 
 // The desk keeps itself current. RunDesk looks at the chief's desk at start
@@ -55,8 +54,6 @@ func (s *Server) RunDesk(ctx context.Context) {
 	if s.opts.Chief == nil {
 		return
 	}
-	defer s.background.Wait()
-	s.firstDesks(ctx)
 	for {
 		s.keepDesk(ctx)
 		select {
@@ -67,29 +64,11 @@ func (s *Server) RunDesk(ctx context.Context) {
 	}
 }
 
-// firstDesks records a row for each desk conversation begun before attn kept
-// memory, so each has its view's size and handoff.
-func (s *Server) firstDesks(ctx context.Context) {
-	desks, err := s.desks(ctx)
-	if err != nil || s.opts.Memory == nil {
-		return
-	}
-	known := map[string]bool{}
-	for _, d := range desks {
-		known[d.Agent] = true
-	}
-	if err := s.opts.State.FirstDesks(known, s.opts.Now()); err != nil {
-		s.log.Warn("attn couldn't record the desks from before memory", "err", err)
-	}
-}
-
-// keepDesk looks at the desk once: judges its shift change, begins a new
-// desk if due, asks a reload for what changed, releases the attn mcp lists
-// held where the chief's changed, reads the last key of a terminal showing
-// it while a reload or a shift change waits on that, and updates its status
-// line.
+// keepDesk looks at the desk once: begins a new desk if due, asks a reload
+// for what changed, releases the attn mcp lists held where the chief's
+// changed, reads the last key of a terminal showing it while a reload waits
+// on that, and updates its status line.
 func (s *Server) keepDesk(ctx context.Context) {
-	s.judgeShift(ctx)
 	s.takeNewDesk(ctx)
 	s.opts.State.ReloadDesk(s.deskCauses(), s.opts.Build.Version, s.opts.Now())
 	s.lookAtTools()
@@ -221,30 +200,18 @@ func (s *Server) tellDeskNote(ctx context.Context) {
 }
 
 // takeNewDesk begins the new desk asked for while one ran, once it is due
-// (state.NewDeskDue), one start at a time with attn chief's. While memory's
-// errands run it hands off first, off this goroutine, one change at a time.
+// (state.NewDeskDue), one start at a time with attn chief's.
 func (s *Server) takeNewDesk(ctx context.Context) {
-	change, ok := s.opts.State.NewDeskDue(s.opts.Now())
-	if !ok {
-		return
-	}
-	if s.memoryOn() {
-		if !s.changing.TryLock() {
-			return
-		}
-		s.background.Go(func() {
-			defer s.changing.Unlock()
-			s.changeDesk(ctx, change)
-			s.hub.publish(s.opts.State.Seq())
-		})
+	if _, ok := s.opts.State.NewDeskDue(s.opts.Now()); !ok {
 		return
 	}
 	s.chiefMu.Lock()
 	defer s.chiefMu.Unlock()
-	if change, ok = s.opts.State.NewDeskDue(s.opts.Now()); !ok {
+	change, ok := s.opts.State.NewDeskDue(s.opts.Now())
+	if !ok {
 		return
 	}
-	if _, err := s.replaceDesk(ctx, change, model.HandoffOff, ""); err != nil {
+	if _, err := s.replaceDesk(ctx, change); err != nil {
 		s.log.Warn("the new chief's desk didn't start; the one running runs on", "err", firstLine(err.Error()))
 	}
 }
@@ -252,11 +219,10 @@ func (s *Server) takeNewDesk(ctx context.Context) {
 // askNewDesk takes a new desk asked for under key while one runs, in env
 // (your login shell's when empty), resuming the earlier desk of agent
 // resume where it names one, and answers: 201 with the new desk if the
-// running one was at its safe point with nothing left to hand off; 202 with
-// the running desk, the new one waiting for its turn to end or its
-// handoff; or why the new one didn't start, the old one still running. It
-// returns false, answering nothing, when no desk runs any more, so the
-// caller starts one as usual. Callers hold chiefMu.
+// running one was at its safe point; 202 with the running desk, the new one
+// waiting for its turn to end; or why the new one didn't start, the old one
+// still running. It returns false, answering nothing, when no desk runs any
+// more, so the caller starts one as usual. Callers hold chiefMu.
 func (s *Server) askNewDesk(ctx context.Context, w http.ResponseWriter, r *http.Request, key string, env []string, resume string) bool {
 	if _, running := s.opts.State.AskNewDesk(key, resume, s.opts.Now()); !running {
 		return false
@@ -264,12 +230,12 @@ func (s *Server) askNewDesk(ctx context.Context, w http.ResponseWriter, r *http.
 	s.keeper.newKey, s.keeper.newEnv = key, env
 	s.hub.publish(s.opts.State.Seq())
 	change, due := s.opts.State.NewDeskDue(s.opts.Now())
-	if !due || !s.nothingLeft(ctx) {
+	if !due {
 		signal(s.deskSoon)
 		s.answerChief(w, r, http.StatusAccepted)
 		return true
 	}
-	spec, err := s.replaceDesk(ctx, change, s.handedAll(), "")
+	spec, err := s.replaceDesk(ctx, change)
 	if err != nil {
 		s.chiefStartFailed(w, r, err, spec)
 		return true
@@ -278,56 +244,13 @@ func (s *Server) askNewDesk(ctx context.Context, w http.ResponseWriter, r *http.
 	return true
 }
 
-// shiftAtOnce begins, at your look, the new desk a shift change due now
-// asks for, where it can go at once (the desk at its safe point, nothing
-// left to hand off), and answers 201 with it; else, where a handoff must
-// run first, it marks the shift under way, so the client waits for the new
-// desk within the handoff's time, and reports false. During the pause or
-// past memory's share of the day the shift change waits, as its handoff
-// would, and the old desk opens. Callers hold chiefMu.
-func (s *Server) shiftAtOnce(ctx context.Context, w http.ResponseWriter, r *http.Request) bool {
-	s.judgeShift(ctx)
-	change, due := s.opts.State.NewDeskDue(s.opts.Now())
-	switch {
-	case !due || !change.Auto || s.errands.ShiftWaits() != "":
-		return false
-	case !s.nothingLeft(ctx):
-		s.opts.State.ShiftHanding(change.Key, s.opts.Now())
-		signal(s.deskSoon)
-		return false
-	}
-	if _, err := s.replaceDesk(ctx, change, model.HandoffDone, ""); err != nil {
-		s.log.Warn("the new chief's desk didn't start; the one running runs on", "err", firstLine(err.Error()))
-		return false
-	}
-	s.answerChief(w, r, http.StatusCreated)
-	return true
-}
-
-// nothingLeft reports whether a new desk may begin with no handoff to run:
-// memory's errands off, or the desk's conversation handed off to its last
-// record.
-func (s *Server) nothingLeft(ctx context.Context) bool {
-	return !s.memoryOn() || s.errands.NothingLeft(ctx)
-}
-
-// handedAll is how the desk's handoff stands when nothing is left to hand
-// off: done, or off while memory's errands are.
-func (s *Server) handedAll() model.Handoff {
-	if s.memoryOn() {
-		return model.HandoffDone
-	}
-	return model.HandoffOff
-}
-
 // replaceDesk begins the new desk change asks for, then ends change.Desk,
 // the running one ("" for none), as done ends a hosted agent: Claude hung
-// up, its conversation kept for attn chief to resume, its handoff recorded
-// as h (why, where it didn't go). The new one starts first because a tmux
-// server hosting nothing would exit under the new start. It returns the
-// run it started or asked for, and why it didn't start, leaving the old one
-// running.
-func (s *Server) replaceDesk(ctx context.Context, change state.DeskChange, h model.Handoff, why string) (node.RunSpec, error) {
+// up, its conversation kept for attn chief to resume. The new one starts
+// first because a tmux server hosting nothing would exit under the new
+// start. It returns the run it started or asked for, and why it didn't
+// start, leaving the old one running.
+func (s *Server) replaceDesk(ctx context.Context, change state.DeskChange) (node.RunSpec, error) {
 	starting, cancel := context.WithTimeout(context.WithoutCancel(ctx), resumeWait)
 	defer cancel()
 	stopWatching := context.AfterFunc(s.stopping, cancel)
@@ -343,42 +266,31 @@ func (s *Server) replaceDesk(ctx context.Context, change state.DeskChange, h mod
 	if change.Resume != "" {
 		err = s.resumeEarlier(starting, change.Key, change.Resume, env)
 	} else {
-		spec, err = s.startNewDesk(starting, change.Key, env, change.Why, chief.HandoffWords(h, why))
+		spec, err = s.startNewDesk(starting, change.Key, env)
 	}
 	if err != nil {
 		s.opts.State.NewDeskEnded(change.Key, chiefStartWords(err), s.opts.Now())
 		return spec, err
 	}
 	if change.Desk != "" {
-		s.endDesk(ctx, change, h, why)
+		s.endDesk(ctx, change)
 	}
 	s.opts.State.NewDeskEnded(change.Key, "", s.opts.Now())
 	s.keeper.newKey, s.keeper.newEnv = "", nil
-	s.log.Info("began a new chief's desk in place of the one running", "why", change.Why, "handoff", h, "resumed", change.Resume != "")
+	s.log.Info("began a new chief's desk in place of the one running", "resumed", change.Resume != "")
 	return spec, nil
 }
 
 // endDesk ends change.Desk, the desk a new one began in place of, as done
-// ends a hosted agent, and records its handoff and its end. A shift change
-// ends it as attn's own act, never yours.
-func (s *Server) endDesk(ctx context.Context, change state.DeskChange, h model.Handoff, why string) {
+// ends a hosted agent, and records its end.
+func (s *Server) endDesk(ctx context.Context, change state.DeskChange) {
 	end := model.ActionRequest{Process: model.ProcessEnd}
-	by := store.SourceYou
-	if change.Auto {
-		by = store.SourceAttn
-	}
-	if _, err := s.opts.State.ActAs(by, change.Desk, model.ActionDone, end, "new-desk:"+change.Key, s.opts.Now()); err != nil {
+	if _, err := s.opts.State.Act(change.Desk, model.ActionDone, end, "new-desk:"+change.Key, s.opts.Now()); err != nil {
 		s.log.Warn("couldn't end the chief's desk a new one began in place of", "err", firstLine(err.Error()))
 	}
 	signal(s.judgeSoon)
 	if s.opts.Memory == nil {
 		return
-	}
-	row, ok := s.deskRow(ctx, change.Desk)
-	if ok {
-		if err := s.opts.Memory.HandOff(ctx, row.Run, h, why); err != nil {
-			s.log.Warn("attn couldn't record how the desk handed off", "err", err)
-		}
 	}
 	if err := s.opts.Memory.EndChiefDesk(ctx, change.Desk, s.opts.Now()); err != nil {
 		s.log.Warn("attn couldn't record that a desk ended", "err", err)

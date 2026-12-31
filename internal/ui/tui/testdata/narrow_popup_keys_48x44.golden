@@ -1,0 +1,44 @@
+╭─ Keys ───────────────────────────────────────╮
+│   / a key, what it does, or where it acts    │
+│                                              │
+│  ON THE BOARD                                │
+│  › h ←        column left                    │
+│    l →        column right                   │
+│    j ↓        move down                      │
+│    k ↑        move up                        │
+│    g home     first                          │
+│    G end      last                           │
+│    !          next that needs you            │
+│    d          details →                      │
+│    t          its transcript →               │
+│    a          archived →                     │
+│    /          search as you type             │
+│    N          new agent                      │
+│    ~ `        chief of staff                 │
+│    S          set up attn                    │
+│    q          quit                           │
+│                                              │
+│  ON THE AGENT, IN ALL FOUR VIEWS             │
+│    ⏎          open here, or transcript →     │
+│    o          open in a tab ↗                │
+│    b          open beside the board ↗        │
+│    s          shell beside the board ↗       │
+│    p          park                           │
+│    w          waiting on…                    │
+│    u          resume                         │
+│    D          done                           │
+│    X          drop (asks first)              │
+│    e          edit card                      │
+│                                              │
+│  IN AGENTS                                   │
+│    T          sort by title ↑↓               │
+│    W          by folder ↑↓                   │
+│    H          by host ↑↓                     │
+│  ▼ 89 more lines                             │
+│                                              │
+│  Column left · on the board · default        │
+│                                              │
+│                                              │
+├──────────────────────────────────────────────┤
+│   r  rebind    j k  move         esc  close  │
+╰──────────────────────────────────────────────╯

@@ -17,7 +17,7 @@ import (
 
 // An agent's card says what it is working on, each field with its author, time
 // and version. Writes are compare-and-set; your fields can't be overwritten
-// until you clear them. The health line is the chief's alone.
+// until you clear them.
 
 // Kinds of refusal a card write returns, each wrapped in a *Refusal, besides
 // ErrNotFound and ErrInvalid.
@@ -41,8 +41,6 @@ const (
 	maxURLBytes       = 2000
 	// maxCardItems is the most decisions, or links, a card holds.
 	maxCardItems = 20
-	// maxHealthWhyRunes caps the chief's reason for its verdict to a line.
-	maxHealthWhyRunes = 200
 	// versionsShown is how many of a card's latest writes it shows.
 	versionsShown = 10
 )
@@ -82,7 +80,7 @@ func (s *State) readCard(rec store.Agent, since int64) (model.Card, error) {
 // stale version (ErrStale) or a write over your field (ErrYours). It re-reads
 // the card after releasing mu, so a slow store holds up no poll.
 func (s *State) WriteCard(id string, by model.Author, version int64, p model.CardPatch, now time.Time) (model.Card, error) {
-	written, rec, err := s.lockedWriteCard(id, by, writeNote{}, version, p, now)
+	written, rec, err := s.lockedWriteCard(id, by, version, p, now)
 	if err != nil {
 		return model.Card{}, err
 	}
@@ -94,28 +92,13 @@ func (s *State) WriteCard(id string, by model.Author, version int64, p model.Car
 	return c, nil
 }
 
-// WriteErrandCard is WriteCard by the chief for errand, recording the errand
-// and scrubbed-secret count in its event. It returns the fields it wrote.
-func (s *State) WriteErrandCard(id string, version int64, p model.CardPatch, errand string, scrubbed int, now time.Time) ([]string, error) {
-	c, _, err := s.lockedWriteCard(id, model.AuthorChief, writeNote{errand: errand, scrubbed: scrubbed}, version, p, now)
-	if err != nil {
-		return nil, err
-	}
-	// The card as written holds only its own write's version.
-	var wrote []string
-	for _, v := range c.Versions {
-		wrote = append(wrote, v.Fields...)
-	}
-	return wrote, nil
-}
-
 // WriteChiefCard writes p on agent id's card as the chief's desk, read at
 // version: the fields it writes itself (where it stands, next step, what it
 // needs from you while it does, decisions, the goal) as the chief, scrubbed,
 // where you haven't written them; each one you wrote it proposes instead,
-// with p's why, in the same write. A title, done-when, links or how it's
-// going is refused, and so is a write past the desk's caps. The card it
-// answers lists the proposals made.
+// with p's why, in the same write. A title, done-when or links is refused,
+// and so is a write past the desk's caps. The card it answers lists the
+// proposals made.
 func (s *State) WriteChiefCard(id string, version int64, p model.CardPatch, from FromDesk, now time.Time) (model.Card, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -206,8 +189,6 @@ func chiefsOwn(p model.CardPatch) error {
 		return refuse(ErrInvalid, "write_card writes no title or done-when: propose them, and the person accepts or declines")
 	case p.Links != nil:
 		return refuse(ErrInvalid, "write_card writes no links yet")
-	case p.Health != nil:
-		return refuse(ErrInvalid, "how it's going is the card errands' alone")
 	case !p.Writes():
 		return refuse(ErrInvalid, "a write of a card names a field to write")
 	}
@@ -303,11 +284,10 @@ func (s *State) scrubPatch(p model.CardPatch) (model.CardPatch, int) {
 }
 
 // writeNote is where a card write came from, which its event keeps: the
-// errand a chief's write came from and how many secrets the scrubber removed
-// from its packet or words, the chief's desk (write_card), or the proposal
-// you accepted; zero for a write of yours or attn's own.
+// chief's desk (write_card) and how many secrets the scrubber removed from
+// its words, or the proposal you accepted; zero for a write of yours or
+// attn's own.
 type writeNote struct {
-	errand   string
 	scrubbed int
 	desk     bool
 	proposal string
@@ -315,7 +295,7 @@ type writeNote struct {
 
 // lockedWriteCard is WriteCard's write under mu: it returns the card as
 // written and the agent's row as it then is.
-func (s *State) lockedWriteCard(id string, by model.Author, note writeNote, version int64, p model.CardPatch, now time.Time) (model.Card, store.Agent, error) {
+func (s *State) lockedWriteCard(id string, by model.Author, version int64, p model.CardPatch, now time.Time) (model.Card, store.Agent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now = stamp(now)
@@ -340,7 +320,7 @@ func (s *State) lockedWriteCard(id string, by model.Author, note writeNote, vers
 		p = whileItNeedsYou(p, a, was)
 	}
 	b := newBatch()
-	rec, err := writeCard(b, a.rec, was, by, note, p, now)
+	rec, err := writeCard(b, a.rec, was, by, writeNote{}, p, now)
 	if err != nil {
 		return model.Card{}, store.Agent{}, err
 	}
@@ -385,9 +365,6 @@ func (s *State) cardFields(id string) (map[string]store.CardField, error) {
 // version, and returns rec with the board's view of its card; was is the stored
 // fields. Unchanged fields aren't written. Callers hold mu.
 func writeCard(b *batch, rec store.Agent, was map[string]store.CardField, by model.Author, note writeNote, p model.CardPatch, now time.Time) (store.Agent, error) {
-	if by != model.AuthorChief && p.Health != nil && !p.Health.Empty() {
-		return store.Agent{}, refuse(ErrInvalid, "how it's going is the chief's to say: you can clear it, not write it")
-	}
 	writes, err := fieldWrites(p, rec.Title)
 	if err != nil {
 		return store.Agent{}, err
@@ -406,7 +383,10 @@ func writeCard(b *batch, rec store.Agent, was map[string]store.CardField, by mod
 		names = append(names, w.name)
 		switch w.name {
 		case model.FieldTitle:
-			rec.Card.Title = w.value
+			rec.Card.Title, rec.Card.TitleBy = w.value, by
+			if w.value == "" {
+				rec.Card.TitleBy = ""
+			}
 		case model.FieldGoal:
 			rec.Card.Goal = w.value
 		case model.FieldDoneWhen:
@@ -419,14 +399,18 @@ func writeCard(b *batch, rec store.Agent, was map[string]store.CardField, by mod
 	rec.Card.Version = version
 	b.cardVersions = append(b.cardVersions, store.CardVersion{AgentID: rec.ID, Version: version, By: by, At: now, Fields: names})
 	return rec, b.event(rec, now, sourceOf(by), store.EventCard, cardPayload{
-		Version: version, Fields: names, Errand: note.errand, Scrubbed: note.scrubbed, Desk: note.desk, Proposal: note.proposal,
+		Version: version, Fields: names, Scrubbed: note.scrubbed, Desk: note.desk, Proposal: note.proposal,
 	})
 }
 
 // sourceOf returns the event source of a card write by by.
 func sourceOf(by model.Author) store.Source {
-	if by == model.AuthorChief {
+	switch by {
+	case model.AuthorChief:
 		return store.SourceChief
+	case model.AuthorAgent:
+		return store.SourceAgent
+	case model.AuthorYou, model.AuthorClaude:
 	}
 	return store.SourceYou
 }
@@ -471,62 +455,29 @@ func fieldWrites(p model.CardPatch, claudes string) ([]fieldWrite, error) {
 		}
 		out = append(out, fieldWrite{model.FieldLinks, listValue(links)})
 	}
-	if p.Health != nil {
-		health, err := healthValue(*p.Health)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, fieldWrite{model.FieldHealth, health})
-	}
 	return out, nil
 }
 
-// healthValue returns h as the store keeps it: a JSON object of its verdict
-// and why, cleaned, or nothing for an empty line, which clears it.
-func healthValue(h model.HealthLine) (string, error) {
-	h.Why = textutil.Clean(h.Why, maxHealthWhyRunes)
+// clearNeeds clears the needs line on rec's card that the chief wrote, or the
+// agent itself, as whoever did, once the agent went on at since; yours stays,
+// and so does one the agent has written in its new turn. Callers hold mu.
+func (s *State) clearNeeds(b *batch, rec store.Agent, since, now time.Time) (store.Agent, error) {
+	was, err := s.cardFields(rec.ID)
+	if err != nil {
+		return store.Agent{}, err
+	}
+	f, ok := was[model.FieldNeeds]
 	switch {
-	case h.Empty():
-		return "", nil
-	case !slices.Contains(model.Verdicts, h.Verdict):
-		return "", refuse(ErrInvalid, "how it's going is fine, watch or stuck, not %q", textutil.Clean(string(h.Verdict), 20))
-	}
-	b, err := json.Marshal(h)
-	if err != nil {
-		return "", fmt.Errorf("encode a health line: %w", err)
-	}
-	return string(b), nil
-}
-
-// clearHealth clears rec's card's health line, if any, as the chief, to b,
-// as rec leaves the board: the chief's verdict on how it was going says
-// nothing about it if it comes back. Callers hold mu.
-func (s *State) clearHealth(b *batch, rec store.Agent, now time.Time) (store.Agent, error) {
-	was, err := s.cardFields(rec.ID)
-	if err != nil {
-		return store.Agent{}, err
-	}
-	if f, ok := was[model.FieldHealth]; !ok || emptyValue(f.Value) {
+	case !ok || emptyValue(f.Value), f.By != model.AuthorChief && f.By != model.AuthorAgent:
+		return rec, nil
+	case f.By == model.AuthorAgent && f.At.After(since):
 		return rec, nil
 	}
-	return writeCard(b, rec, was, model.AuthorChief, writeNote{}, model.CardPatch{Health: &model.HealthLine{}}, now)
-}
-
-// clearChiefsNeeds clears the chief's needs line on rec's card, as the chief,
-// once the agent moves on; yours stays. Callers hold mu.
-func (s *State) clearChiefsNeeds(b *batch, rec store.Agent, now time.Time) (store.Agent, error) {
-	was, err := s.cardFields(rec.ID)
-	if err != nil {
-		return store.Agent{}, err
-	}
-	if f, ok := was[model.FieldNeeds]; !ok || f.By != model.AuthorChief || emptyValue(f.Value) {
-		return rec, nil
-	}
-	return writeCard(b, rec, was, model.AuthorChief, writeNote{}, model.CardPatch{Needs: new("")}, now)
+	return writeCard(b, rec, was, f.By, writeNote{}, model.CardPatch{Needs: new("")}, now)
 }
 
 // whileItNeedsYou drops the needs field from p, a chief's write on a's card,
-// once a no longer needs you (an errand may have judged it earlier), clearing
+// once a no longer needs you (the chief may have judged it earlier), clearing
 // the chief's old needs instead, or while attn hasn't seen what a does.
 func whileItNeedsYou(p model.CardPatch, a agent, was map[string]store.CardField) model.CardPatch {
 	if p.Needs == nil || *p.Needs == "" || a.known.activity == model.ActivityNeedsYou {
@@ -634,14 +585,6 @@ func cardOf(rec store.Agent, fields []store.CardField, versions []store.CardVers
 			c.Links.Written = w
 			if err := json.Unmarshal([]byte(f.Value), &c.Links.Value); err != nil {
 				return model.Card{}, fmt.Errorf("read the links of %s: %w", rec.ID, err)
-			}
-		case model.FieldHealth:
-			c.Health.Written = w
-			if f.Value == "" {
-				continue
-			}
-			if err := json.Unmarshal([]byte(f.Value), &c.Health.Value); err != nil {
-				return model.Card{}, fmt.Errorf("read how %s is going: %w", rec.ID, err)
 			}
 		default:
 			if t := c.TextField(f.Name); t != nil {

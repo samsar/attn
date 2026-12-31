@@ -26,9 +26,6 @@ conversations: 1
       "value": "go 1.27",
       "version": 1
     },
-    "health": {
-      "value": {}
-    },
     "links": {
       "value": []
     },

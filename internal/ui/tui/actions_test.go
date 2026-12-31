@@ -244,17 +244,6 @@ func boldRuns(s string) int {
 	return len(regexp.MustCompile(`\x1b\[(?:[0-9;]*;)?1(?:;[0-9;]*)?m`).FindAllString(s, -1))
 }
 
-// z is not a registry key: it sends nothing.
-func TestNoUndoKey(t *testing.T) {
-	m, api := apiModel(t, loadFixture(t, "mixed"), 120, 32)
-	for _, k := range []string{"z", "j", "z"} {
-		m, _ = pressCmd(t, m, k)
-	}
-	if m.form != nil || len(api.acts) != 0 {
-		t.Errorf("z: form %v, acts %+v", m.form != nil, api.acts)
-	}
-}
-
 // An action needing a param the board can't ask for is neither offered nor
 // sent: without it, it would only be refused or take a default.
 func TestActionWithAParamTheBoardCantAsk(t *testing.T) {
@@ -262,11 +251,11 @@ func TestActionWithAParamTheBoardCantAsk(t *testing.T) {
 	f.Board.Columns[0].Rows[0].Actions = append(f.Board.Columns[0].Rows[0].Actions, "undo")
 	m, api := apiModel(t, f, 200, 32)
 	m.actions = append(m.actions, model.Action{
-		Name: "undo", Label: "Undo", Group: model.GroupStatus, Key: "z", Nav: model.NavInPlace, Executes: "server",
+		Name: "undo", Label: "Undo", Group: model.GroupStatus, Key: "0", Nav: model.NavInPlace, Executes: "server",
 		Params: []model.Param{{Name: "change", Kind: "change", Label: "the change to undo", Required: true}},
 	})
-	if m, cmd := pressCmd(t, m, "z"); cmd != nil || m.form != nil || len(api.acts) != 0 {
-		t.Errorf("z: cmd %v, form %v, acts %+v", cmd != nil, m.form != nil, api.acts)
+	if m, cmd := pressCmd(t, m, "0"); cmd != nil || m.form != nil || len(api.acts) != 0 {
+		t.Errorf("0: cmd %v, form %v, acts %+v", cmd != nil, m.form != nil, api.acts)
 	}
 	if bar := ansi.Strip(m.statusBar()); strings.Contains(bar, "undo") {
 		t.Errorf("the status bar offers undo: %s", bar)

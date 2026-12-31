@@ -38,7 +38,7 @@ func onlyView(changes []model.KeyChange, v model.View) bool {
 // daemon.
 func switchZen(t *testing.T, m Model) Model {
 	t.Helper()
-	m, cmd := pressCmd(t, m, "ctrl+z")
+	m, cmd := pressCmd(t, m, "z")
 	if cmd == nil {
 		return m
 	}
@@ -99,8 +99,8 @@ func TestZenSwitchesEveryScreen(t *testing.T) {
 		t.Run(screen.name, func(t *testing.T) {
 			m, api := zenModel(t, cardFixture(t), 200, 50)
 			m = screen.open(t, m)
-			if got := statusWords(m); got != "ctrl+z show more" {
-				t.Errorf("zen: the status bar %q, want ctrl+z show more alone", got)
+			if got := statusWords(m); got != "z show more" {
+				t.Errorf("zen: the status bar %q, want z show more alone", got)
 			}
 			if bar := ansi.Strip(m.locationBar()); strings.Contains(bar, "?  keys") {
 				t.Errorf("zen: the location bar names keys: %q", bar)
@@ -109,8 +109,8 @@ func TestZenSwitchesEveryScreen(t *testing.T) {
 			if m.zen() || !onlyView(api.changes, model.ViewFull) {
 				t.Fatalf("after the key: zen %v, changes %+v; want full, saved", m.zen(), api.changes)
 			}
-			if got := statusWords(m); !strings.Contains(got, screen.hint) || !strings.HasSuffix(got, "ctrl+z show less") {
-				t.Errorf("full: the status bar %q, want %s, and ctrl+z show less at the right", got, screen.hint)
+			if got := statusWords(m); !strings.Contains(got, screen.hint) || !strings.HasSuffix(got, "z show less") {
+				t.Errorf("full: the status bar %q, want %s, and z show less at the right", got, screen.hint)
 			}
 			if bar := ansi.Strip(m.locationBar()); !strings.Contains(bar, "?  keys") && !m.boxed() {
 				t.Errorf("full: the location bar %q, want ?  keys", bar)
@@ -156,7 +156,7 @@ func TestZenSwitchesEveryScreen(t *testing.T) {
 func TestZenSaveRefused(t *testing.T) {
 	m, api := zenModel(t, cardFixture(t), 120, 32)
 	api.keysErr = errors.New("config.yaml is read-only")
-	m, cmd := pressCmd(t, m, "ctrl+z")
+	m, cmd := pressCmd(t, m, "z")
 	if m.zen() {
 		t.Error("full isn't shown while the daemon saves it")
 	}
@@ -171,7 +171,7 @@ func TestZenSaveRefused(t *testing.T) {
 func TestZenFromThePalette(t *testing.T) {
 	m, _ := zenModel(t, cardFixture(t), 120, 32)
 	for _, words := range []string{"zen", "zen view", "full", "minimal", "details", "keys", "show more", "less"} {
-		if got := paletteList(typePalette(t, press(t, m, ":"), words)); !slices.Contains(got, "action Show more ctrl+z") {
+		if got := paletteList(typePalette(t, press(t, m, ":"), words)); !slices.Contains(got, "action Show more z") {
 			t.Errorf("%q: the palette %q lacks the Show more row", words, got)
 		}
 	}
@@ -179,7 +179,7 @@ func TestZenFromThePalette(t *testing.T) {
 	if m = runPalette(t, m, "zen"); m.zen() || !onlyView(api.changes, model.ViewFull) {
 		t.Errorf("the row run: zen %v, changes %+v", m.zen(), api.changes)
 	}
-	if got := paletteList(typePalette(t, press(t, m, ":"), "zen")); !slices.Contains(got, "action Show less ctrl+z") {
+	if got := paletteList(typePalette(t, press(t, m, ":"), "zen")); !slices.Contains(got, "action Show less z") {
 		t.Errorf("full: the palette %q lacks the Show less row", got)
 	}
 }
@@ -193,9 +193,9 @@ func TestZenStatusBarEnd(t *testing.T) {
 			for _, lost := range []bool{false, true} {
 				name := fmt.Sprintf("%d wide, zen %v, disconnected %v", w, zen, lost)
 				m, _ := zenModel(t, cardFixture(t), w, 24)
-				hint := "ctrl+z  show more"
+				hint := "z  show more"
 				if !zen {
-					m, hint = switchZen(t, m), "ctrl+z  show less"
+					m, hint = switchZen(t, m), "z  show less"
 				}
 				want := hint + " "
 				if lost {

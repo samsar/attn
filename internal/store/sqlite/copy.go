@@ -55,7 +55,10 @@ const projectOf = `CASE WHEN instr(a.cwd, '/.claude/worktrees/') > 0
 // entirely: operations (events record every reply, resume, restart and
 // move; operations hold reply hashes and idempotency keys),
 // action_requests (idempotency answers), transcript_reads (transcript
-// paths), kept_transcripts (folder names), rolled_days and goose's table.
+// paths), kept_transcripts (folder names), task_requests, tasks and
+// task_messages (what you asked and what each agent was told, whole),
+// chief_wakes and chief_says (what attn told the desk, and the desk you),
+// rolled_days and goose's table.
 // Omitted from the rest: run and hosted-run arguments, which can contain a
 // prompt or settings string, a hosted run's server and turn, and, from the
 // event of your archiving an agent, the process attn ended (intentPayload in
@@ -148,11 +151,6 @@ var copyTables = []copyTable{
 			{"used_percent", "REAL"}, {"resets_at", "INTEGER"}, {"host", "TEXT"}, {"limit_id", "TEXT"}, {"minutes", "INTEGER"},
 		},
 		fill: `SELECT harness, config_dir, window, reported_at, used_percent, resets_at, host, limit_id, minutes FROM src.usage_samples`,
-	},
-	{
-		name:    "errands",
-		columns: errandCopyColumns,
-		fill:    `SELECT ` + columnNames(errandCopyColumns) + ` FROM src.errands`,
 	},
 }
 

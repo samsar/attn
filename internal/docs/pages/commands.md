@@ -235,19 +235,12 @@ it restarts the desk at its next safe point, resuming the same
 conversation in the same tmux session, the chief's view saying so. attn
 writes its prompt, prompt.md, in its home at each start; yours,
 prompt.local.md beside it, comes after it, and attn never writes it; then
-the view of its memory, the notes it keeps across conversations (attn
-chief forget forgets them). With memory's errands on (chief: {errands:
-[memory]}), attn changes the desk's shift by itself once you have been
-away 6 hours (chief: rotate:), handing the conversation into memory and
-beginning a new desk on it. The first time, Claude asks whether to trust the
-desk's folder: answer in the desk. It needs Claude Code 2.1.304 or
-later, and config.yaml's chief: off stops it starting (one running runs
-on until you end it, /exit in the desk). attn attach chief opens the one
-running.
-
-The desk runs on Claude alone yet. With chief: {harness: codex} the
-chief's errands run on Codex, and the desk doesn't start until you take
-that out.
+the newest notes of its memory, which it keeps across conversations (attn
+chief forget forgets them). The first time, Claude asks whether to trust
+the desk's folder: answer in the desk. It runs on Claude alone yet, and
+needs Claude Code 2.1.304 or later. config.yaml's chief: off stops it
+starting (one running runs on until you end it, /exit in the desk). attn
+attach chief opens the one running.
 ```
 
 Flags:
@@ -266,11 +259,11 @@ attn chief forget you|<folder>|--all [flags]
 
 ```text
 Forget the chief of staff's notes whole: yours (you), a project's (its
-folder), or every note (--all). Their words leave attn.db, its index and
-every summary over them, and the scope's log begins again; the desk's
-prompt is written again without them, and the desk reloads at its next
-safe point. One note at a time is the Memory view's x, or the chief's
-own memory_forget, which Claude asks you about each time.
+folder), or every note (--all). Their words leave attn.db and its index,
+and the scope's log begins again; the desk's prompt is written again
+without them, and the desk reloads at its next safe point. One note at
+a time is the Memory view's x, or the chief's own memory_forget, which
+Claude asks you about each time.
 
 A forget doesn't reach attn's backups of attn.db until they roll off (7
 daily copies, 3 before a change), nor Claude's own transcripts of the
@@ -416,14 +409,13 @@ reaching it are doing, how long Claude keeps a transcript nobody uses and
 what attn copies of those it deletes, and the tmux attn new starts agents
 in, with attn's own tmux server; whether Claude is signed in (it runs claude auth
 status, reading only whether and how); and, where the daemon runs, the
-chief of staff (running, off, or why it can't start, and its shift
-change), its errands (off, on, paused and why, and today's count against
-the cap), and each host in config.yaml (connected, or its state and
-why), with its OpenCode, Codex and Antigravity where this machine's are on:
-the version, the accounts connected or the sign-in, and attn's plugin or
-hooks. It changes nothing, though on Linux it may unpack attn's own tmux
-into attn's home, and never starts the daemon, a tmux server or OpenCode.
-It exits 1 when something is broken.
+chief of staff (running, off, or why it can't start), and each host in
+config.yaml (connected, or its state and why), with its OpenCode, Codex
+and Antigravity where this machine's are on: the version, the accounts
+connected or the sign-in, and attn's plugin or hooks. It changes nothing,
+though on Linux it may unpack attn's own tmux into attn's home, and never
+starts the daemon, a tmux server or OpenCode. It exits 1 when something is
+broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",
 "text", "fix"}]}, each verdict pass, warn or fail, and fix, where there is
@@ -955,7 +947,7 @@ Change them in config.yaml, in the attn home:
 
 or from the board: its keys (?), select one, press r, then the new key; its
 command palette (: or ctrl+k) for the mouse, the theme and the status line;
-its zen key (ctrl+z) for the view.
+its zen key (z) for the view.
 attn keys check checks a file without loading it.
 ```
 
@@ -987,6 +979,124 @@ a harnesses: that names a harness attn doesn't run, or a path that isn't
 absolute. It exits 1 on any. It never starts the daemon, which reloads the
 home's file itself as you save it (and takes harnesses: at attn daemon
 restart).
+```
+
+## attn library
+
+Your rules, workflows and notes, as files
+
+```text
+attn library
+```
+
+```text
+The library is one place for how you want work done: rules for every task,
+workflows for one kind of task, and notes on why. Each is a markdown file in
+~/.attn/library's rules, workflows or notes folder: change them there as you
+like, and attn reads them as they are. The board shows them on 7.
+
+An item's title is its file's first heading. They are plain text: keep
+passwords, keys and tokens out of them.
+```
+
+## attn library add
+
+Add an item, from a file or stdin
+
+```text
+attn library add <kind> <name> [flags]
+```
+
+```text
+Add an item: a rule, workflow or note. Its text is what is on stdin, or in
+--file, which attn copies. It never replaces an item: attn library edit changes
+one.
+
+A name is letters, digits, - and _, 64 at most, and a text 64 KiB at most. Keep
+passwords, keys and tokens out of it.
+```
+
+Flags:
+
+```text
+      --file string   the file whose text to add, instead of stdin
+```
+
+## attn library edit
+
+Open an item in your editor
+
+```text
+attn library edit <kind> <name>
+```
+
+```text
+Open an item's file in your editor: $VISUAL, else $EDITOR, else vi. Either can
+hold arguments, as in "code --wait".
+```
+
+## attn library list
+
+List what is in the library
+
+```text
+attn library list [flags]
+```
+
+```text
+List what is in the library: the rules, then the workflows, then the notes,
+each by title. A file attn doesn't read is listed with the reason.
+
+--search keeps those that hold each of its words, in any case. --json prints
+them as the API serves them.
+```
+
+Flags:
+
+```text
+      --json            print the library as JSON
+      --search string   only those that hold each of these words
+```
+
+## attn library remove
+
+Take an item out of the library
+
+```text
+attn library remove <kind> <name> [flags]
+```
+
+```text
+Take an item out of the library. It asks first, and --yes answers it. The file
+isn't deleted: it moves to ~/.attn/library/.removed, where it stays until you
+delete it.
+```
+
+Flags:
+
+```text
+      --yes   don't ask first
+```
+
+## attn library show
+
+Print one item
+
+```text
+attn library show <kind> <name> [flags]
+```
+
+```text
+Print one item's text, as its file has it. The kind is rule, workflow or note.
+
+--json prints it with its title, its file and its version, as the API serves
+it.
+```
+
+Flags:
+
+```text
+      --json   print the item as JSON
 ```
 
 ## attn mcp
@@ -1040,14 +1150,19 @@ The chief of staff's desk (attn chief) runs it as attn mcp --as chief,
 which says so with every request: the daemon serves it the chief's
 tools, and its log names the chief beside attn-mcp. It gets the same
 reads, its memory's tools beside them (memory_wake, memory_recall,
-memory_zoom, memory_note and memory_forget), and its change tools
-(write_card, propose and proposals), which no other attn mcp serves.
+memory_note and memory_forget), its change tools (write_card, propose
+and proposals) and those of its tasks (tasks, start_task, message_agent,
+end_task, leave_alone and tell_person), which no other attn mcp serves.
+
+An agent the chief starts gets one of its own, for its session alone, as
+attn mcp --as task:<id>, the task's id: the reads, and card, which writes
+the agent's own card and no other.
 ```
 
 Flags:
 
 ```text
-      --as string   whom it serves, which chooses its tools and names it in the daemon's log: chief, for the chief of staff's desk, its memory's tools beside the reads
+      --as string   whom it serves, which chooses its tools and names it in the daemon's log: chief, for the chief of staff's desk, or task:<id>, for the agent of that task of its
 ```
 
 ## attn new
@@ -1510,8 +1625,8 @@ CLI, its start at login, and attn's tools (attn mcp) where setup gave them;
 then stop the daemon. It asks first; --yes answers for you.
 
 The agents attn hosts go on running in its tmux, and attn's own folder stays,
-with your history and config.yaml. It ends by saying how to remove both, and
-attn itself.
+with your history, your library and config.yaml. It ends by saying how to
+remove both, and attn itself.
 ```
 
 Flags:

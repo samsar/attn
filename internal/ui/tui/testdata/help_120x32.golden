@@ -8,22 +8,22 @@
   │    k ↑     move up                      4         the chief's view           j ↓        scroll down              │
   │    g home  first                        5         the chief's memory         k ↑        scroll up                │
   │    G end   last                         6         search conversations       ctrl+f ⇟   page down                │
-  │    !       next that needs you                                               ctrl+b ⇞   page up                  │
-  │    d       details →                  IN A TRANSCRIPT                        tab        next tab                 │
-  │    t       its transcript →             ⏎         whole output               shift+tab  previous tab             │
-  │    a       archived →                   F         follow it again            1          Overview                 │
-  │    /       search as you type           t         timestamps                 2 l        Transcript               │
-  │    N       new agent                    g home    first                      3          Conversations            │
-  │    ~ `     chief of staff               G end     last, following            4          Events                   │
-  │    S       set up attn                                                       5          Background               │
-  │    q       quit                       IN THE ARCHIVED VIEW                                                       │
-  │                                         /         search as you type       ANYWHERE                              │
-  │  ON THE AGENT, IN ALL FOUR VIEWS        ctrl+f ⇟  page down                  ?          these keys               │
-  │    ⏎       open here, zoom, go to ↗     ctrl+b ⇞  page up                    : ctrl+k   the command palette      │
-  │    o       open in a tab ↗              u         bring it back              ctrl+z     show less                │
-  │    b       open beside the board ↗      d         details →                  esc        back ←, always           │
-  │    s       shell beside the board ↗     t         its transcript →           ctrl+c     quit, always             │
-  │  ▼ 15 more lines                                                                                                 │
+  │    !       next that needs you          7         your library               ctrl+b ⇞   page up                  │
+  │    d       details →                                                         tab        next tab                 │
+  │    t       its transcript →           IN A TRANSCRIPT                        shift+tab  previous tab             │
+  │    a       archived →                   ⏎         whole output               1          Overview                 │
+  │    /       search as you type           F         follow it again            2 l        Transcript               │
+  │    N       new agent                    t         timestamps                 3          Conversations            │
+  │    ~ `     chief of staff               g home    first                      4          Events                   │
+  │    S       set up attn                  G end     last, following            5          Background               │
+  │    q       quit                                                                                                  │
+  │                                       IN THE ARCHIVED VIEW                 ANYWHERE                              │
+  │  ON THE AGENT, IN ALL FOUR VIEWS        /         search as you type         ?          these keys               │
+  │    ⏎       open here, zoom, go to ↗     ctrl+f ⇟  page down                  : ctrl+k   the command palette      │
+  │    o       open in a tab ↗              ctrl+b ⇞  page up                    z          show less                │
+  │    b       open beside the board ↗      u         bring it back              esc        back ←, always           │
+  │    s       shell beside the board ↗     d         details →                  ctrl+c     quit, always             │
+  │  ▼ 23 more lines                                                                                                 │
   │                                                                                                                  │
   │  Column left · on the board · default                                                                            │
   │                                                                                                                  │

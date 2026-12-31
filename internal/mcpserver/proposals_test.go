@@ -119,7 +119,7 @@ func TestProposalToolsAnnotations(t *testing.T) {
 	for _, tool := range list.Tools {
 		byName[tool.Name] = tool
 	}
-	if want := len(yourTools) + 8; len(list.Tools) != want {
+	if want := len(yourTools) + 7; len(list.Tools) != want {
 		t.Errorf("the chief's %d tools, want %d", len(list.Tools), want)
 	}
 	for name, want := range map[string]struct{ readOnly, idempotent bool }{

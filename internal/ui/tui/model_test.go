@@ -21,6 +21,7 @@ import (
 	"github.com/samsar/attn/internal/api/apitest"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/library"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -69,6 +70,20 @@ type fakeAPI struct {
 	answers     []string
 	answerErr   error
 	noProposals bool
+	// tasks is what you asked the chief for as served, and details what it told
+	// each task's agent, by id; tasksErr fails the reads of both, and noTasks
+	// answers as a daemon that serves none. taskReads counts the reads of tasks;
+	// calledOff is the tasks called off, which cancelErr refuses.
+	tasks     model.Tasks
+	details   map[string]model.TaskDetail
+	tasksErr  error
+	noTasks   bool
+	taskReads int
+	calledOff []string
+	// lineAnswers are your answers to the chief's lines, which sayErr refuses.
+	lineAnswers []string
+	sayErr      error
+	cancelErr   error
 	// memory and notes are the chief's memory served, notePage notes at a
 	// time when set; recalls are the words asked of it, and forgets the
 	// forgets.
@@ -201,13 +216,16 @@ type fakeAPI struct {
 	// chief is the desk GET /v1/chief returns, refused when noChief (an older
 	// daemon); chiefStarts are the starts asked, answered with startedChief or
 	// chiefErr.
-	chief   model.Chief
-	noChief bool
-	// errands is what GET /v1/chief/errands answers.
-	errands      model.Errands
+	chief        model.Chief
+	noChief      bool
 	chiefStarts  []model.ChiefRequest
 	startedChief model.Chief
 	chiefErr     error
+	// files is the library served, none in a daemon without one; librarySearches
+	// is the words it was asked for, and libraryErr fails each read of it.
+	files           *library.Library
+	librarySearches []string
+	libraryErr      error
 	// stars counts the asks for a star recorded, each failing with starErr
 	// when set.
 	stars   int
@@ -275,15 +293,6 @@ func (f *fakeAPI) Chief(context.Context) (model.Chief, error) {
 		return model.Chief{}, &client.APIError{Status: http.StatusNotFound}
 	}
 	return f.chief, nil
-}
-
-func (f *fakeAPI) ChiefErrands(context.Context, string, int) (model.Errands, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.noChief {
-		return model.Errands{}, &client.APIError{Status: http.StatusNotFound}
-	}
-	return f.errands, nil
 }
 
 func (f *fakeAPI) Memory(context.Context) (model.Memory, error) {

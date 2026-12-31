@@ -1,0 +1,44 @@
+╭─ What's new  v0.6.1 ─────────────────────────╮
+│                                              │
+│  A chief that runs your tasks, and a board   │
+│  that fits a phone                           │
+│                                              │
+│  · Tell the chief (~) what you want done:    │
+│    it starts an agent for each task, hears   │
+│    from them, and brings you what only you   │
+│    can settle.                               │
+│                                              │
+│  · Its view (4) shows one card at a time.    │
+│    Answer a decision there with 1 to 4, or   │
+│    r in your own words.                      │
+│                                              │
+│  · Your library (7) keeps your rules,        │
+│    workflows and notes, as files you edit    │
+│    in your own editor.                       │
+│                                              │
+│  · Under 60 columns every view fits a        │
+│    phone, and takes taps.                    │
+│                                              │
+│  · z shows more or less, in place of         │
+│    ctrl+z. The chief's errands and shift     │
+│    change are gone.                          │
+│                                              │
+│  v0.6.0                                      │
+│  Search on every agent and host, and a new   │
+│  look                                        │
+│  · Search (6) finds what was said in Codex   │
+│    and OpenCode too, and on your hosts.      │
+│  · attn reply reaches OpenCode agents. They  │
+│    restart onto a new version, and a         │
+│    session of yours opens in attn beside     │
+│    your own window.                          │
+│  · An agent's Overview is one column: its    │
+│    goal first, then what you asked and what  │
+│    it answered.                              │
+│  · Every popup looks and works the same,     │
+│    and New agent remembers the last host     │
+│    and agent you chose.                      │
+│                                              │
+├──────────────────────────────────────────────┤
+│                                  esc  close  │
+╰──────────────────────────────────────────────╯

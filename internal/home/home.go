@@ -69,6 +69,7 @@ func (h Home) DB() string            { return filepath.Join(h.Path, "attn.db") }
 func (h Home) SearchDB() string      { return filepath.Join(h.Path, "search.db") }
 func (h Home) Config() string        { return filepath.Join(h.Path, "config.yaml") }
 func (h Home) BackupsDir() string    { return filepath.Join(h.Path, "backups") }
+func (h Home) Library() string       { return filepath.Join(h.Path, "library") }
 func (h Home) SpoolDir() string      { return filepath.Join(h.Path, "spool") }
 func (h Home) HookSpool() string     { return filepath.Join(h.SpoolDir(), "hooks.jsonl") }
 func (h Home) QueuedReplies() string { return filepath.Join(h.Path, "replies.json") }
@@ -85,6 +86,10 @@ func (h Home) Tmux() string { return filepath.Join(h.Path, "tmux") }
 // can't reach.
 func (h Home) Chief() string       { return filepath.Join(h.Path, "chief") }
 func (h Home) ChiefConfig() string { return filepath.Join(h.Path, "chief-config") }
+
+// ChiefTasks holds, for each task of the chief's, what its agent's own attn mcp
+// starts by.
+func (h Home) ChiefTasks() string { return filepath.Join(h.Path, "chief-tasks") }
 
 // Agy is a home for Antigravity's CLI, agy, of attn's own: attn asks it for your
 // usage there, so that the question writes nothing in yours.

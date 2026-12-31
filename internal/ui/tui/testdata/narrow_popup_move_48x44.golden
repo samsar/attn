@@ -1,0 +1,44 @@
+ board                                          
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Needs you 5   Running 3   Waiting 2   Parked 2 
+ ━━━━━━━━━━━─────────────────────────────────── 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ M5 weekly digest                     14m ▏ 
+ ▕   curio                                    ▏ 
+╭─ Move “M5 weekly digest” into attn? ─────────╮
+│                                              │
+│  its Claude   ends in its tab once its turn  │
+│               is done, then resumes in       │
+│               attn's tmux, the same agent    │
+│               with its arguments             │
+│  its tab      gets its shell back; enter on  │
+│               the board, or attn attach      │
+│               there, opens it                │
+│  left behind  AWS_PROFILE, VIRTUAL_ENV       │
+│               it resumes in your login       │
+│               shell, which lacks them or     │
+│               sets them otherwise            │
+│                                              │
+│  Don't run the resume command Claude prints  │
+│  there as it ends: attn has the              │
+│  conversation then.                          │
+│                                              │
+├──────────────────────────────────────────────┤
+│   enter  move                   esc  cancel  │
+╰──────────────────────────────────────────────╯
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+  ←→  column   ⏎  transcript →   d  details →   

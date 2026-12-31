@@ -606,8 +606,18 @@ func (m Model) setupRow(k kit, p setupPanel, row, label, about string, s model.S
 	case p.doing && p.isTicked(row):
 		r.mark = mark("◌", m.pal.waiting)
 	}
+	var under []string
+	if m.narrow() {
+		// Its label as wide as it is, and what is said of it under it where that
+		// doesn't fit beside it.
+		r.label = label
+		if m.saysUnder() && 2+4+lipgloss.Width(label)+2+lipgloss.Width(about) > k.w {
+			r.detail, under = "", k.under(about)
+		}
+	}
 	at := slices.Index(p.rows(), row)
 	lines := []string{k.row(r, at >= 0 && at == p.row && !p.doing && !p.done)}
+	lines = append(lines, under...)
 	if s.Why != "" && (s.State == model.SetupFailed || s.State == model.SetupWaits) {
 		for _, l := range wrapped(why, textutil.Tilde(clean(s.Why), m.homeDir), k.w-6) {
 			lines = append(lines, "      "+l)

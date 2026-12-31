@@ -21,4 +21,4 @@
  ▌        ok   widget/case077  0.05s                                            
  ▌        … 43 more lines, not shown here                                       
  ────────────────────────────────────────────────────────────────────────────── 
-  ⏎  fold it   n N  next · previous match   esc  clear        ctrl+z  show less 
+  ⏎  fold it   n N  next · previous match   /  edit   esc  clear   z  show less 

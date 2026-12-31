@@ -51,7 +51,7 @@ Change them in config.yaml, in the attn home:
 
 or from the board: its keys (?), select one, press r, then the new key; its
 command palette (: or ctrl+k) for the mouse, the theme and the status line;
-its zen key (ctrl+z) for the view.
+its zen key (z) for the view.
 attn keys check checks a file without loading it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

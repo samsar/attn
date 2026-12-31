@@ -121,7 +121,7 @@ type Adapter struct {
 	usageSeen    fs.FileInfo
 
 	// cacheMu guards cached LookPath and InstalledVersion lookups so repeated
-	// polls and CanRunErrands checks avoid walking PATH and reading package.json.
+	// polls avoid walking PATH and reading package.json.
 	defaultLookPath bool
 	cacheMu         sync.Mutex
 	cachedPath      string

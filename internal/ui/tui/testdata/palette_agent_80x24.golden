@@ -13,7 +13,7 @@
   │    Drop  asks first                                                  X   │
   │    Edit card                                                         e   │
   │    Move into attn  its tab gets its shell back                           │
-  │    ▼ 42 more                                                             │
+  │    ▼ 43 more                                                             │
   │                                                                          │
   │                                                                          │
   │                                                                          │
@@ -21,4 +21,4 @@
   │   enter  run    ↑↓  move                                     esc  close  │
   ╰──────────────────────────────────────────────────────────────────────────╯
  ────────────────────────────────────────────────────────────────────────────── 
-  ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card    ctrl+z  show less 
+  ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card         z  show less 

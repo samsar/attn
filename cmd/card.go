@@ -144,9 +144,6 @@ func printCard(w io.Writer, c model.Card, now time.Time) {
 			fmt.Fprintf(w, "%s\t%s%s\n", label, orDash(c.TextField(name).Value), written)
 		}
 	}
-	if h := c.Health.Value; !h.Empty() {
-		fmt.Fprintf(w, "%s\t%s: %s%s\n", model.FieldLabel(model.FieldHealth), h.Verdict, h.Why, writtenWords(c.Health.Written, now))
-	}
 }
 
 func printList(w io.Writer, label string, items []string, written string) {

@@ -150,7 +150,7 @@ func TestKeysFree(t *testing.T) {
 	}
 	board, _, _ := strings.Cut(strings.TrimPrefix(c.stdout.String(), "ON THE BOARD\n"), "\n\n")
 	// c and P are free.
-	for _, want := range []string{"  letters   a c f i m n r v x y z\n", "  capitals  B C E F H I J K L M O P Q R", "  ctrl      ctrl+a ctrl+b ctrl+e"} {
+	for _, want := range []string{"  letters   a c f i m n r v x y\n", "  capitals  B C E F H I J K L M O P Q R", "  ctrl      ctrl+a ctrl+b ctrl+e"} {
 		if !strings.Contains(board+"\n", want) {
 			t.Errorf("no %q in:\n%s", want, board)
 		}
@@ -250,7 +250,7 @@ func TestKeysCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bad + ":2:13: ctrl+k is both Archived and Command palette on the board\n" +
-		bad + ":3:11: : is both Search and Command palette on the board, in Agents, in Archived, on a transcript, in the chief's memory and in Search\n"
+		bad + ":3:11: : is both Search and Command palette on the board, in Agents, in Archived, on a transcript, in the chief's memory, in Search and in the library\n"
 	if code := c.run("keys", "check", bad); code != exitFailure || c.stdout.String() != want {
 		t.Errorf("the palette's keys taken: exit %d:\n%s\nwant\n%s", code, c.stdout.String(), want)
 	}

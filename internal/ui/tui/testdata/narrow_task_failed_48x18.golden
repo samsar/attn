@@ -1,0 +1,18 @@
+ chief › upgrade the formatter              ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ✖ failed · 2d                                  
+                                                
+ why                                            
+ ▌ Claude isn't logged in                       
+                                                
+ you asked                               2d ago 
+ ▌ “bring the tools up to date”                 
+                                                
+ done when                                      
+ ▌ it is merged                                 
+                                                
+ ╭─ Runtime ──────────────────────────────────╮ 
+ │ folder    /Users/test/src/docs             │ 
+ │ harness   Claude Code                      │ 
+ ▼ 3 more lines                                 
+  esc  chief ←   j/k  ↓/↑   ?  keys             

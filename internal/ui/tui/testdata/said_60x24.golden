@@ -1,6 +1,6 @@
  ┌┐┼┼┌┐                                  ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└   claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ── board  agents  hosts  chief  memory  search ─────────── 
+ ── board  agents  hosts  chief  memory  search  library ── 
   /comma                                                    
  ╭─ search (5 of 133 conversations) ──────────────────────╮ 
  │  CONVERSATION        SAID                              │ 
@@ -21,4 +21,4 @@
  │                                                        │ 
  │                                                        │ 
  ╰────────────────────────────────────────────────────────╯ 
-  esc  clear                   ?  keys    ctrl+z  show less 
+  esc  clear                        ?  keys    z  show less 

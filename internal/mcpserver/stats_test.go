@@ -68,11 +68,7 @@ func statsFixture() map[string]any {
 			Samples: []model.UsageSample{},
 		},
 		model.StatsChief: model.ChiefStats{
-			StatsHead: head("day"),
-			Rows: []model.ErrandRow{{
-				Day: "2026-10-16", Errands: 14, Done: 12, Failed: 1, Stale: 1, ForTurn: 13, ForTripwire: 1,
-				TokensIn: 120_000, TokensOut: 9_000, TokensCached: 80_000, CostUSD: 1.25, FieldsWritten: 30, FieldsYours: 2,
-			}},
+			StatsHead: head(),
 			Desk:      []model.DeskDay{{Day: "2026-10-16", Responses: 8, CacheRead: 300_000, Output: 4_000}},
 			Proposals: []model.ProposalRow{{Kind: model.ProposalField, Made: 5, Accepted: 2, Declined: 1, Expired: 1, Open: 1}},
 		},
@@ -107,7 +103,7 @@ func TestStatsTools(t *testing.T) {
 		{"stats_tokens", "stats_tokens", map[string]any{"to": "2026-10-16", "by": []string{"agent", "model"}},
 			`stats tokens from "" to "2026-10-16" by ["agent" "model"] project "" agent ""`},
 		{"stats_usage", "stats_usage", map[string]any{"from": "2026-10-15"}, `stats usage from "2026-10-15" to "" by [] project "" agent ""`},
-		{"stats_chief", "stats_chief", map[string]any{"agent": "a-0000000000a1"}, `stats chief from "" to "" by [] project "" agent "a-0000000000a1"`},
+		{"stats_chief", "stats_chief", map[string]any{"from": "2026-10-15"}, `stats chief from "2026-10-15" to "" by [] project "" agent ""`},
 		{"sql", "sql", map[string]any{"statement": "SELECT project, COUNT(*) FROM agents GROUP BY project"},
 			"sql SELECT project, COUNT(*) FROM agents GROUP BY project"},
 	}

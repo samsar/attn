@@ -95,6 +95,10 @@ func (m Model) archivedTable() table[model.Agent] {
 	// beside is the cells the title and how it left have where nothing else shows.
 	beside := w - tableGap
 	how := func(a model.Agent) string { return howLeftIn(a, beside-minArchivedTitle, beside-minTitleByCommand) }
+	if m.narrow() {
+		how = wholeCommand(howLeft) // it has lines of its own
+	}
+	most := m.titleMost()
 	unexitedW, allHowW := len(howLabel), len(howLabel)
 	for _, a := range held {
 		hw := lipgloss.Width(a.Display.Glyph) + 1 + lipgloss.Width(how(a))
@@ -107,23 +111,30 @@ func (m Model) archivedTable() table[model.Agent] {
 	}
 	title := min(minArchivedTitle, max(minTitleByCommand, beside-unexitedW))
 	cols := []column[model.Agent]{
-		{header: titleLabel, width: flexFrom(title), zen: true, name: true, cell: func(a model.Agent) string {
-			return text.Render(ansi.Truncate(a.Title, maxTitleWidth, "…"))
-		}},
-		{header: howLabel, width: flexFrom(allHowW), zen: true, cell: func(a model.Agent) string {
-			return m.statusStyle(a.Display.Token).Render(a.Display.Glyph) + " " + subtle.Render(how(a))
+		{header: titleLabel, width: flexFrom(title), zen: true, name: true, slim: slimText, cell: func(a model.Agent) string {
+			a.Title = ansi.Truncate(a.Title, most, "…")
+			return m.titleText(a, text, most+2)
+		}, within: func(a model.Agent, w int) string { return m.titleText(a, text, w) }},
+		{header: howLabel, width: flexFrom(allHowW), zen: true, slim: slimLead, brief: m.stateGlyph, most: 4, cell: func(a model.Agent) string {
+			return m.stateGlyph(a) + " " + subtle.Render(how(a))
+		}, within: func(a model.Agent, w int) string {
+			if !m.narrow() {
+				return m.stateGlyph(a) + " " + subtle.Render(how(a))
+			}
+			in := wholeCommand(func(a model.Agent) string { return howLeftIn(a, w, w) })
+			return m.stateGlyph(a) + " " + subtle.Render(in(a))
 		}},
 		{header: folderLabel, width: fitUpTo(maxFolderWidth), zen: true, drop: 4, cell: func(a model.Agent) string { return subtle.Render(a.Folder) }},
 	}
 	card := func(header string, drop int, of func(model.Agent) string) {
 		if slices.ContainsFunc(held, func(a model.Agent) bool { return strings.TrimSpace(of(a)) != "" }) {
-			cols = append(cols, column[model.Agent]{header: header, width: fitUpTo(maxCardTextWidth), zen: true, drop: drop, cell: func(a model.Agent) string {
+			cols = append(cols, column[model.Agent]{header: header, width: fitUpTo(maxCardTextWidth), zen: true, drop: drop, most: 2, cell: func(a model.Agent) string {
 				return subtle.Render(collapseSpaces(of(a)))
 			}})
 		}
 	}
 	if len(v.Said) > 0 {
-		cols = append(cols, column[model.Agent]{header: saidLabel, width: flexFrom(minArchivedSaid), zen: true, drop: 2,
+		cols = append(cols, column[model.Agent]{header: saidLabel, width: flexFrom(minArchivedSaid), zen: true, drop: 2, most: 2,
 			cell:   func(a model.Agent) string { return m.saidText(v.Said[a.ID]) },
 			within: func(a model.Agent, w int) string { return m.saidText(saidWithin(v.Said[a.ID], w)) },
 		})
@@ -131,11 +142,11 @@ func (m Model) archivedTable() table[model.Agent] {
 		card(goalLabel, 2, func(a model.Agent) string { return a.Goal })
 		card(doneLabel, 1, func(a model.Agent) string { return a.DoneWhen })
 	}
-	cols = append(cols, column[model.Agent]{header: leftLabel, width: fitUpTo(0), right: true, zen: true, drop: 3, cell: func(a model.Agent) string {
+	cols = append(cols, column[model.Agent]{header: leftLabel, width: fitUpTo(0), right: true, zen: true, drop: 3, slim: slimEnd, cell: func(a model.Agent) string {
 		return subtle.Render(leftAgo(a, m.now))
 	}})
 	t := table[model.Agent]{
-		title: viewArchived, cols: cols, rows: v.Agents, measured: measured, zen: m.zen(), pal: m.pal,
+		title: viewArchived, cols: cols, rows: v.Agents, measured: measured, slim: m.narrow(), zen: m.zen(), pal: m.pal,
 		key:     func(a model.Agent) string { return a.ID },
 		counted: fmt.Sprintf("(%d)", v.Total),
 		empty:   m.nothingArchived(),
@@ -155,6 +166,15 @@ func (m Model) archivedTable() table[model.Agent] {
 		t.foot = append(t.foot, wrapped(st.stuck, "attn couldn't refresh the archived agents: "+m.archived.err+"; they show as last read", w)...)
 	}
 	return t
+}
+
+// titleMost is the widest a title gets in a table of anything but the board's agents:
+// maxTitleWidth, or on a narrow screen, where it has lines of its own, whole.
+func (m Model) titleMost() int {
+	if m.narrow() {
+		return slimHeadLines * narrowWidth
+	}
+	return maxTitleWidth
 }
 
 // nothingArchived says the view is empty and how agents get here: D marks
@@ -209,6 +229,19 @@ func howLeftIn(a model.Agent, w, most int) string {
 	}
 	n.PID = 0
 	return a.NotExitedLeft(n)
+}
+
+// wholeCommand is how, the command in it that ends a process never broken over two
+// lines.
+func wholeCommand(how func(model.Agent) string) func(model.Agent) string {
+	return func(a model.Agent) string {
+		words := how(a)
+		if a.Left != nil && a.Left.NotExited != nil && a.Left.NotExited.PID != 0 {
+			command := model.EndIt(a.Left.NotExited.PID)
+			words = strings.ReplaceAll(words, command, unbroken.Replace(command))
+		}
+		return words
+	}
 }
 
 // ── The Archived view's bands ───────────────────────────────────────────

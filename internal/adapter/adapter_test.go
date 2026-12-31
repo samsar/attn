@@ -61,8 +61,8 @@ func TestKindsSignInEnv(t *testing.T) {
 	}
 }
 
-// The facts attn words a reply and the chief's errands by, with no node to ask,
-// are what each adapter does. attn gives no reason for a harness it only
+// The facts attn words a reply by, with no node to ask, are what each adapter
+// does. attn gives no reason for a harness it only
 // watches, and starts none to reply to.
 func TestReplyFactsAreTheAdapters(t *testing.T) {
 	adapters := []harness.Harness{(*claude.Adapter)(nil), (*opencode.Adapter)(nil), (*codex.Adapter)(nil), (*antigravity.Adapter)(nil)}
@@ -73,9 +73,6 @@ func TestReplyFactsAreTheAdapters(t *testing.T) {
 		caps, w := harness.Capabilities(a), model.HarnessWordsOf(a.ID())
 		if queues := slices.Contains(caps, model.CapQueue); queues != w.Facts.Queues {
 			t.Errorf("%s: its adapter keeps a queue is %t, its facts say %t", a.ID(), queues, w.Facts.Queues)
-		}
-		if _, errands := a.(harness.Errands); errands != w.Facts.Errands {
-			t.Errorf("%s: its adapter runs errands is %t, its facts say %t", a.ID(), errands, w.Facts.Errands)
 		}
 		if replies := slices.Contains(caps, model.CapReply); replies != (w.NoReply == "" && !w.Facts.Watched) {
 			t.Errorf("%s: its adapter takes replies is %t, and why not is %q", a.ID(), replies, w.NoReply)

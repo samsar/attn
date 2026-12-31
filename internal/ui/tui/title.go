@@ -43,11 +43,10 @@ func (m Model) title() string {
 	default:
 		t += " · " + strconv.Itoa(n) + " need you"
 	}
-	switch {
-	case !m.chief.WaitsOnYou():
+	switch word := m.chiefWord(); {
+	case word == "":
 	case t == statusApp:
-		_, because := m.chief.Desk.Counted()
-		t += " · " + chiefWhy(because)
+		t += " · " + word
 	default:
 		t += " · chief"
 	}

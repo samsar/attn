@@ -2,7 +2,6 @@ package stats
 
 import (
 	"encoding/json"
-	"math"
 	"time"
 
 	"github.com/samsar/attn/internal/model"
@@ -31,20 +30,16 @@ type Span struct {
 }
 
 // Count is each agent's numbers for each local day of span, from events
-// (oldest first) and the chief's card errands (counted on the day each
-// began). An agent's status before its first kept event is unknown and
-// counts nothing. A daemon stop writes no event, so a stretch across one
+// (oldest first). An agent's status before its first kept event is unknown
+// and counts nothing. A daemon stop writes no event, so a stretch across one
 // counts as the status before it.
-func Count(events []store.Event, errands []model.Errand, span Span) map[DayAgent]Numbers {
+func Count(events []store.Event, span Span) map[DayAgent]Numbers {
 	c := counter{span: span, out: map[DayAgent]Numbers{}, agents: map[string]*replay{}, before: firstIntents(events)}
 	for _, e := range events {
 		c.take(e)
 	}
 	for id, r := range c.agents {
 		c.credit(id, r, span.Until)
-	}
-	for _, e := range errands {
-		c.errand(e)
 	}
 	for k, n := range c.out {
 		toSeconds(n)
@@ -189,10 +184,12 @@ func (c *counter) apply(e store.Event, r *replay) {
 			c.count(e, MetricCardWritesYou)
 		case store.SourceChief:
 			c.count(e, MetricCardWritesChief)
-		case store.SourcePoll, store.SourceHook, store.SourceTimer, store.SourceAttn:
+		case store.SourcePoll, store.SourceHook, store.SourceTimer, store.SourceAttn, store.SourceAgent:
 		}
 	case store.EventReplySent:
-		c.count(e, MetricReplies)
+		if e.Source == store.SourceYou {
+			c.count(e, MetricReplies)
+		}
 	case store.EventResumed:
 		c.count(e, MetricResumes)
 	case store.EventRestarted:
@@ -362,57 +359,6 @@ func (c *counter) numbers(id string, at time.Time) Numbers {
 		c.out[k] = n
 	}
 	return n
-}
-
-func (c *counter) errand(e model.Errand) {
-	if e.Unsent() {
-		return // it sent nothing, and the day doesn't count it either
-	}
-	n := c.numbers(e.Agent, e.StartedAt)
-	if n == nil {
-		return
-	}
-	n[MetricErrands]++
-	switch e.State {
-	case model.ErrandDone:
-		n[MetricErrandsDone]++
-	case model.ErrandFailed:
-		n[MetricErrandsFailed]++
-	case model.ErrandStale:
-		n[MetricErrandsStale]++
-	case model.ErrandSkipped:
-		n[MetricErrandsSkipped]++
-	case model.ErrandRunning:
-		// An errand still running is counted only among the errands.
-	}
-	switch e.Why {
-	case model.ErrandAfterTurn:
-		n[MetricErrandsTurn]++
-	case model.ErrandOpened:
-		n[MetricErrandsOpened]++
-	case model.ErrandTripwire:
-		n[MetricErrandsTripwire]++
-	case model.ErrandDue, model.ErrandQuiet, model.ErrandShift:
-	}
-	n[MetricErrandTokensIn] += e.TokensIn
-	n[MetricErrandTokensOut] += e.TokensOut
-	n[MetricErrandTokensCached] += e.TokensCached
-	n[MetricErrandCostMicroUSD] += int64(math.Round(e.CostUSD * 1e6))
-	n[MetricErrandFieldsWritten] += int64(len(e.Wrote))
-	n[MetricErrandFieldsYours] += int64(len(e.Yours))
-	switch e.Kind {
-	case model.ErrandCompact:
-		n[MetricErrandsCompact]++
-		n[MetricCompactTokensIn] += e.TokensIn
-		n[MetricCompactTokensOut] += e.TokensOut
-		n[MetricMemoryMade] += int64(e.Made)
-	case model.ErrandHandoff:
-		n[MetricErrandsHandoff]++
-		n[MetricHandoffTokensIn] += e.TokensIn
-		n[MetricHandoffTokensOut] += e.TokensOut
-		n[MetricMemoryMade] += int64(e.Made)
-	case model.ErrandCard:
-	}
 }
 
 // toSeconds converts n's millisecond times to seconds and drops zeros. The

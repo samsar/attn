@@ -290,27 +290,17 @@ func (cliFacts) Facts(_ context.Context, q node.FactsQuery) (model.Facts, error)
 	}, nil
 }
 
-// The chief's assessment follows the card's fields, and Claude's recap
-// follows its last words.
-func TestAgentShowHealth(t *testing.T) {
+// Claude's recap follows its last words.
+func TestAgentShowRecap(t *testing.T) {
 	s := startAPI(t, boardRuns(), healthy)
 	s.Node.SetFacts(recapFacts{})
-	id := state.AgentID("local", "pid:1:1")
-	stuck := model.HealthLine{Verdict: model.VerdictStuck, Why: "TestSync failed 4 times the same way"}
-	if _, err := s.State.WriteErrandCard(id, 0, model.CardPatch{Health: &stuck}, "e-000000000001", 0, cliNow); err != nil {
-		t.Fatal(err)
-	}
 	c := &testCLI{t: t}
-	if code := c.run("agent", "show", id); code != 0 {
+	if code := c.run("agent", "show", state.AgentID("local", "pid:1:1")); code != 0 {
 		t.Fatalf("show: exit %d: %s", code, c.stderr.String())
 	}
-	for _, want := range []string{
-		"links            –\nhow it's going   stuck: TestSync failed 4 times the same way  · chief, 0s ago · changed\n",
-		"its last words   Done: two commas stay an error.  · transcript, 5m ago\nits recap        Two commas stay an error now.  · recap, 1m ago\n",
-	} {
-		if !strings.Contains(c.stdout.String(), want) {
-			t.Errorf("show printed:\n%s\nwant it to hold:\n%s", c.stdout.String(), want)
-		}
+	want := "its last words   Done: two commas stay an error.  · transcript, 5m ago\nits recap        Two commas stay an error now.  · recap, 1m ago\n"
+	if !strings.Contains(c.stdout.String(), want) {
+		t.Errorf("show printed:\n%s\nwant it to hold:\n%s", c.stdout.String(), want)
 	}
 }
 

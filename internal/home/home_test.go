@@ -55,6 +55,7 @@ func TestPaths(t *testing.T) {
 		h.Agy():           "/h/agy",
 		h.OpenCode():      "/h/opencode",
 		h.ChiefConfig():   "/h/chief-config",
+		h.ChiefTasks():    "/h/chief-tasks",
 	} {
 		if got != want {
 			t.Errorf("%q, want %q", got, want)

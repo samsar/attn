@@ -1,0 +1,18 @@
+ board › token refresh, safely              ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Overview   Transcript   Chats   Events   Work  
+   ✻ a background task completed: Background    
+     build finished                             
+                                                
+   ⏺ API Error: 529 the service is overloaded   
+                                                
+   ✻ Conversation compacted                     
+                                                
+   ※ Context low · run /compact                 
+                                                
+   ⏺ Done: a trailing comma is fine now, and    
+     two still fail as before.                  
+                                                
+ ▌ ⏺ Bash(go test ./internal/widget/...)        
+ ▌   ⎿  running…                                
+  esc  board ←   /  search          ● following 

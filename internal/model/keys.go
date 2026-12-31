@@ -37,6 +37,9 @@ const (
 	// KeyViewSearch is the search of what was said in every conversation, a
 	// top-level view beside the board.
 	KeyViewSearch KeyView = "search"
+	// KeyViewLibrary is your library, every rule, workflow and note, a
+	// top-level view beside the board.
+	KeyViewLibrary KeyView = "library"
 )
 
 // Binding is one thing a key does: a registry action or one of the board's

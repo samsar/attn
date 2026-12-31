@@ -364,51 +364,23 @@ func TestOverviewPages(t *testing.T) {
 	}
 }
 
-func errandsOnScreen(m Model) listShown {
-	n := 0
-	if m.errands != nil {
-		n = len(m.errands.Errands)
-	}
-	return shownOf(n, m.errandsRoom(), m.errand.row, m.errand.start)
-}
-
-// In the chief's view, a page turns through the errands, and the rows drawn
-// match what the page counts on.
-func TestChiefErrandsPage(t *testing.T) {
-	e := someErrands()
-	e.Errands = nil
-	for i := range 40 {
-		e.Errands = append(e.Errands, model.Errand{
-			ID: fmt.Sprintf("e-%012d", 40-i), Agent: "a-000000000001", Title: fmt.Sprintf("chore-%02d", i), Why: model.ErrandAfterTurn,
-			State: model.ErrandDone, StartedAt: testNow.Add(-time.Duration(i+1) * time.Minute), EndedAt: testNow.Add(-time.Duration(i) * time.Minute),
-		})
-	}
-	for _, size := range [][2]int{{120, 32}, {80, 24}, {200, 50}} {
-		m, _ := errandsModel(t, e, size[0], size[1])
-		what := fmt.Sprintf("%dx%d", size[0], size[1])
-		drawn := func(m Model) {
-			t.Helper()
-			s := errandsOnScreen(m)
-			frame := stripped(m)
-			if got := strings.Count(frame, "chore-"); got != s.end-s.start || !strings.Contains(frame, fmt.Sprintf("chore-%02d", s.start)) {
-				t.Errorf("%s: %d errands drawn, %d–%d counted on", what, got, s.start, s.end-1)
-			}
+// In the chief's view, a page is a card among those for you, and what shows of the
+// list; with none, it does nothing.
+func TestChiefViewPages(t *testing.T) {
+	m, _ := tasksModel(t, tasksFixture(), 120, 40)
+	last := m.chiefRows() - 1
+	for i, want := range []int{1, 2, last} {
+		if m = press(t, m, "ctrl+f"); m.chiefRow != want {
+			t.Errorf("ctrl+f %d: %d selected of %d, want %d", i+1, m.chiefRow, last+1, want)
 		}
-		drawn(m)
-		m = pageThrough(t, what, m, "ctrl+f", errandsOnScreen)
-		drawn(m)
-		if m.errand.row != 39 {
-			t.Fatalf("%s: ctrl+f stopped at %d", what, m.errand.row)
-		}
-		if m = pageThrough(t, what, m, "ctrl+b", errandsOnScreen); m.errand.row != 0 {
-			t.Fatalf("%s: ctrl+b stopped at %d", what, m.errand.row)
-		}
-		drawn(m)
 	}
-	// With nothing loaded, or no errands, a page does nothing.
-	m, _ := errandsModel(t, model.Errands{}, 120, 32)
-	if m = press(t, m, "ctrl+f", "pgup"); m.errand.row != 0 {
-		t.Errorf("no errands: %d selected", m.errand.row)
+	for i, want := range []int{2, 1, 0} {
+		if m = press(t, m, "ctrl+b"); m.chiefRow != want {
+			t.Errorf("ctrl+b %d: %d selected, want %d", i+1, m.chiefRow, want)
+		}
+	}
+	if m = press(t, chiefViewModel(t, 120, 32), "ctrl+f", "pgup"); m.chiefRow != 0 {
+		t.Errorf("with no rows: %d selected", m.chiefRow)
 	}
 }
 

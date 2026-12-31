@@ -20,7 +20,9 @@ import (
 // session_id, and agent_id when it fired inside a subagent; the rest:
 //
 //	SessionStart       source: startup, resume, clear, compact, fork
-//	UserPromptSubmit   prompt, hashed (model.PromptHash) and never kept
+//	UserPromptSubmit   prompt, hashed as it was typed (asTyped, model.PromptHash)
+//	                   and never kept; Claude gives itself some, a background
+//	                   task's end among them
 //	PermissionRequest  tool_name, tool_input
 //	Notification       notification_type
 //	PostToolUse        tool_name (tool_input and tool_response never read)
@@ -219,12 +221,39 @@ func ReadHookReader(event string, r io.Reader) model.HookEvent {
 		e.Background = new(backgroundWork(in.BackgroundTasks))
 	}
 	if event == HookUserPromptSubmit && !e.Subagent {
-		e.PromptHash = model.PromptHash(in.Prompt)
-		if promptMistyped {
+		e.PromptHash = model.PromptHash(asTyped(in.Prompt))
+		switch {
+		case promptMistyped:
 			e.PromptHash = model.PromptUnreadable
+		case strings.HasPrefix(strings.TrimSpace(in.Prompt), taskNotification):
+			e.PromptHash = model.PromptNotTyped
 		}
 	}
 	return e
+}
+
+// pastedOpen begins what Claude Code puts around a long paste in a prompt, as of
+// 2.1.358, each on a line of its own: <pasted_content id="4713"> before it and
+// </pasted_content id="4713"> after.
+var pastedOpen = regexp.MustCompile(`^<(pasted_content id="\w+")>\n`)
+
+// quotedPasted takes out the backslash Claude Code puts in such a tag that the
+// prompt's own words quote.
+var quotedPasted = strings.NewReplacer(`<\pasted_content`, `<pasted_content`, `<\/pasted_content`, `</pasted_content`)
+
+// asTyped returns prompt as it was typed, or as attn pasted it: without the tags
+// Claude puts around a paste, where one paste is all of it. Words beside the
+// paste, or a second one, leave the tags, so that such a prompt is never taken
+// for the paste alone.
+func asTyped(prompt string) string {
+	text := strings.TrimSpace(prompt)
+	if m := pastedOpen.FindStringSubmatch(text); m != nil {
+		end := "</" + m[1] + ">"
+		if body, ok := strings.CutSuffix(text[len(m[0]):], "\n"+end); ok && !strings.Contains(body, end) {
+			prompt = body
+		}
+	}
+	return quotedPasted.Replace(prompt)
 }
 
 const (

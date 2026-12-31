@@ -172,10 +172,38 @@ type enteredMsg struct {
 // and N. For one on another host, a toast says where it is.
 func (m Model) onEnter() (tea.Model, tea.Cmd) {
 	a, ok := m.current()
-	if !ok {
+	switch {
+	case !ok:
 		return m, nil
+	case m.readsInstead(a):
+		return m.showTranscript(a)
 	}
 	return m.enter(a)
+}
+
+// showTranscript opens a's transcript, on the tab of its page where that is open.
+func (m Model) showTranscript(a model.Agent) (tea.Model, tea.Cmd) {
+	if m.open.id == a.ID {
+		return m.showTab(tabTranscript)
+	}
+	return m.openAgent(a, tabTranscript)
+}
+
+// readsInstead reports whether Enter on a opens its transcript rather than going to it:
+// on a narrow screen, as a phone's is, for one in a terminal of its own, which attn
+// would bring forward where you aren't. That is your own session's terminal, on this Mac
+// or another host, or the one that shows an attn-hosted agent; not the split beside the
+// board, nor one a toast offers to bring here. o still goes to it.
+func (m Model) readsInstead(a model.Agent) bool {
+	switch {
+	case !m.narrow() || !live(a) || unshown(a) || m.offered(a):
+		return false
+	case a.Remote():
+		return !a.Hosted() && a.Activity != model.ActivityUnknown && a.Machine == ""
+	case asOpened(a).Hosted():
+		return openElsewhere(a) && asOpened(a).AttachedIn != model.PlaceSplit
+	}
+	return true
 }
 
 // enter is Enter on a: the current agent or the chief's desk. One attn
@@ -484,9 +512,9 @@ func fallback(a model.Agent, err error) (toastKind, string) {
 }
 
 // tabTitle is the title a's terminal shows: Claude's session title, never
-// one you gave the agent.
+// one you or the chief gave the agent.
 func tabTitle(a model.Agent) string {
-	if a.TitleSource == model.TitleFromYou {
+	if a.TitleSource.Given() {
 		return a.SessionTitle
 	}
 	return a.Title
@@ -510,9 +538,12 @@ func quote(title string) string {
 // agent, when the board shows agents in its place, is brought here while a
 // toast offers it (onEnter's order), gone to where a terminal shows it,
 // zoomed from the board's split, or else opened here in place of the board;
-// otherwise Enter does what o does.
+// otherwise Enter does what o does. On a narrow screen it may read the agent instead
+// (readsInstead).
 func (m Model) enterHint(a model.Agent) string {
 	switch {
+	case m.readsInstead(a):
+		return "transcript →"
 	case m.showsHere(a) && m.offered(a):
 		return "bring it here"
 	case m.zooms(a):
@@ -523,6 +554,13 @@ func (m Model) enterHint(a model.Agent) string {
 		return "open here"
 	case asOpened(a).Hosted():
 		return m.tabHint(a)
+	}
+	return m.ownTabHint(a)
+}
+
+// ownTabHint is the word for going to a, which attn doesn't host.
+func (m Model) ownTabHint(a model.Agent) string {
+	switch {
 	case m.focus.CanFocus(a):
 		return "go to its " + a.Terminal.Name() + " tab ↗"
 	case unshown(a):
@@ -534,9 +572,11 @@ func (m Model) enterHint(a model.Agent) string {
 // tabHint is the word for o on attn-hosted a (or the attn tmux run showing
 // it, asOpened): a terminal showing it is gone to, wherever it is (a tab, a
 // board's split or own tab); else a tab opens if the board's terminal can;
-// else it says how to open it.
+// else it says how to open it. On one attn doesn't host, o goes to its tab.
 func (m Model) tabHint(a model.Agent) string {
 	switch {
+	case !asOpened(a).Hosted():
+		return m.ownTabHint(a)
 	case openElsewhere(a):
 		return "go to it ↗"
 	case m.here.CanOpen():
@@ -549,9 +589,10 @@ func (m Model) tabHint(a model.Agent) string {
 // attn-hosted agent, open nowhere, that Enter opens here and o in a tab. Not
 // when Enter goes to the terminal showing it or zooms the board's split (o
 // brings the split forward with the agent beside the board), nor when Enter
-// already does o's job, nor when o would only say how to open it.
+// already does o's job, nor when o would only say how to open it. Where Enter reads
+// the agent instead (readsInstead), o is what goes to it.
 func (m Model) opensTab(a model.Agent) bool {
-	return m.showsHere(a) && !openElsewhere(a) && m.here.CanOpen()
+	return m.readsInstead(a) || m.showsHere(a) && !openElsewhere(a) && m.here.CanOpen()
 }
 
 // tabPair is o's hint, beside Enter's, when it does more than Enter.

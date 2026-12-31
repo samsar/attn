@@ -79,8 +79,8 @@ func (s *Server) propose(w http.ResponseWriter, r *http.Request) {
 // deskFrom is where the chief's write or proposal came from: its desk's
 // conversation, and when its turn began.
 func (s *Server) deskFrom(ctx context.Context) state.FromDesk {
-	ref, turn := s.deskRef(ctx)
-	return state.FromDesk{Ref: ref, Turn: turn}
+	from, _ := s.deskTurn(ctx)
+	return from
 }
 
 // proposalRefused answers a refused proposal: one attn won't keep 400, the

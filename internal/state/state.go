@@ -64,6 +64,9 @@ type Options struct {
 	// ChiefHome is the chief of staff's home: the agent attn hosts there is the
 	// chief's desk, on no column (chief.go). Empty for none.
 	ChiefHome string
+	// ChiefSetting is config.yaml's chief: setting now, whose limits the
+	// chief's tasks keep to; nil for its defaults.
+	ChiefSetting func() model.ChiefSetting
 	// Scrub removes the secrets it knows from the chief's words before they
 	// are kept, returning how many it took (chief.Scrub); nil keeps them as
 	// given.
@@ -215,10 +218,6 @@ type State struct {
 	// reloads and of a requested new desk (desk.go).
 	chiefs map[string]time.Time
 	desk   deskLife
-	// looks are your looks (looks.go), looksKept as attn.db last kept them,
-	// and promptSeen the newest prompt taken in of each run, by key.
-	looks, looksKept store.Looks
-	promptSeen       map[string]time.Time
 	// positions is the state's position in each host's log, by host, as attn.db
 	// keeps it; taking is the host whose record ApplyHost is taking, judged as
 	// one answering with a view that stands (hostlog.go).
@@ -230,6 +229,16 @@ type State struct {
 	proposals map[string]store.Proposal
 	capped    model.ProposalsCapped
 	capLogged map[string]time.Time
+	// tasks are the chief's open tasks by id, and taskOf the task of each agent
+	// that has or had one, by the agent's id; taskDue is signalled when one
+	// changes, and taskChanged closed and replaced (tasks.go).
+	tasks       map[string]store.Task
+	taskOf      map[string]string
+	taskDue     chan struct{}
+	taskChanged chan struct{}
+	// hears is what the chief is to be told of its agents, and has for you
+	// (hearing.go).
+	hears hearing
 	// transcriptNotes is what cards say of their conversations' transcripts,
 	// by session id (kept.go).
 	transcriptNotes map[string]TranscriptNote
@@ -297,9 +306,11 @@ type agent struct {
 	cantMove string
 	// since is when it entered its activity; changed is when the node last said
 	// it did, which a turn begun and ended between observations moves but since
-	// doesn't.
+	// doesn't. sighted says since is only when this daemon first saw it, its node
+	// not saying when it began.
 	since   time.Time
 	changed time.Time
+	sighted bool
 	// known is what its run was last seen doing other than unknown, which moves
 	// are judged from, so a poll that couldn't tell is never mistaken for a
 	// move. turn is when the newest turn it had begun by then did, zero where the
@@ -387,9 +398,13 @@ func New(opts Options) (*State, error) {
 		argsKept:    map[string][]string{},
 		chiefs:      map[string]time.Time{},
 		positions:   map[string]node.Position{},
-		promptSeen:  map[string]time.Time{},
 		proposals:   map[string]store.Proposal{},
 		capLogged:   map[string]time.Time{},
+		tasks:       map[string]store.Task{},
+		taskOf:      map[string]string{},
+		taskDue:     make(chan struct{}, 1),
+		taskChanged: make(chan struct{}),
+		hears:       hearing{ended: map[string]store.Task{}, wakes: map[string]store.Wake{}},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
@@ -424,10 +439,13 @@ func New(opts Options) (*State, error) {
 	if err := s.loadLastReload(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.loadLooks(ctx); err != nil {
+	if err := s.loadProposals(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.loadProposals(ctx); err != nil {
+	if err := s.loadTasks(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.loadHeard(ctx); err != nil {
 		return nil, err
 	}
 	logs, err := s.store.HostLogs(ctx)

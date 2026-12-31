@@ -1,52 +1,35 @@
 package model
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
 )
 
 // ChiefSetting is config.yaml's chief: key. Off stops attn starting the
-// chief of staff's desk (one already running runs on until you end it).
-// Errands turns on the errands that send a packet to the provider on their
-// own: the card errands after an agent's turn, and memory's (its compactor
-// and the desk's handoff); each kind is off by default. Rotate is when the
-// desk changes shift, meaning nothing while memory's errands are off. An
-// empty Harness means the default.
+// chief of staff's desk and its agents (those already running run on until you
+// end them). An empty Harness means the default, as does an Agents or
+// StartsADay of 0 (MostAgents, MostADay).
 type ChiefSetting struct {
-	Off     bool
-	Harness string
-	Errands ErrandKinds
-	Rotate  Rotate
+	Off        bool
+	Harness    string
+	Agents     int
+	StartsADay int
 }
 
-// ErrandKinds is which of the chief's errands config.yaml turns on.
-type ErrandKinds struct {
-	Cards  bool
-	Memory bool
-}
-
-// AllErrands is errands: on.
-var AllErrands = ErrandKinds{Cards: true, Memory: true}
-
-// Rotate is when attn begins a new desk on its own: daily (the default)
-// once you have been away 6 hours, context once its context passes 60%
-// while it is quiet, or never.
-type Rotate string
-
+// How many of the chief's agents are at work at once, and how many tasks it
+// gives in a day, unless config.yaml says otherwise.
 const (
-	RotateDaily   Rotate = "daily"
-	RotateContext Rotate = "context"
-	RotateNever   Rotate = "never"
+	ChiefAgents     = 5
+	ChiefStartsADay = 30
 )
 
-// Rotation is s's rule, daily where config.yaml gives none.
-func (s ChiefSetting) Rotation() Rotate {
-	if s.Rotate == "" {
-		return RotateDaily
-	}
-	return s.Rotate
-}
+// MostAgents is how many of the chief's agents may be at work at once.
+func (c ChiefSetting) MostAgents() int { return cmp.Or(c.Agents, ChiefAgents) }
+
+// MostADay is how many tasks the chief may give in a day.
+func (c ChiefSetting) MostADay() int { return cmp.Or(c.StartsADay, ChiefStartsADay) }
 
 // Chief is GET /v1/chief and the answer to POST /v1/chief: the chief of
 // staff's desk, a session attn hosts in its own home and keeps off the
@@ -71,24 +54,64 @@ type Chief struct {
 	// (whose conversation attn chief resumes). Absent before any ran and
 	// while a starting one isn't listed by its harness yet.
 	Desk *Agent `json:"desk,omitempty"`
-	// Paused says why the chief's errands are on hold: the account past
-	// 80% of its 5h window ("5h at 83%") or 90% of another, or at a limit an
-	// errand ran into ("Codex's usage limit is reached, until 15:04"), or
-	// refused for how its harness is set up or signed in ("codex is signed out:
-	// codex login signs in; attn tries again at 15:04"), or the day's errand
-	// budget spent ("150 errands today").
-	Paused string `json:"paused,omitempty"`
 	// Lifecycle is absent while no desk runs.
 	Lifecycle *ChiefLifecycle `json:"lifecycle,omitempty"`
-	// Memory is what memory holds, and why its compactor waits, whether or
-	// not a desk runs; absent where this daemon keeps no memory or can't
-	// read it.
+	// Memory is what memory holds, whether or not a desk runs; absent where
+	// this daemon keeps no memory or can't read it.
 	Memory *ChiefMemory `json:"memory,omitempty"`
 	// Desks are the earlier desks' conversations, the newest first, 10 at
 	// most, each resumable unless its transcript is gone.
 	Desks []ChiefDeskPast `json:"desks"`
 	// Proposals counts the chief's proposals that wait on you.
 	Proposals *ChiefProposals `json:"proposals,omitempty"`
+	// Says are the lines the chief has for you, the oldest first: one for a task
+	// at most, and one of no task. One that offers answers stays until you answer
+	// it, there or at the desk, or its task moves on; any other until you go to the
+	// desk.
+	Says []ChiefSays `json:"lines,omitempty"`
+	// News is what attn has to tell the desk of its agents and hasn't yet;
+	// absent for nothing.
+	News *ChiefNews `json:"news,omitempty"`
+}
+
+// ChiefSays is a line the chief has for you: when it said it, the task it is
+// about, "" for none, why it asks, and the answers it offers, with the one it
+// suggests, counted from 1, 0 for none.
+type ChiefSays struct {
+	ID      int64     `json:"id"`
+	At      time.Time `json:"at"`
+	Text    string    `json:"text"`
+	Task    string    `json:"task,omitempty"`
+	Why     string    `json:"why,omitempty"`
+	Choices []string  `json:"choices,omitempty"`
+	Suggest int       `json:"suggest,omitempty"`
+}
+
+// AnswerChief is POST /v1/chief/lines/{id}/answer: your answer to a line of the
+// chief's, one it offered or your own words, which attn tells its desk.
+type AnswerChief struct {
+	Text string `json:"text"`
+}
+
+// ChiefNews is news of the chief's agents that its desk wasn't told: of how many
+// tasks and answers of yours, and what it waits for, in words that follow "waits for", or why the desk
+// can't be started; "" for its moment. TypedSince is since when it waits for you to
+// send what may be typed at the desk's prompt, nil where it doesn't.
+type ChiefNews struct {
+	Tasks      int        `json:"tasks"`
+	Answers    int        `json:"answers,omitempty"`
+	Waits      string     `json:"waits,omitempty"`
+	TypedSince *time.Time `json:"typed_since,omitempty"`
+}
+
+// TellPerson is POST /v1/chief/say, which only the chief may send: the line it
+// has for you, as ChiefSays has it.
+type TellPerson struct {
+	Text    string   `json:"text"`
+	Task    string   `json:"task,omitempty"`
+	Why     string   `json:"why,omitempty"`
+	Choices []string `json:"choices,omitempty"`
+	Suggest int      `json:"suggest,omitempty"`
 }
 
 // ProposalsOpen is how many of the chief's proposals wait on you: none
@@ -116,78 +139,28 @@ type ChiefLifecycle struct {
 	Context      *Context      `json:"context,omitempty"`
 	Reload       ChiefReload   `json:"reload"`
 	NewDesk      *ChiefNewDesk `json:"new_desk,omitempty"`
-	// Shift is when the desk next changes shift, and how the last went.
-	Shift ChiefShift `json:"shift"`
 }
 
-// BeganWhy is why a desk's conversation began: the first desk, a shift
-// change by attn (daily or context), or you asking (n, attn chief --new,
-// an earlier desk resumed).
-type BeganWhy string
-
-const (
-	BeganFirst   BeganWhy = "first"
-	BeganDaily   BeganWhy = "daily"
-	BeganContext BeganWhy = "context"
-	BeganAsked   BeganWhy = "asked"
-)
-
-// Handoff is how a desk's conversation was handed into memory as the next
-// began: done, failed or skipped (Why says why), off (memory's errands
-// off), or "" while it hasn't been.
-type Handoff string
-
-const (
-	HandoffNone    Handoff = ""
-	HandoffDone    Handoff = "done"
-	HandoffFailed  Handoff = "failed"
-	HandoffSkipped Handoff = "skipped"
-	HandoffOff     Handoff = "off"
-)
-
-// ChiefShift is the shift change: its rule, why none comes on its own
-// (Off), whether one is due and what it waits for, a handoff under way for
-// it (HandingOff, since when), and the last one.
-type ChiefShift struct {
-	Rule       Rotate          `json:"rule"`
-	Off        string          `json:"off,omitempty"`
-	Due        BeganWhy        `json:"due,omitempty"`
-	Waits      string          `json:"waits,omitempty"`
-	HandingOff time.Time       `json:"handing_off,omitzero"`
-	Last       *ChiefShiftLast `json:"last,omitempty"`
-}
-
-// ChiefShiftLast is when the running desk began, why, and how the one
-// before it handed off: its lines, or why none.
-type ChiefShiftLast struct {
-	At      time.Time `json:"at"`
-	Why     BeganWhy  `json:"why"`
-	Handoff Handoff   `json:"handoff"`
-	Lines   int       `json:"lines"`
-	Detail  string    `json:"detail,omitempty"`
-}
-
-// ChiefMemory is memory at a glance: its notes, the summaries due and when
-// the compactor last merged, and why it waits or memory's errands are off.
+// ChiefMemory is memory at a glance: how many notes it keeps.
 type ChiefMemory struct {
-	Notes    int       `json:"notes"`
-	Due      int       `json:"due"`
-	MergedAt time.Time `json:"merged_at,omitzero"`
-	Waits    string    `json:"waits,omitempty"`
+	Notes int `json:"notes"`
 }
 
 // ChiefDeskPast is an earlier desk's conversation: its agent, when it
-// began and why, when another took its place, its handoff and lines, and
-// whether attn can resume it.
+// began, when another took its place, whether attn can resume it, and the last
+// thing you asked there, cut to fit; "" for nothing, or none attn found.
 type ChiefDeskPast struct {
 	Agent     string    `json:"agent"`
 	BeganAt   time.Time `json:"began_at"`
-	BeganWhy  BeganWhy  `json:"began_why"`
 	EndedAt   time.Time `json:"ended_at,omitzero"`
-	Handoff   Handoff   `json:"handoff"`
-	Lines     int       `json:"lines"`
 	Resumable bool      `json:"resumable"`
+	Asked     string    `json:"asked,omitempty"`
 }
+
+// WakePrefix begins every line attn types at the desk's prompt to tell the chief of
+// its agents, and tells the desk, and what reads its conversation, whose words
+// they are.
+const WakePrefix = "attn: "
 
 // ReloadCause is why attn reloads the desk in place. The prompt is attn's
 // words and yours; the recipe is the rest (its arguments, attn mcp's and
@@ -321,15 +294,6 @@ type ChiefRequest struct {
 	New  bool     `json:"new,omitempty"`
 	Desk string   `json:"desk,omitempty"`
 	Env  []string `json:"env,omitempty"`
-}
-
-// ShiftHandingOff reports whether a shift change's handoff runs, and since
-// when: a client asking for the desk waits for the new one meanwhile.
-func (c Chief) ShiftHandingOff() (time.Time, bool) {
-	if c.Lifecycle == nil || c.Lifecycle.Shift.HandingOff.IsZero() {
-		return time.Time{}, false
-	}
-	return c.Lifecycle.Shift.HandingOff, true
 }
 
 // ProblemChiefHome refuses to start an agent in the chief of staff's home;

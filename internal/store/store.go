@@ -69,11 +69,12 @@ type Agent struct {
 }
 
 // Card is what the board shows of an agent's card, with its version: a
-// title replacing Claude's, what it is for, and how the user will know
-// it's done, each empty until written. CardFields has every field, with
-// its writer.
+// title replacing Claude's and who wrote it, what it is for, and how the
+// user will know it's done, each empty until written. CardFields has every
+// field, with its writer.
 type Card struct {
 	Title    string
+	TitleBy  model.Author
 	Goal     string
 	DoneWhen string
 	// Version is its newest field's version, 0 if nothing was ever
@@ -198,7 +199,8 @@ const (
 	SourceHook  Source = "hook"  // what one of the agent's hooks reported
 	SourceTimer Source = "timer" // an intent's Until arrived
 	SourceChief Source = "chief" // the chief of staff wrote its card
-	SourceAttn  Source = "attn"  // attn acted on its own: a shift change ending the desk before
+	SourceAttn  Source = "attn"  // attn acted on its own: a proposal it ended, say
+	SourceAgent Source = "agent" // an agent wrote a line on its own card
 )
 
 // Event types.
@@ -386,23 +388,6 @@ type Store interface {
 	// SkippedHosted returns the run ids of live hosted runs whose resume
 	// was skipped, oldest first.
 	SkippedHosted(ctx context.Context) ([]string, error)
-	// Errands returns a page of the chief's errands, newest first: up to
-	// limit of those begun at or after since (zero for no bound) and older
-	// than errand before ("" for the newest). An unknown before is
-	// ErrNotFound. Titles are left empty.
-	Errands(ctx context.Context, before string, since time.Time, limit int) ([]model.Errand, error)
-	// LastErrands returns each agent's newest errand, and RunningErrands
-	// every errand still running, oldest first: what a starting daemon
-	// finds.
-	LastErrands(ctx context.Context) ([]model.Errand, error)
-	RunningErrands(ctx context.Context) ([]model.Errand, error)
-	// ErrandsSince summarizes the errands begun at or after since, with Cap
-	// left zero.
-	ErrandsSince(ctx context.Context, since time.Time) (model.ErrandsDay, error)
-	// CardFieldsNamed returns every agent's card field name, by agent id:
-	// the health lines, say.
-	CardFieldsNamed(ctx context.Context, name string) (map[string]CardField, error)
-
 	// LastActivities returns each agent's newest event that says what its
 	// run was doing (EventAdopted, EventRunStarted, EventActivity), by agent
 	// id, of the agents with a live run.
@@ -414,12 +399,10 @@ type Store interface {
 	// first, for the stats to replay; EventsForWindow returns every event at
 	// or after from together with only the earlier state-affecting events
 	// needed to reconstruct agents carried into from (plus whether any event
-	// exists in the table); ErrandsBegun the chief's card errands begun in
-	// [from, to), oldest first, titles left empty.
+	// exists in the table).
 	StatsAgents(ctx context.Context) ([]StatsAgent, error)
 	EventsSince(ctx context.Context, since time.Time) ([]Event, error)
 	EventsForWindow(ctx context.Context, from time.Time) ([]Event, bool, error)
-	ErrandsBegun(ctx context.Context, from, to time.Time) ([]model.Errand, error)
 	// AgentDays returns the rolled-up numbers for the local days from
 	// through to, and RolledDays which of those days are rolled up.
 	AgentDays(ctx context.Context, from, to string) ([]AgentDay, error)
@@ -450,10 +433,10 @@ type Store interface {
 	// HostLogs returns the control plane's position in each host's log, by
 	// host name.
 	HostLogs(ctx context.Context) ([]HostLog, error)
-	// Looks returns your looks as last kept, zero before any.
-	Looks(ctx context.Context) (Looks, error)
 	Asks
 	Proposals
+	Tasks
+	Hearing
 	KeptTranscripts
 	Write(ctx context.Context, fn func(Tx) error) error
 	// Backup copies the records as a backup of kind, before an
@@ -497,9 +480,9 @@ type Tx interface {
 	// its process's starting arguments.
 	PutRunArgs(key string, args []string) error
 	// MergeAgent merges agent from, a part of agent into, into into: its
-	// runs, conversations, events, requests, operations, hosted runs and
-	// errands become into's, and so does its card if into's was never
-	// written; from is then deleted. An agent never merges into itself.
+	// runs, conversations, events, requests, operations, hosted runs and tasks
+	// become into's, and so does its card if into's was never written; from
+	// is then deleted. An agent never merges into itself.
 	MergeAgent(from, into string) error
 	// PutKeptTranscript stores k in place of what was kept of its
 	// conversation, and DropKeptTranscript forgets sessionID's.
@@ -516,9 +499,6 @@ type Tx interface {
 	// PutHosted stores h's current state, by run id; its harness, folder,
 	// arguments and creation come from its first write.
 	PutHosted(h Hosted) error
-	// PutErrand stores e's current state, by id; its agent, reason, what it
-	// read and its start come from its first write.
-	PutErrand(e model.Errand) error
 	// PutUsageSample stores a usage window sample; an existing one (same
 	// window, read at the same time) is left as it was.
 	PutUsageSample(s UsageSample) error
@@ -541,14 +521,33 @@ type Tx interface {
 	PutHostLog(l HostLog) error
 	DropHostLog(host string) error
 	// PutChiefDesk records a desk conversation as it begins (one recorded
-	// already is left as it is), and PutLooks your looks. A hosted run's
-	// agent, once PutHosted names it, becomes its desk row's.
+	// already is left as it is). A hosted run's agent, once PutHosted names
+	// it, becomes its desk row's.
 	PutChiefDesk(d ChiefDesk) error
-	PutLooks(l Looks) error
 	// PutProposal stores p's current state, by id; its agent, kind, target,
 	// payload, hash, why, evidence, maker and what it was made against
 	// come from its first write.
 	PutProposal(p Proposal) error
+	// PutTaskRequest records what you asked for as its first task is given
+	// (one recorded already is left as it is).
+	PutTaskRequest(r TaskRequest) error
+	// PutTask stores t's current state, by id: its agent, how far it came, how
+	// it ended, why, what came of it and what was checked, its steps, and what the
+	// desk was told of it;
+	// the rest comes from its first write.
+	PutTask(t Task) error
+	// PutWake stores w's current state, by id: when the desk took it and when
+	// it was over; the rest comes from its first write.
+	PutWake(w Wake) error
+	// PutDeskPrompt records p as the last prompt the desk took.
+	PutDeskPrompt(p DeskPrompt) error
+	// PutTaskMessage records m as it is sent, and FailTaskMessage why message
+	// id didn't arrive.
+	PutTaskMessage(m TaskMessage) error
+	FailTaskMessage(id, why string) error
+	// PutChiefSay stores c's current state, by id: when it was over, what you
+	// answered and when the desk heard; the rest comes from its first write.
+	PutChiefSay(c ChiefSay) error
 }
 
 // UsageSample is a window of a usage limit as read once: its account (the

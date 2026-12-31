@@ -1,8 +1,8 @@
- ┌┐┼┼┌┐              ◆ 5  ● 3  ◌ 2  ‖ 2 
- └┴└└┘└           claude 5h 61%  7d 34% 
-  board  ›  agent   token refresh, sa…  
-  1   2 Transcript   3   4   5          
+ board › token refresh, safely      ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%  
+ Overview Transcript Chats Events Work  
                                         
+   ✻ a background task completed:       
      Background build finished          
                                         
    ⏺ API Error: 529 the service is      
@@ -17,4 +17,4 @@
                                         
  ▌ ⏺ Bash(go test ./internal/widget/..… 
  ▌   ⎿  running…                        
-  esc  board ←        ctrl+z  show less 
+  esc  board ←   /  search  ● following 

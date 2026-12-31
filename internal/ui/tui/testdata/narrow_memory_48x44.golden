@@ -1,0 +1,44 @@
+ memory     chief replied    ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ memory (3) ───────────────────────────────╮ 
+ │  its CI needs docker                 Oct 2 │ 
+ │▌ prefers squash merges, never rebas… Oct 1 │ 
+ │  (forgotten)                        Sep 30 │ 
+ │  the canary lives in us-east        Sep 29 │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │ A forget doesn't reach attn's backups of   │ 
+ │ attn.db until they roll off (7 daily       │ 
+ │ copies, 3 before a change), nor Claude's   │ 
+ │ own transcripts of the desk's              │ 
+ │ conversations, which are yours as any      │ 
+ │ session's are.                             │ 
+ ├────────────────────────────────────────────┤ 
+ │ prefers squash merges, never rebases       │ 
+ │                                            │ 
+ │ date   2026-10-01                          │ 
+ │ scope  you                                 │ 
+ │ by     chief                               │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  /  search   x  forget   esc  board ←          

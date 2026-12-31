@@ -20,12 +20,11 @@ import (
 	"github.com/samsar/attn/internal/store"
 )
 
-// memoryFixture is a chief fixture with memory's errands on and the desk
-// running, in a project an agent works in.
+// memoryFixture is a chief fixture with the desk running, and an agent at
+// work in a project.
 func memoryFixture(t *testing.T) *chiefFixture {
 	t.Helper()
 	c := newChiefFixture(t, testRun("pid:71:71", model.ActivityRunning, ""))
-	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}})
 	if code, _, why := c.ask(t, "k-mem-desk", `{"new":true}`); code != http.StatusCreated {
 		t.Fatalf("POST /v1/chief: %d %s", code, why)
 	}
@@ -161,8 +160,8 @@ func TestDeskTurnFromItsPrompt(t *testing.T) {
 	}
 }
 
-// Recall quotes every word, so search syntax is a word; zoom reads a
-// summary's halves; wake renders the view.
+// Recall quotes every word, so search syntax is a word; wake is the newest
+// notes its lines hold, and how many are older.
 func TestMemoryReads(t *testing.T) {
 	c := memoryFixture(t)
 	for _, text := range []string{"deploy on fridays is fine", "never deploy without the canary", "lunch at noon", "the canary is in us-east"} {
@@ -188,20 +187,12 @@ func TestMemoryReads(t *testing.T) {
 	if len(more.Notes) != 1 || more.Notes[0].Pos != 0 || more.Before != "" {
 		t.Errorf("the rest: %+v", more)
 	}
-	zoom := decode[model.MemoryZoom](t, c.do(t, http.MethodGet, "/v1/memory/zoom?scope=you&level=2&idx=0", nil), "application/json")
-	if len(zoom.Children) != 2 || zoom.Children[0].Kind != "pending" || zoom.Children[0].Level != 1 {
-		t.Errorf("zoom on 2:0: %+v", zoom)
+	wake := decode[model.MemoryWake](t, c.do(t, http.MethodGet, "/v1/memory/wake?lines=3", nil), "application/json")
+	if len(wake.Notes) != 2 || wake.Notes[0].Pos != 3 || wake.Notes[1].Text != "lunch at noon" || wake.Older != 2 {
+		t.Errorf("a view of 3 lines, one saying how many are older: %+v", wake)
 	}
-	if rec := c.do(t, http.MethodGet, "/v1/memory/zoom?scope=you&level=3&idx=0", nil); rec.Code != http.StatusNotFound {
-		t.Errorf("zoom past the log: %d", rec.Code)
-	}
-	wake := decode[model.MemoryWake](t, c.do(t, http.MethodGet, "/v1/memory/wake?lines=1", nil), "application/json")
-	if len(wake.Lines) != 1 || wake.Lines[0].Kind != "pending" || !strings.HasPrefix(wake.Lines[0].Line, "you notes 0–3") {
-		t.Errorf("a view of a line, the summaries not merged: %+v", wake.Lines)
-	}
-	wake = decode[model.MemoryWake](t, c.do(t, http.MethodGet, "/v1/memory/wake?lines=4", nil), "application/json")
-	if len(wake.Lines) != 4 || wake.Lines[3].Kind != "note" || !strings.HasPrefix(wake.Lines[3].Line, "you #3 · ") {
-		t.Errorf("a view of 4 lines: %+v", wake.Lines)
+	if wake = decode[model.MemoryWake](t, c.do(t, http.MethodGet, "/v1/memory/wake", nil), "application/json"); len(wake.Notes) != 4 || wake.Older != 0 {
+		t.Errorf("a view with room for every note: %+v", wake)
 	}
 }
 
@@ -210,7 +201,6 @@ func TestMemoryReads(t *testing.T) {
 // the chief forgets one note at a time.
 func TestForgetReachesTheDesk(t *testing.T) {
 	c := newChiefFixture(t)
-	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}})
 	for _, text := range []string{"zebracorn is the codename", "ship on tuesday"} {
 		if code, _, why := c.note(t, "", jsonOf(model.NoteRequest{Text: text})); code != http.StatusCreated {
 			t.Fatalf("%d %s", code, why)
@@ -254,7 +244,6 @@ func TestForgetReachesTheDesk(t *testing.T) {
 func TestForgetWithNoDeskRunning(t *testing.T) {
 	agent := testRun("pid:71:71", model.ActivityRunning, "")
 	c := newChiefFixture(t, agent)
-	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}})
 	project := "project:" + agent.Cwd
 	for _, n := range []model.NoteRequest{{Text: "zebracorn is the codename"}, {Scope: project, Text: "its tests need docker"}} {
 		if code, _, why := c.note(t, "", jsonOf(n)); code != http.StatusCreated {
@@ -301,7 +290,6 @@ func TestForgetWithNoDeskRunning(t *testing.T) {
 // write it either, with memory taken out of it.
 func TestForgetWhereTheDeskCantBeHosted(t *testing.T) {
 	c := newChiefFixture(t)
-	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}})
 	for _, text := range []string{"zebracorn is the codename", "quokkafish is the other", "ship on tuesday"} {
 		if code, _, why := c.note(t, "", jsonOf(model.NoteRequest{Text: text})); code != http.StatusCreated {
 			t.Fatalf("%d %s", code, why)
@@ -312,7 +300,7 @@ func TestForgetWhereTheDeskCantBeHosted(t *testing.T) {
 	}
 	prompt := filepath.Join(c.desk.Config(), "system-prompt.md")
 	c.endDesk(t)
-	c.setting(model.ChiefSetting{Harness: "pi", Errands: model.ErrandKinds{Memory: true}})
+	c.setting(model.ChiefSetting{Harness: "pi"})
 	if why := c.desk.CantStart(); why == "" {
 		t.Fatal("the desk can start on pi")
 	}
@@ -329,9 +317,19 @@ func TestForgetWhereTheDeskCantBeHosted(t *testing.T) {
 		t.Fatalf("forget: %d %s", code, body)
 	}
 	b, err := os.ReadFile(prompt)
-	if err != nil || strings.Contains(string(b), "quokkafish") || strings.Contains(string(b), "What follows are notes and summaries") ||
+	if err != nil || strings.Contains(string(b), "quokkafish") || strings.Contains(string(b), "What follows are notes") ||
 		!strings.Contains(string(b), "# You are the chief of staff") {
 		t.Errorf("the prompt after a forget its harness can't write: %v\n%s", err, b)
+	}
+}
+
+// keepNotes keeps n notes of yours, past what the API takes in a day.
+func (c *chiefFixture) keepNotes(t *testing.T, n int) {
+	t.Helper()
+	for i := range n {
+		if _, _, err := c.db.AddNote(t.Context(), store.NewNote{Scope: memory.You, At: testNow, Text: fmt.Sprintf("filler note %d", i), Source: memory.SourceYou}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -339,13 +337,7 @@ func TestForgetWhereTheDeskCantBeHosted(t *testing.T) {
 // recall's too, the last page saying none are left.
 func TestMemoryNotesPageOn(t *testing.T) {
 	c := memoryFixture(t)
-	many := make([]store.NewNote, 120)
-	for i := range many {
-		many[i] = store.NewNote{Scope: memory.You, At: testNow, Text: fmt.Sprintf("filler note %d", i), Source: memory.SourceYou}
-	}
-	if _, _, err := c.db.AddNotes(t.Context(), many, nil); err != nil {
-		t.Fatal(err)
-	}
+	c.keepNotes(t, 120)
 	for _, q := range []string{"", "&q=filler"} {
 		var pos []int
 		before := ""
@@ -367,9 +359,7 @@ func TestMemoryNotesPageOn(t *testing.T) {
 	}
 }
 
-// memoryExchanges drives memory's routes, and a chief whose lifecycle
-// shows a shift change due and under way, its last handoff failed and
-// memory merged, for the spec's check.
+// memoryExchanges drives memory's routes for the spec's check.
 func memoryExchanges(t *testing.T) []exchange {
 	t.Helper()
 	c := memoryFixture(t)
@@ -388,79 +378,22 @@ func memoryExchanges(t *testing.T) []exchange {
 	}
 	keep(http.MethodPost, "/v1/memory/notes", http.StatusOK, js, `{"text":"a fact"}`)
 	keep(http.MethodPost, "/v1/memory/notes", http.StatusBadRequest, js, `{"scope":"project:/nowhere","text":"x"}`)
-	nodes, err := c.db.DueNodes(t.Context(), 32)
-	if err != nil || len(nodes) == 0 {
-		t.Fatalf("due: %v %v", nodes, err)
-	}
-	if _, err := c.db.Merge(t.Context(), []store.Merge{{Scope: nodes[0].Scope, Node: nodes[0].Node, Gen: nodes[0].Gen, Text: "decided and preferred",
-		Model: "claude-haiku-4-5", At: testNow}}, nil); err != nil {
-		t.Fatal(err)
-	}
 	keep(http.MethodGet, "/v1/memory", http.StatusOK, nil, "")
 	keep(http.MethodGet, "/v1/memory/wake?lines=3", http.StatusOK, nil, "")
 	keep(http.MethodGet, "/v1/memory/wake?lines=0", http.StatusBadRequest, nil, "")
 	keep(http.MethodGet, "/v1/memory/notes?q=decis", http.StatusOK, nil, "")
 	keep(http.MethodGet, "/v1/memory/notes?limit=2", http.StatusOK, nil, "")
 	keep(http.MethodGet, "/v1/memory/notes?scope=nobody", http.StatusBadRequest, nil, "")
-	keep(http.MethodGet, "/v1/memory/zoom?scope=you&level=1&idx=0", http.StatusOK, nil, "")
-	keep(http.MethodGet, "/v1/memory/zoom?scope=you&level=4&idx=0", http.StatusNotFound, nil, "")
 	keep(http.MethodPost, "/v1/memory/forget", http.StatusOK, js, `{"scope":"you","pos":3}`)
 	keep(http.MethodGet, "/v1/memory/notes", http.StatusOK, nil, "")
 	keep(http.MethodPost, "/v1/memory/forget", http.StatusForbidden, chiefJS, `{"all":true}`)
 	keep(http.MethodPost, "/v1/memory/forget", http.StatusBadRequest, js, `{"all":true,"scope":"you"}`)
 	keep(http.MethodPost, "/v1/memory/forget", http.StatusNotFound, js, `{"scope":"you","pos":40}`)
 
-	// The compactor waits for its 10 minutes; past the day's 200 a note is
-	// refused; with memory's errands off, memory says so.
-	c.runErrands(t)
-	waitFor(t, func() bool { return c.srv.errands.MemoryWaits() != "" })
-	keep(http.MethodGet, "/v1/memory", http.StatusOK, nil, "")
-	many := make([]store.NewNote, 200)
-	for i := range many {
-		many[i] = store.NewNote{Scope: memory.You, At: testNow, Text: fmt.Sprintf("note %d", i), Source: memory.SourceYou}
-	}
-	if _, _, err := c.db.AddNotes(t.Context(), many, nil); err != nil {
-		t.Fatal(err)
-	}
+	// Past the day's 200 a note is refused, and memory says so.
+	c.keepNotes(t, 200)
 	keep(http.MethodPost, "/v1/memory/notes", http.StatusConflict, js, `{"text":"one past the day's"}`)
-	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Cards: true}})
 	keep(http.MethodGet, "/v1/memory", http.StatusOK, nil, "")
-	c.setting(model.ChiefSetting{Errands: model.ErrandKinds{Memory: true}})
-
-	// The desk before this one failed to hand off, and a shift change is due,
-	// waiting for its turn to end, then under way.
-	if err := c.db.Write(t.Context(), func(tx store.Tx) error {
-		return tx.PutChiefDesk(store.ChiefDesk{Run: "r-0000000000e1", BeganAt: testNow.Add(-48 * time.Hour), BeganWhy: model.BeganFirst,
-			Handoff: model.HandoffFailed, HandoffWhy: "its run failed"})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !c.srv.opts.State.AskShift(model.BeganDaily, testNow.Add(-8*time.Hour), testNow) {
-		t.Fatal("no shift change asked")
-	}
-	c.node.mu.Lock()
-	for i, r := range c.node.snap.Runs {
-		if r.Cwd == c.desk.Home() {
-			c.node.snap.Runs[i].Activity, c.node.snap.Runs[i].Because = model.ActivityRunning, ""
-		}
-	}
-	c.node.mu.Unlock()
-	c.srv.Sync()
-	keep(http.MethodGet, "/v1/chief", http.StatusOK, nil, "")
-	c.node.mu.Lock()
-	for i, r := range c.node.snap.Runs {
-		if r.Cwd == c.desk.Home() {
-			c.node.snap.Runs[i].Activity, c.node.snap.Runs[i].Because = model.ActivityNeedsYou, model.BecauseTurnDone
-		}
-	}
-	c.node.mu.Unlock()
-	c.srv.Sync()
-	change, due := c.srv.opts.State.NewDeskDue(testNow)
-	if !due || !change.Auto {
-		t.Fatalf("the shift change at the desk's prompt: %+v, %v", change, due)
-	}
-	c.srv.opts.State.ShiftHanding(change.Key, testNow)
-	keep(http.MethodGet, "/v1/chief", http.StatusOK, nil, "")
 	return out
 }
 
@@ -468,7 +401,7 @@ func memoryExchanges(t *testing.T) []exchange {
 // memory.
 func TestMemoryRoutesWithoutAChief(t *testing.T) {
 	f := newFixture(t, nil)
-	for _, path := range []string{"/v1/memory", "/v1/memory/wake", "/v1/memory/notes", "/v1/memory/zoom?scope=you&level=1&idx=0"} {
+	for _, path := range []string{"/v1/memory", "/v1/memory/wake", "/v1/memory/notes"} {
 		if rec := f.do(t, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
 			t.Errorf("%s: %d", path, rec.Code)
 		}

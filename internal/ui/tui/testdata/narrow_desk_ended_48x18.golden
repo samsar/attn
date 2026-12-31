@@ -1,0 +1,18 @@
+ chief › desk                ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ not running: its conversation is kept, and the 
+ desk resumes it                                
+                                                
+ you                                     1h ago 
+ ▌ what did the agents finish today, and what   
+ ▌ is waiting on me?                            
+                                                
+ the chief                               1h ago 
+ ▌ Two things wait on you:                      
+ ▌                                              
+ ▌ • find the importer's leak: which release    
+ ▌   the fix goes in. The fix is ready and its  
+ ▌   tests pass.                                
+ ▌ • rotate the deploy keys: it asks to run gh  
+ ▼ 36 more lines                                
+  ~  start the desk   esc  chief ←              

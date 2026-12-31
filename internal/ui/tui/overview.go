@@ -63,14 +63,24 @@ type part struct {
 	// say less, on a line (brief).
 	extra bool
 	brief string
+	// wide gives its header a cell more, on a page with labels as long as "done
+	// when".
+	wide bool
 }
 
 // overviewLines is a's Overview, w×h: the lines that scroll, and those kept in
 // view under them (its runtime; none where the screen is too short for that).
 func (m Model) overviewLines(a model.Agent, w, h int) (page, pinned []string) {
-	head := m.overviewHead(a, w)
-	box := m.runtimeBox(a, w, h)
-	parts := m.overviewParts(a, min(max(w-partSides(w), 1), partText))
+	if m.narrowAgent() {
+		return m.narrowOverview(a, w), nil
+	}
+	return m.pageLines(m.overviewHead(a, w), m.overviewParts(a, m.partWidth(w)), m.runtimeBox(a, w, h), w, h)
+}
+
+// pageLines lays out a page of parts, w×h, between its head and the box at its foot:
+// the lines that scroll, and those kept in view under them, none where that would
+// leave the parts too little.
+func (m Model) pageLines(head []string, parts []part, box []string, w, h int) (page, pinned []string) {
 	room := h - len(box) - len(head)
 	if room < leastPage {
 		return slices.Concat(head, m.drawParts(parts, w, answerLines, false), []string{""}, box), nil
@@ -85,8 +95,14 @@ func (m Model) overviewLines(a model.Agent, w, h int) (page, pinned []string) {
 // scroll.
 func (m Model) overviewShown(a model.Agent, w, h int) []string {
 	page, pinned := m.overviewLines(a, w, h)
+	return m.overPinned(page, pinned, h, m.open.scroll)
+}
+
+// overPinned is page, scrolled to scroll, over the lines kept in view under it, in h
+// rows.
+func (m Model) overPinned(page, pinned []string, h, scroll int) []string {
 	room := h - len(pinned)
-	page = m.scrolled(page, room, m.open.scroll)
+	page = m.scrolled(page, room, scroll)
 	if len(pinned) == 0 {
 		return page
 	}
@@ -129,8 +145,8 @@ func partHeader(c color.Color, label string) string {
 	return " " + lipgloss.NewStyle().Foreground(c).Bold(true).Render(fit(label, partMargin-1))
 }
 
-// overviewHead is what a is for, where something says, then its state, why and for
-// how long, and a blank line.
+// overviewHead is what a is for, where something says, and what you asked the chief
+// for, of one it started; then its state, why and for how long, and a blank line.
 func (m Model) overviewHead(a model.Agent, w int) []string {
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	col := m.pal.token(a.Display.Token)
@@ -142,6 +158,9 @@ func (m Model) overviewHead(a model.Agent, w int) []string {
 			lines = append(lines, partHeader(m.pal.cyan, label)+spaces(partBar)+l)
 			label = ""
 		}
+	}
+	if r, ok := m.requestOf(a.Task); ok && r.Text != "" {
+		lines = append(lines, partHeader(m.pal.cyan, "you asked")+spaces(partBar)+subtle.Render(quoted(r.Text, max(w-partMargin-partBar-1, 1))))
 	}
 	state := m.machineLead(a) + m.statusStyle(a.Display.Token).Render(a.Display.Glyph+" "+a.Display.Label) +
 		lipgloss.NewStyle().Foreground(col).Render(reasonText(a))
@@ -169,15 +188,15 @@ func (m Model) goalOf(a model.Agent) (label, text string) {
 func oneParagraph(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // overviewParts are the page's parts, their text w cells wide: what a needs from
-// you, what the chief proposes, the harness's recap, your last prompt, its answer,
-// and what it runs in the background.
+// you, what the chief proposes, the harness's recap, your last prompt (or the
+// chief's, which began its task), its answer, and what it runs in the background.
 func (m Model) overviewParts(a model.Agent, w int) []part {
 	col := m.pal.token(a.Display.Token)
 	strong := lipgloss.NewStyle().Foreground(m.pal.strong)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	loud := lipgloss.NewStyle().Foreground(col).Bold(true)
 	short := func(style lipgloss.Style, s string) []string {
-		return cutLines(wrapped(style, s, w), w, partLines, style.Render("…"))
+		return cutLines(wrapped(style, s, w), w, m.partMost(), style.Render("…"))
 	}
 	var parts []part
 	add := func(p part) { parts = append(parts, p) }
@@ -201,15 +220,29 @@ func (m Model) overviewParts(a model.Agent, w int) []part {
 	switch {
 	case said.fresh:
 		begin := "nothing yet"
-		if live(a) {
+		switch {
+		case m.open.desk:
+			begin = strings.TrimSuffix("nothing yet · "+m.keys.says(keys.Chief, "opens the desk, for your first prompt"), " · ")
+		case live(a):
 			begin = strings.TrimSuffix("nothing yet · "+m.keys.says(keys.GoToTab, "opens it, for its first prompt"), " · ")
 		}
 		add(part{label: "you", color: m.pal.accent, lines: wrapped(subtle, begin, w)})
 	case said.prompt != nil:
-		add(part{label: "you", color: m.pal.accent, lines: short(strong, oneParagraph(said.prompt.Text)), at: said.prompt.At,
-			brief: strong.Render(ansi.Truncate(oneParagraph(said.prompt.Text), w, "…"))})
+		who := "you"
+		if first := m.open.facts.First; a.Task != "" && first != nil && first.At.Equal(said.prompt.At) {
+			who = "the chief"
+		}
+		prompt := oneParagraph(said.prompt.Text)
+		if news, ok := deskNews(prompt); ok && m.open.desk {
+			who, prompt = "attn", news
+		}
+		add(part{label: who, color: m.pal.accent, lines: short(strong, prompt), at: said.prompt.At,
+			brief: strong.Render(ansi.Truncate(prompt, w, "…"))})
 	}
 	its := part{label: ansi.Truncate(strings.ToLower(m.harnessWord(a)), partMargin-2, "…"), color: m.pal.tags[4][0]}
+	if m.open.desk {
+		its.label = "the chief"
+	}
 	switch {
 	case why != "":
 		its.lines = wrapped(subtle, why, w)
@@ -293,17 +326,7 @@ func isQuestion(s string) bool { return strings.HasSuffix(strings.TrimRight(s, "
 // runningLines are the pieces of background work still going, a line each; a
 // workflow's agents are the workflow's. brief says them all on one.
 func (m Model) runningLines(w int) (lines []string, brief string) {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	for _, it := range m.open.work.work.Items {
-		if it.Status.Ended() || it.Parent != "" {
-			continue
-		}
-		d := it.Status.Display()
-		tail := faint.Render("  " + it.Kind.Words() + " · " + it.RanWords(m.now))
-		lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.token(d.Token)).Render(d.Glyph)+" "+
-			text.Render(ansi.Truncate(it.Label, max(w-2-lipgloss.Width(tail), 1), "…"))+tail)
-	}
+	lines = m.workLines(m.open.work.work.Items, w)
 	n := len(lines)
 	if n > 1 {
 		brief = m.moreIn(strconv.Itoa(n), keys.BackgroundTab, "Background")
@@ -314,8 +337,32 @@ func (m Model) runningLines(w int) (lines []string, brief string) {
 	return lines, brief
 }
 
+// workLines are those of items still going, a line each.
+func (m Model) workLines(items []model.WorkItem, w int) []string {
+	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	text := lipgloss.NewStyle().Foreground(m.pal.text)
+	var lines []string
+	for _, it := range items {
+		if it.Status.Ended() || it.Parent != "" {
+			continue
+		}
+		d := it.Status.Display()
+		tail := faint.Render("  " + it.Kind.Words() + " · " + it.RanWords(m.now))
+		lines = append(lines, lipgloss.NewStyle().Foreground(m.pal.token(d.Token)).Render(d.Glyph)+" "+
+			text.Render(ansi.Truncate(it.Label, max(w-2-lipgloss.Width(tail), 1), "…"))+tail)
+	}
+	return lines
+}
+
 // moreIn says what is left out here, and the tab that has it, with its key.
 func (m Model) moreIn(what, binding, tab string) string {
+	if m.open.desk {
+		binding, tab = keys.Chief, "the desk"
+	}
+	if t, ok := tabFor(binding); ok && m.narrowAgent() {
+		w, _ := m.bodySize()
+		tab = tabNames(w)[t]
+	}
 	return lipgloss.NewStyle().Foreground(m.pal.faint).Render("… "+what+" in ") +
 		lipgloss.NewStyle().Foreground(m.pal.subtle).Render(strings.TrimSpace(m.keys.cap(binding)+" "+tab))
 }
@@ -373,6 +420,9 @@ func (m Model) drawParts(parts []part, w, n int, tight bool) []string {
 				}
 			}
 			line := partHeader(p.color, label) + bar + l
+			if p.wide {
+				line = partHeader(p.color, label) + " " + bar + l
+			}
 			if when != "" {
 				line = spread(line, when, w)
 			}
@@ -574,6 +624,8 @@ func (m Model) runtimeBox(a model.Agent, w, h int) []string {
 	on, where, use := m.runsOn(a), m.runsWhere(a), m.uses(a)
 	var cols [][]cell
 	switch {
+	case m.narrow():
+		cols = [][]cell{slices.Concat(on, where, use)}
 	case w >= threeColumns:
 		cols = [][]cell{on, where, use}
 	case w >= twoColumns && roomy:
@@ -703,8 +755,12 @@ func (m Model) folderText(a model.Agent) string {
 			home = m.hosts[i].Home
 		}
 	}
+	return m.pathText(a.Cwd, home)
+}
+
+// pathText is path, its home as ~ and its own name standing out.
+func (m Model) pathText(path, home string) string {
 	st := m.pal.styles()
-	path := a.Cwd
 	if home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
 		path = textutil.Tilde(path, home)
 	}
@@ -782,6 +838,9 @@ func processesText(p model.Process) string {
 // no copy, and a move or a restart under way.
 func (m Model) runtimeRows(a model.Agent, roomy bool) []cell {
 	st := m.pal.styles()
+	if m.open.desk {
+		return m.deskRows(roomy)
+	}
 	var rows []cell
 	if a.Hosted() && roomy {
 		rows = append(rows, cell{label: "attach", value: st.text.Render(a.AttachCommand())})
@@ -796,4 +855,15 @@ func (m Model) runtimeRows(a model.Agent, roomy bool) []cell {
 		rows = append(rows, cell{label: "restart", value: st.text.Render(r.Words(a.Harness))})
 	}
 	return rows
+}
+
+// tokens formats n tokens: 940, 9.1k, 1.2M.
+func tokens(n int64) string {
+	switch {
+	case n < 1000:
+		return strconv.FormatInt(n, 10)
+	case n < 1_000_000:
+		return strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k"
+	}
+	return strconv.FormatFloat(float64(n)/1_000_000, 'f', 1, 64) + "M"
 }

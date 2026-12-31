@@ -50,7 +50,7 @@ func (m Model) View() tea.View {
 	if c := shown.pal.canvas; c != nil {
 		v.BackgroundColor, v.ForegroundColor = c, shown.pal.text
 	}
-	if m.mouse == model.MouseOn && m.pickUp == nil {
+	if m.takesMouse() && m.pickUp == nil {
 		v.MouseMode = tea.MouseModeCellMotion
 	}
 	return v
@@ -59,9 +59,14 @@ func (m Model) View() tea.View {
 func (m Model) roomy() bool { return m.h >= roomyHeight }
 
 // bodySize is the screen less the chrome and a 1-cell margin on each side.
+// The narrow board and narrow tables have chrome of their own (narrow.go).
 // A table in a box (boxed) takes the blank row over it and the rule under
 // it, its edges standing in for them.
 func (m Model) bodySize() (w, h int) {
+	if m.slimBands() {
+		h, _ = m.narrowSize()
+		return m.w - 2, h
+	}
 	h = m.h - chromeRows
 	if m.roomy() {
 		h -= roomyRows
@@ -73,10 +78,12 @@ func (m Model) bodySize() (w, h int) {
 }
 
 // boxed reports whether the body is a table in a box: Agents, Hosts (at
-// any level), Archived, the chief's memory or what a search found, with no
-// agent's view or conversation over it.
+// any level), Archived, what you asked the chief for, its desk and its memory,
+// what a search found or the library, with no agent's view, task's page,
+// conversation or item over it.
 func (m Model) boxed() bool {
-	return m.open.id == "" && (m.agentsView.open || m.hostView.open || m.archived.open || m.chiefOpen && m.mem.open || m.said.open && !m.said.reading())
+	return m.open.id == "" && (m.agentsView.open || m.hostView.open || m.archived.open || m.chiefOpen && (m.mem.open || m.chiefIn != chiefTask) || m.said.open && !m.said.reading() ||
+		m.library.open && !m.library.reading())
 }
 
 // onBoard reports whether the board itself shows, no other view.
@@ -87,8 +94,21 @@ func (m Model) onBoard() bool {
 // density is how agents are drawn, and columnH the rows under a column's
 // header: cards (three lines, two in zen) where every column has room for one
 // plus the above/below rows, else a line each. All columns share a density so
-// cards line up across the board.
+// cards line up across the board. The narrow board's are cards on a roomy screen,
+// else two lines each, whichever view shows over it, so that it is as you left it.
 func (m Model) density() (d density, columnH int) {
+	if m.narrow() {
+		bodyH, stripH := m.narrowSize()
+		switch {
+		case !m.roomy():
+			d = barCards
+		case m.zen():
+			d = zenCards
+		default:
+			d = framedCards
+		}
+		return d, bodyH - stripH
+	}
 	_, bodyH := m.bodySize()
 	columnH = bodyH - headerRows
 	d = framedCards
@@ -116,8 +136,8 @@ func (m Model) render() string {
 }
 
 // screen is the four bands without overlays, for the board, Archived,
-// Agents, the chief's view, memory, Hosts, Search, or the agent view. Fixed chrome
-// has no background of its own, so it sits on the page in every theme; a
+// Agents, the chief's view, memory, Hosts, Search, the library, or the agent
+// view. Fixed chrome has no background of its own, so it sits on the page in every theme; a
 // roomy screen rules off the top (pathRule, which says where you are) and
 // the status bar, with the body scrolling between, or a table's box down to
 // the status bar.
@@ -137,6 +157,8 @@ func (m Model) screen() string {
 		content = m.hostsBody(bodyW, bodyH)
 	case m.said.open:
 		content = m.saidBody(bodyW, bodyH)
+	case m.library.open:
+		content = m.libraryBody(bodyW, bodyH)
 	case m.archived.open:
 		content = m.archivedBody(bodyW, bodyH)
 	default:
@@ -145,6 +167,14 @@ func (m Model) screen() string {
 	body := block(content, bodyW, bodyH)
 	if !m.disconnectedAt.IsZero() {
 		body = m.dim(body)
+	}
+
+	if m.slimBands() {
+		lines := m.narrowTop()
+		for l := range strings.SplitSeq(body, "\n") {
+			lines = append(lines, " "+l+" ")
+		}
+		return strings.Join(append(lines, m.statusBar()), "\n")
 	}
 
 	lines := m.appBar()
@@ -211,7 +241,7 @@ func (m Model) pathRule() string {
 
 // youAre is the path to the shown view from the top-level view it was
 // opened from, a top-level view's its name alone, and the view's title if it
-// has one (an agent's, a conversation's).
+// has one (an agent's, a conversation's, an item's).
 func (m Model) youAre() (levels []string, title string) {
 	switch {
 	case m.open.id != "":
@@ -221,8 +251,12 @@ func (m Model) youAre() (levels []string, title string) {
 		return []string{viewBoard, viewArchived}, ""
 	case m.hostView.open:
 		return m.hostsLevels(), ""
+	case m.chiefOpen && !m.mem.open:
+		return m.chiefLevels()
 	case m.said.open && m.said.reading():
 		return []string{viewSearch, "conversation"}, m.said.of.Name()
+	case m.library.open && m.library.reading():
+		return []string{viewLibrary, m.library.read.item.Kind}, m.library.read.item.Title
 	}
 	return []string{m.topView()}, ""
 }
@@ -248,9 +282,7 @@ const appBarRows = 2
 // The first line's right shows what the chief's desk waits on you for
 // (chiefWaits), bold in the needs-you color, then how many of its proposals
 // wait on you (proposalsBadge), in that color, then, off the board, per-state
-// agent counts in their colors. Why its errands are paused is the chief's
-// view's to say (errandsHead), where it reads as the errands'. The second
-// line's right shows each account's usage limits (in zen only near a limit,
+// agent counts in their colors. The second line's right shows each account's usage limits (in zen only near a limit,
 // showsUsage). When the chief's words don't fit, the proposals' count
 // shortens to "◇ 3", then the word to "chief". Both rows stay even when
 // empty, so the screen doesn't shift as they fill.
@@ -366,6 +398,8 @@ func (m Model) locationBar() string {
 		return m.hostsLocation()
 	case m.said.open:
 		return m.saidLocation()
+	case m.library.open:
+		return m.libraryLocation()
 	case m.archived.open:
 		return m.archivedLocation()
 	}
@@ -478,6 +512,9 @@ func (m Model) statusBar() string {
 	if m.asksStar() {
 		return m.starBar()
 	}
+	if m.slimBands() {
+		return m.narrowFoot()
+	}
 	var help string
 	if m.boxed() && !m.zen() {
 		help = m.pal.keyHints(m.keys.pair(keys.Help, "keys")...)
@@ -486,23 +523,9 @@ func (m Model) statusBar() string {
 	if m.zen() {
 		return fit(spread("", right, m.w), m.w)
 	}
-	var pairs []string
-	switch a, ok := m.current(); {
-	case m.open.id != "":
-		pairs = m.agentKeys(a, ok)
-	case m.agentsView.open:
-		pairs = m.agentListKeys(a, ok, m.agentsView.table, m.keys.pair(keys.New, "new agent"), viewBoard)
-	case m.chiefOpen && m.mem.open:
-		pairs = m.memoryKeys()
-	case m.chiefOpen:
-		pairs = m.chiefKeys()
-	case m.hostView.open:
-		pairs = m.hostsKeys(a, ok)
-	case m.said.open:
-		pairs = m.saidKeys()
-	case m.archived.open:
-		pairs = m.archivedKeys(a, ok)
-	case ok:
+	a, ok := m.current()
+	pairs := m.viewKeys(a, ok)
+	if m.onBoard() && ok {
 		pairs = append(pairs, m.keys.pair(keys.GoToTab, m.enterHint(a))...)
 		pairs = append(pairs, m.tabPair(a)...)
 		pairs = append(pairs, m.besideHint(a)...)
@@ -519,6 +542,30 @@ func (m Model) statusBar() string {
 	}
 	room := m.w - lipgloss.Width(right) - 3 // the margin, and two cells before the right end
 	return fit(spread(" "+m.renderFitHints(pairs, room), right, m.w), m.w)
+}
+
+// viewKeys are the status-bar keys of the view shown, a the agent its keys act on, if
+// ok; the board's are statusBar's.
+func (m Model) viewKeys(a model.Agent, ok bool) []string {
+	switch {
+	case m.open.id != "":
+		return m.agentKeys(a, ok)
+	case m.agentsView.open:
+		return m.agentListKeys(a, ok, m.agentsView.table, m.keys.pair(keys.New, "new agent"), viewBoard)
+	case m.chiefOpen && m.mem.open:
+		return m.memoryKeys()
+	case m.chiefOpen:
+		return m.chiefKeys()
+	case m.hostView.open:
+		return m.hostsKeys(a, ok)
+	case m.said.open:
+		return m.saidKeys()
+	case m.library.open:
+		return m.libraryKeys()
+	case m.archived.open:
+		return m.archivedKeys(a, ok)
+	}
+	return nil
 }
 
 // renderFitHints renders as many of pairs as fit in room cells in O(K) by
@@ -612,25 +659,15 @@ func (m Model) body(w, h int) string {
 		faint := lipgloss.NewStyle().Foreground(m.pal.faint)
 		return "\n" + lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render("loading the board…"))
 	}
-	n := len(m.board.Columns)
-	if n == 0 {
+	if len(m.board.Columns) == 0 {
 		return ""
 	}
-	cw := (w - columnGap*(n-1)) / n
-	d, columnH := m.density()
-	manyH := m.manyHarnesses()
-	blocks := make([]string, 0, 2*n-1)
-	for i, c := range m.board.Columns {
-		width := cw
-		if i == n-1 {
-			width = w - (cw+columnGap)*(n-1)
-		}
-		if i > 0 {
-			blocks = append(blocks, spaces(columnGap))
-		}
-		blocks = append(blocks, block(m.columnWith(i, c, width, d, columnH, manyH), width, h))
+	var drawn string
+	if m.narrow() {
+		drawn = m.narrowBody(w, h)
+	} else {
+		drawn = m.columnsBody(w, h)
 	}
-	drawn := lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
 	if slices.ContainsFunc(m.board.Columns, func(c model.Column) bool { return c.Count > 0 }) {
 		return drawn
 	}
@@ -646,12 +683,35 @@ func (m Model) body(w, h int) string {
 	}
 	if words := m.howToBegin(here); len(words) > 0 {
 		faint := lipgloss.NewStyle().Foreground(m.pal.subtle)
+		if m.narrow() {
+			words = strings.Split(ansi.Wordwrap(strings.Join(words, "\n"), w-2, ""), "\n")
+		}
 		for i, l := range words {
 			words[i] = lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render(ansi.Truncate(l, w, "…")))
 		}
 		return under(drawn, noneFoundRow, words)
 	}
 	return drawn
+}
+
+// columnsBody is the board's columns side by side.
+func (m Model) columnsBody(w, h int) string {
+	n := len(m.board.Columns)
+	cw := (w - columnGap*(n-1)) / n
+	d, columnH := m.density()
+	manyH := m.manyHarnesses()
+	blocks := make([]string, 0, 2*n-1)
+	for i, c := range m.board.Columns {
+		width := cw
+		if i == n-1 {
+			width = w - (cw+columnGap)*(n-1)
+		}
+		if i > 0 {
+			blocks = append(blocks, spaces(columnGap))
+		}
+		blocks = append(blocks, block(m.columnWith(i, c, width, d, columnH, manyH), width, h))
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, blocks...)
 }
 
 // howToBegin says on an empty board how an agent comes to be on it: harnesses
@@ -736,12 +796,15 @@ func (m Model) columnWith(i int, c model.Column, w int, d density, columnH int, 
 	} else {
 		rule = col
 	}
-	faint := m.pal.styles().faint
-	out := []string{
-		spread(" "+label, count+" ", w),
-		lipgloss.NewStyle().Foreground(rule).Render(strings.Repeat("━", w)),
-	}
+	head := spread(" "+label, count+" ", w) + "\n" + lipgloss.NewStyle().Foreground(rule).Render(strings.Repeat("━", w))
+	return strings.Join(append([]string{head}, m.columnRows(i, c, w, d, columnH, manyH)...), "\n")
+}
 
+// columnRows is what is under a column's header: its agents, or that it has none.
+func (m Model) columnRows(i int, c model.Column, w int, d density, columnH int, manyH bool) []string {
+	active := i == m.col
+	faint := m.pal.styles().faint
+	var out []string
 	center := func(s string) string { return lipgloss.PlaceHorizontal(w, lipgloss.Center, faint.Render(s)) }
 	rows := len(c.Rows)
 	if rows == 0 {
@@ -749,7 +812,7 @@ func (m Model) columnWith(i int, c model.Column, w int, d density, columnH int, 
 		if m.searched() && c.Count > 0 {
 			empty = noMatch
 		}
-		return strings.Join(append(out, "", center(empty)), "\n")
+		return []string{"", center(empty)}
 	}
 	s := d.stack()
 	start, end := s.window(rows, columnH, m.rows[i], m.starts[i])
@@ -761,16 +824,19 @@ func (m Model) columnWith(i int, c model.Column, w int, d density, columnH int, 
 			out = append(out, make([]string, s.gap)...)
 		}
 		selected := active && r == m.rows[i]
-		if d == lineCards {
+		switch d {
+		case lineCards:
 			out = append(out, m.lineCard(c.Rows[r], w, selected))
-		} else {
+		case barCards:
+			out = append(out, m.barCard(c.Rows[r], w, selected, manyH))
+		case framedCards, zenCards:
 			out = append(out, m.cardWith(c.Rows[r], w, d, selected, manyH))
 		}
 	}
 	if end < rows {
 		out = append(out, center(fmt.Sprintf("▼ %d more", rows-end)))
 	}
-	return strings.Join(out, "\n")
+	return out
 }
 
 func (m Model) statusStyle(t model.Token) lipgloss.Style {

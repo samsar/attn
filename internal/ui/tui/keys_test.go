@@ -149,16 +149,16 @@ func TestHelpScrollsWithTheSelection(t *testing.T) {
 	for range len(m.selectable()) + 3 {
 		m = press(t, m, "j")
 	}
-	if got := text(); !strings.Contains(got, "decline it") || !strings.Contains(got, "▲") || strings.Contains(got, "▼") {
+	if got := text(); !strings.Contains(got, "remove it") || !strings.Contains(got, "▲") || strings.Contains(got, "▼") {
 		t.Errorf("at the end:\n%s", got)
 	}
-	if r := m.selectable()[m.help.row]; r.name != keys.DeclineProposal {
-		t.Errorf("selected %s at the end, want decline_proposal", r.name)
+	if r := m.selectable()[m.help.row]; r.name != keys.RemoveItem {
+		t.Errorf("selected %s at the end, want remove_item", r.name)
 	}
 	if m = press(t, m, "esc", "?"); m.help.row != 0 || m.help.start != 0 {
 		t.Errorf("reopened at row %d, from line %d", m.help.row, m.help.start)
 	}
-	if m = press(t, send(t, m, tea.WindowSizeMsg{Width: 120, Height: 46}), "j"); strings.Contains(text(), "more lines") {
+	if m = press(t, send(t, m, tea.WindowSizeMsg{Width: 120, Height: 56}), "j"); strings.Contains(text(), "more lines") {
 		t.Errorf("keys that fit scroll:\n%s", text())
 	}
 }
@@ -236,7 +236,7 @@ func TestKeysSearch(t *testing.T) {
 		{name: "a key as typed", words: "backspace", want: []string{keys.Reset}, shows: []string{"IN THE KEYS VIEW", "⌫ back to default"}},
 		{name: "its words, in any case", words: "PAGE Down", want: []string{keys.PageDown, keys.PageDown},
 			shows: []string{"IN THE ARCHIVED VIEW", "IN THE AGENT VIEW"}, not: []string{"page up", "move down"}},
-		{name: "its section's title", words: "outside", want: []string{keys.ViewBoard, keys.ViewAgents, keys.ViewHosts, keys.ViewChief, keys.ViewMemory, keys.ViewSearch},
+		{name: "its section's title", words: "outside", want: []string{keys.ViewBoard, keys.ViewAgents, keys.ViewHosts, keys.ViewChief, keys.ViewMemory, keys.ViewSearch, keys.ViewLibrary},
 			shows: []string{"OUTSIDE AN AGENT'S VIEW", "1 the board"}, not: []string{"ON THE BOARD", "column left"}},
 		{name: "words and the section", words: "archived view details", want: []string{keys.Details}, shows: []string{"IN THE ARCHIVED VIEW"},
 			not: []string{"ON THE BOARD", "IN HOSTS"}},
@@ -341,7 +341,7 @@ func TestKeysSearchEsc(t *testing.T) {
 		t.Errorf("esc while typing: typing %v, search %q, open %v, selected %+v", m.help.search.typing, m.help.search.words(), m.help.open, m.selectedRef())
 	}
 	m = press(t, keysSearched(t, base, "page"), "enter")
-	if !m.help.open || m.help.search.typing || m.help.search.words() != "page" || len(m.selectable()) != 4 {
+	if !m.help.open || m.help.search.typing || m.help.search.words() != "page" || len(m.selectable()) != 5 {
 		t.Fatalf("enter: open %v, typing %v, search %q, rows %d", m.help.open, m.help.search.typing, m.help.search.words(), len(m.selectable()))
 	}
 	if got := words(m); !strings.Contains(got, "/ search") || !strings.Contains(got, "esc clear") || strings.Contains(got, "esc close") {
@@ -397,12 +397,13 @@ func TestKeysSearchPaste(t *testing.T) {
 func TestKeysWheelOverASearch(t *testing.T) {
 	m, _ := tabsModel(t, 120, 32, "?")
 	m = press(t, keysSearched(t, withMouse(m, model.MouseOn), "page"), "enter")
-	for _, want := range []keyRef{{"IN THE ARCHIVED VIEW", keys.PageUp}, {"IN THE AGENT VIEW", keys.PageDown}, {"IN THE AGENT VIEW", keys.PageUp}, {"IN THE AGENT VIEW", keys.PageUp}} {
+	for _, want := range []keyRef{{"IN THE ARCHIVED VIEW", keys.PageUp}, {"IN THE AGENT VIEW", keys.PageDown}, {"IN THE AGENT VIEW", keys.PageUp},
+		{"IN THE CHIEF'S VIEW", keys.OpenTask}, {"IN THE CHIEF'S VIEW", keys.OpenTask}} {
 		if m = wheel(t, m, 60, 10, tea.MouseWheelDown); m.selectedRef() != want {
 			t.Errorf("the wheel down: selected %+v, want %+v", m.selectedRef(), want)
 		}
 	}
-	if m = wheel(t, m, 60, 10, tea.MouseWheelUp); m.selectedRef() != (keyRef{"IN THE AGENT VIEW", keys.PageDown}) {
+	if m = wheel(t, m, 60, 10, tea.MouseWheelUp); m.selectedRef() != (keyRef{"IN THE AGENT VIEW", keys.PageUp}) {
 		t.Errorf("the wheel up: selected %+v", m.selectedRef())
 	}
 }
@@ -670,9 +671,9 @@ func TestRecordingDoesntTakeTheKey(t *testing.T) {
 		want stage
 		note string
 	}{
-		{"?", asking, "? is already Keys on the board, in Agents, in Archived and in Hosts: swap them?"},
+		{"?", asking, "? is already Keys on the board, in Agents, in Archived, in the chief's view and in Hosts: swap them?"},
 		{"a", asking, "a is already Archived on the board: swap them?"},
-		{"q", recording, "q is already Back in Agents, in Archived and in Hosts and Quit on the board: pick another key"},
+		{"q", recording, "q is already Back in Agents, in Archived, in the chief's view and in Hosts and Quit on the board: pick another key"},
 	} {
 		next, cmd := pressCmd(t, press(t, m, "r"), tt.key)
 		if cmd != nil || !next.help.open || next.archived.open || len(api.acts) != 0 || len(api.changes) != 0 {

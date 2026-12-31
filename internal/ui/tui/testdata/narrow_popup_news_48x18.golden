@@ -1,0 +1,18 @@
+╭─ What's new  v0.6.1 ─────────────────────────╮
+│  A chief that runs your tasks, and a board   │
+│  that fits a phone                           │
+│  · Tell the chief (~) what you want done:    │
+│    it starts an agent for each task, hears   │
+│    from them, and brings you what only you   │
+│    can settle.                               │
+│  · Its view (4) shows one card at a time.    │
+│    Answer a decision there with 1 to 4, or   │
+│    r in your own words.                      │
+│  · Your library (7) keeps your rules,        │
+│    workflows and notes, as files you edit    │
+│    in your own editor.                       │
+│  · Under 60 columns every view fits a        │
+│    phone, and takes taps.                    │
+│  · z shows more or less, in place of         │
+│                                  esc  close  │
+╰──────────────────────────────────────────────╯

@@ -62,10 +62,9 @@ const (
 	// With sessionEndEnv, a hosted fake claude runs attn's SessionEnd hook as
 	// it ends, as Claude does.
 	sessionEndEnv = "ATTN_E2E_SESSION_END"
-	// With errandsEnv, the fake claude answers the chief's errands
-	// (errands_test.go), recording each run's argv, stdin and environment in
-	// that directory; without it, it refuses them.
-	errandsEnv = "ATTN_E2E_ERRANDS"
+	// With runsEnv, the fake claude and codex write each run's arguments in
+	// that file (modelruns_test.go).
+	runsEnv = "ATTN_E2E_RUNS"
 	// With authHangsEnv, the fake claude's auth status writes its pid to
 	// that file and never answers.
 	authHangsEnv = "ATTN_E2E_AUTH_HANGS"
@@ -237,12 +236,20 @@ func runHooks() int {
 	return 0
 }
 
-// fakeClaude is `claude agents --json`, `claude -p /usage` (attn's usage
-// refresh), the chief's errands with errandsEnv, and the session attn new
-// starts with hostedEnv (hosted_test.go); it refuses anything else.
+// usageArgs is attn's usage refresh, the one claude -p it runs, which calls no
+// model.
+var usageArgs = []string{"-p", "/usage", "--safe-mode", "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}
+
+// fakeClaude is `claude agents --json`, attn's usage refresh (usageArgs), and
+// the session attn new starts with hostedEnv (hosted_test.go); it refuses
+// anything else.
 func fakeClaude() int {
+	if err := noteRun(os.Args[1:]...); err != nil {
+		fmt.Fprintln(os.Stderr, "fake claude:", err)
+		return 2
+	}
 	switch args := os.Args[1:]; {
-	case slices.Equal(args, []string{"-p", "/usage", "--safe-mode", "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}):
+	case slices.Equal(args, usageArgs):
 		return fakeUsage()
 	case slices.Equal(args, []string{"agents", "--json"}):
 		return fakeAgents()
@@ -251,8 +258,6 @@ func fakeClaude() int {
 			return fakeAuthStatus(path)
 		}
 		return fakeMacAuth()
-	case len(args) > 0 && args[0] == "-p" && slices.Contains(args, "--json-schema") && os.Getenv(errandsEnv) != "":
-		return fakeErrand(args)
 	case os.Getenv(hostedEnv) != "":
 		return fakeSession(args)
 	}

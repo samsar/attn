@@ -89,7 +89,8 @@ func TestTooSmall(t *testing.T) {
 }
 
 // Agents are cards wherever a column has room for one plus its ▲ and ▼ rows,
-// three lines in full and two in zen; in a shorter window, a line each.
+// three lines in full and two in zen; in a shorter window, a line each, or, on a
+// narrow board, two.
 func TestDensity(t *testing.T) {
 	tests := []struct {
 		w, h    int
@@ -103,11 +104,13 @@ func TestDensity(t *testing.T) {
 		{80, 23, false, framedCards, 17}, // under 24 rows, no blank rows around the body
 		{80, 13, false, framedCards, 7},
 		{80, 12, false, lineCards, 6},
-		{40, 8, false, lineCards, 2},
+		{60, 8, false, lineCards, 2},
+		{40, 8, false, barCards, 4}, // a narrow board's two lines, under its one line and the usage
 		{120, 32, true, zenCards, 23},
 		{80, 12, true, zenCards, 6},
 		{80, 11, true, lineCards, 5},
-		{40, 8, true, lineCards, 2},
+		{60, 8, true, lineCards, 2},
+		{40, 8, true, barCards, 5},
 	}
 	for _, tt := range tests {
 		m := boardModel(t, loadFixture(t, "mixed"), tt.w, tt.h)

@@ -101,7 +101,7 @@ func TestBackgroundWork(t *testing.T) {
 	b := startBoard(t, bin, env)
 	b.waitForAgents(t, 1)
 	b.waitFor(t, "turn done · 1 su…    –") // the card cuts the rest, beside its context
-	b.waitFor(t, "ctrl+z  show less")
+	b.waitFor(t, "z  show less")
 	b.send(t, "d") // in Needs you, the first column
 	b.waitFor(t, "5 Background")
 	b.send(t, "5")

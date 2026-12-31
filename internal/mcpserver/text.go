@@ -70,7 +70,7 @@ func (t tools) agentText(ctx context.Context, in textIn) (string, textOut, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, textTimeout)
 	defer cancel()
-	read, err := agenttext.Read(ctx, fetch, from, min(budget, maxBudget), time.Time{})
+	read, err := agenttext.Read(ctx, fetch, from, min(budget, maxBudget))
 	if err != nil {
 		return "", textOut{}, err
 	}

@@ -88,12 +88,12 @@ var Harnesses = []HarnessWords{
 		NoVersion: "Claude's session registry doesn't say",
 		HooksIn:   "Claude's settings", Commands: "takes as a shell command or a slash command",
 		UsageNotes: []string{
-			"attn keeps a sample each time Claude fetches the numbers (every 10 minutes while a board is open or errands are due, and when the user runs /usage): none from before attn kept them, and none while nothing fetched them.",
+			"attn keeps a sample each time Claude fetches the numbers (every 10 minutes while a board is open, and when the user runs /usage): none from before attn kept them, and none while nothing fetched them.",
 			"One account: the Claude config directory attn follows.",
 		},
 		ExitWait: claudeExitWait,
 		Facts: HarnessFacts{
-			Polled: true, Errands: true,
+			Polled: true,
 			SignIn: "claude auth login", SignInHow: "Open the link in your browser, then paste the code it gives you here.",
 			Install: "install Claude Code",
 		},
@@ -118,13 +118,13 @@ var Harnesses = []HarnessWords{
 		Cuts:      "the transcript was cut short (a revert?)",
 		HooksIn:   "Codex's hooks.json",
 		UsageNotes: []string{
-			"attn keeps a sample each time it has new numbers: as a turn's answer brings Codex some, a minute apart at least while they barely move, and every 10 minutes while a board is open or errands are due. " +
+			"attn keeps a sample each time it has new numbers: as a turn's answer brings Codex some, a minute apart at least while they barely move, and every 10 minutes while a board is open. " +
 				"None from before attn kept them, and none while nothing brought any.",
 			"One account: the Codex home attn follows, whoever is signed in there.",
 		},
 		ExitWait: func([]string) time.Duration { return codexExitWait },
 		Facts: HarnessFacts{
-			Polled: true, Unplaced: true, HooksTrusted: true, SignInEnds: true, Queues: true, Errands: true, ErrandsTo: "OpenAI",
+			Polled: true, Unplaced: true, HooksTrusted: true, SignInEnds: true, Queues: true,
 			SignIn:    "codex login --device-auth",
 			SignInHow: "Open the link in a browser on any machine and type the code there: it is good for 15 minutes.",
 			Install:   "install Codex",
@@ -135,7 +135,7 @@ var Harnesses = []HarnessWords{
 		Resume: "--conversation", Alone: "--no-server", Next: "/clear, a resume or a fork",
 		Cuts: "the transcript was cut short (a /rewind?)",
 		UsageNotes: []string{
-			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open or errands are due: none from before attn kept them, and none while nothing asked.",
+			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open: none from before attn kept them, and none while nothing asked.",
 			"One account: the Antigravity home attn follows, whoever is signed in there.",
 		},
 		ExitWait: func([]string) time.Duration { return antigravityExitWait },

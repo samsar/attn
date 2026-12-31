@@ -65,7 +65,7 @@ func seedPerfDB(b *testing.B) *DB {
 				}
 			}
 			for j := range 4 {
-				field := []string{model.FieldTitle, model.FieldGoal, model.FieldStands, model.FieldHealth}[j]
+				field := []string{model.FieldTitle, model.FieldGoal, model.FieldStands, model.FieldNeeds}[j]
 				if err := tx.PutCardField(id, store.CardField{
 					Name: field, Value: "value", By: model.AuthorChief, At: t0, Version: int64(j + 1),
 				}); err != nil {
@@ -125,28 +125,19 @@ func seedPerfDB(b *testing.B) *DB {
 		b.Fatal(err)
 	}
 
-	notes := make([]store.NewNote, 0, notesCount)
 	for i := range notesCount {
 		scope := memory.Scope(fmt.Sprintf("project:/work/proj-%d", i%15))
 		if i%5 == 0 {
 			scope = memory.You
 		}
-		src := memory.SourceChief
-		ref := ""
-		if i%30 == 0 {
-			src = memory.SourceHandoff
-			ref = fmt.Sprintf("sess-%04d-00#%d", i%20, i)
-		}
-		notes = append(notes, store.NewNote{
+		if _, _, err := db.AddNote(ctx, store.NewNote{
 			Scope:  scope,
 			At:     t0.Add(time.Duration(i) * time.Second),
 			Text:   fmt.Sprintf("memory note number %d about project %d", i, i%15),
-			Source: src,
-			Ref:    ref,
-		})
-	}
-	if _, _, err := db.AddNotes(ctx, notes, nil); err != nil {
-		b.Fatal(err)
+			Source: memory.SourceChief,
+		}); err != nil {
+			b.Fatal(err)
+		}
 	}
 	return db
 }
@@ -170,13 +161,6 @@ func BenchmarkSQLiteQueries(b *testing.B) {
 			}
 		}
 	})
-	b.Run("CardFieldsNamed", func(b *testing.B) {
-		for b.Loop() {
-			if _, err := db.CardFieldsNamed(ctx, model.FieldHealth); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
 	b.Run("ProposalListEndedByAgent", func(b *testing.B) {
 		for b.Loop() {
 			if _, err := db.ProposalList(ctx, model.ProposalsEnded, targetAgent, "", 20); err != nil {
@@ -191,23 +175,16 @@ func BenchmarkSQLiteQueries(b *testing.B) {
 			}
 		}
 	})
-	b.Run("MemoryStats", func(b *testing.B) {
+	b.Run("NoteScopes", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := db.MemoryStats(ctx); err != nil {
+			if _, err := db.NoteScopes(ctx); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
-	b.Run("HandoffLines", func(b *testing.B) {
+	b.Run("NewestNotes", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := db.HandoffLines(ctx); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	b.Run("DueNodes", func(b *testing.B) {
-		for b.Loop() {
-			if _, err := db.DueNodes(ctx, 16); err != nil {
+			if _, _, err := db.NewestNotes(ctx, memory.You, -1, memory.Lines); err != nil {
 				b.Fatal(err)
 			}
 		}

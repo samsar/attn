@@ -1,0 +1,18 @@
+╭─ New agent ──────────────────────────────────╮
+│                                              │
+│    where     this machine   box   gpu        │
+│    agent     Claude   OpenCode               │
+│                                              │
+│  › folder     a path, or words to narrow …   │
+│                                              │
+│  › ~/projects/~                on the board  │
+│    ~/projects/attn             on the board  │
+│    ▼ 5 more                                  │
+│                                              │
+│  Starts Claude on this machine.              │
+│                                              │
+│                                              │
+├──────────────────────────────────────────────┤
+│   enter  start    ↑↓  folder    esc  cancel  │
+╰──────────────────────────────────────────────╯
+  ←→  column   ⏎  transcript →   d  details →   

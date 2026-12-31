@@ -1,0 +1,18 @@
+ hosts      chief replied    ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ hosts (10) ───────────────────────────────╮ 
+╭─ Destroy sb7? ───────────────────────────────╮
+│                                              │
+│  machine      sb7-3fa9c2 at exe              │
+│  agents       2 end with it                  │
+│  files        all deleted, transcripts too   │
+│                                              │
+│  ✖ Nothing brings it back.                   │
+│                                              │
+├──────────────────────────────────────────────┤
+│   y  destroy it                esc  keep it  │
+╰──────────────────────────────────────────────╯
+ ├────────────────────────────────────────────┤ 
+ │ status  ok                                 │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   esc  board ← 

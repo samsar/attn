@@ -1,0 +1,44 @@
+ library                     ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ library (8) ──────────────────────────────╮ 
+ │▌ Comments                             rule │ 
+ │  everything                           rule │ 
+ │  no-heading                           rule │ 
+ │  Scope                                rule │ 
+╭─ Remove “Comments”? ─────────────────────────╮
+│                                              │
+│  The rule's file moves to                    │
+│  ~/.attn/library/.removed, where it stays    │
+│  until you delete it.                        │
+│                                              │
+├──────────────────────────────────────────────┤
+│   enter  remove it             esc  keep it  │
+╰──────────────────────────────────────────────╯
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ Comments                                   │ 
+ │                                            │ 
+ │ about    Prefer none. A comment says why,  │ 
+ │          never what, and is as short as it │ 
+ │          can be.                           │ 
+ │ changed  14h                               │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  read →   e  edit   n  new   esc  board ←   

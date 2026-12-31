@@ -399,6 +399,16 @@ func (*fakeRuntime) LastKey(context.Context, string) (time.Time, error) { return
 
 func (*fakeRuntime) SetNote(context.Context, string, string) error { return nil }
 
+func (*fakeRuntime) AtRest(context.Context, string, tmux.Rest) error { return nil }
+
+func (*fakeRuntime) SendAtRest(context.Context, string, string, tmux.Rest) error { return nil }
+
+func (*fakeRuntime) Empty(context.Context, string, time.Time, time.Time) (bool, error) {
+	return true, nil
+}
+
+func (*fakeRuntime) Answered(context.Context, string, time.Time) error { return nil }
+
 func (r *fakeRuntime) SetStatusLines(_ context.Context, setting model.StatusLine, view model.View) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

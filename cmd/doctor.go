@@ -93,14 +93,13 @@ reaching it are doing, how long Claude keeps a transcript nobody uses and
 what attn copies of those it deletes, and the tmux attn new starts agents
 in, with attn's own tmux server; whether Claude is signed in (it runs claude auth
 status, reading only whether and how); and, where the daemon runs, the
-chief of staff (running, off, or why it can't start, and its shift
-change), its errands (off, on, paused and why, and today's count against
-the cap), and each host in config.yaml (connected, or its state and
-why), with its OpenCode, Codex and Antigravity where this machine's are on:
-the version, the accounts connected or the sign-in, and attn's plugin or
-hooks. It changes nothing, though on Linux it may unpack attn's own tmux
-into attn's home, and never starts the daemon, a tmux server or OpenCode.
-It exits 1 when something is broken.
+chief of staff (running, off, or why it can't start), and each host in
+config.yaml (connected, or its state and why), with its OpenCode, Codex
+and Antigravity where this machine's are on: the version, the accounts
+connected or the sign-in, and attn's plugin or hooks. It changes nothing,
+though on Linux it may unpack attn's own tmux into attn's home, and never
+starts the daemon, a tmux server or OpenCode. It exits 1 when something is
+broken.
 
 --json answers in JSON instead, {"findings": [{"verdict", "topic",
 "text", "fix"}]}, each verdict pass, warn or fail, and fix, where there is
@@ -268,7 +267,6 @@ func diagnose(ctx context.Context, d deps) []finding {
 	st, running := daemonStatus(ctx, d, h)
 	installed, server := checkTmux(ctx, d.tmux(h))
 	c := d.newClient(h.Socket())
-	desk, errands := checkChief(ctx, c, running)
 	look := macLook{cfg: cfg, userHome: userHome, st: st, running: running}
 	if h.Check() == nil {
 		look.attnHome = h.Path
@@ -286,10 +284,10 @@ func diagnose(ctx context.Context, d deps) []finding {
 	findings = append(findings,
 		checkSearch(st, running, d.now()),
 		checkKeys(h, exists, s, problems),
+		checkUnused(s),
 		installed,
 		server,
-		desk,
-		errands,
+		checkChief(ctx, c, running),
 	)
 	return append(findings, checkHosts(ctx, c, running)...)
 }
@@ -783,6 +781,18 @@ func checkKeys(h home.Home, exists bool, s config.Settings, problems []model.Con
 	return finding{verdict: pass, topic: "keys", text: h.Config() + ": " + yoursWords(s.Bindings)}
 }
 
+// checkUnused names the settings config.yaml gives that do nothing; nothing
+// where it gives none.
+func checkUnused(s config.Settings) finding {
+	switch len(s.Unused) {
+	case 0:
+		return finding{}
+	case 1:
+		return finding{verdict: warn, topic: "config", text: s.Unused[0] + " in config.yaml does nothing: it can go"}
+	}
+	return finding{verdict: warn, topic: "config", text: strings.Join(s.Unused, " and ") + " in config.yaml do nothing: they can go"}
+}
+
 // checkHookEvents says how hook events are reaching the running daemon,
 // when Claude's settings run attn's hooks.
 func checkHookEvents(st model.Status, running bool, now time.Time) finding {
@@ -869,33 +879,20 @@ func signedInWords(auth harness.Auth) string {
 	return "signed in"
 }
 
-// checkChief says, where the daemon runs, how the chief of staff's desk is
-// (desk) and its errands (errands); nothing of either where no daemon runs
-// or it hosts no chief.
-func checkChief(ctx context.Context, c *client.Client, running bool) (desk, errands finding) {
+// checkChief says, where the daemon runs, how the chief of staff's desk is;
+// nothing where no daemon runs or it hosts no chief.
+func checkChief(ctx context.Context, c *client.Client, running bool) finding {
 	if !running {
-		return finding{}, finding{}
+		return finding{}
 	}
 	ch, err := c.Chief(ctx)
 	switch {
 	case hostsNoChief(err):
-		return finding{}, finding{}
+		return finding{}
 	case err != nil:
-		return finding{verdict: warn, topic: "chief", text: "the daemon didn't say: " + err.Error()}, finding{}
-	case ch.Off:
-		// The daemon's errands say why they are off only once their loop has
-		// looked, so until then they would say on.
-		return chiefFinding(ch), finding{verdict: pass, topic: "errands", text: "off, since the chief is"}
+		return finding{verdict: warn, topic: "chief", text: "the daemon didn't say: " + err.Error()}
 	}
-	e, err := c.ChiefErrands(ctx, "", 1)
-	switch {
-	case hostsNoChief(err):
-	case err != nil:
-		errands = finding{verdict: warn, topic: "errands", text: "the daemon didn't say: " + err.Error()}
-	default:
-		errands = errandsFinding(ch, e)
-	}
-	return chiefFinding(ch), errands
+	return chiefFinding(ch)
 }
 
 // hostsNoChief reports whether err is the daemon saying it hosts no chief.
@@ -905,69 +902,17 @@ func hostsNoChief(err error) bool {
 }
 
 // chiefFinding says whether the desk runs, and on what, else why it can't
-// start; and, while it runs, its shift change and why memory's errands
-// wait, where the shift change doesn't say so already.
+// start.
 func chiefFinding(ch model.Chief) finding {
 	switch {
 	case ch.Off:
 		return finding{verdict: pass, topic: "chief", text: "off: config.yaml says chief: off"}
 	case ch.CantStart != "":
 		return finding{verdict: warn, topic: "chief", text: "can't start: " + ch.CantStart}
+	case ch.Running:
+		return finding{verdict: pass, topic: "chief", text: "running on " + ch.Harness}
 	}
-	words := []string{"not running; attn chief starts it, on " + ch.Harness}
-	if ch.Running {
-		words = []string{"running on " + ch.Harness}
-	}
-	if l := ch.Lifecycle; l != nil {
-		words = append(words, shiftWords(l.Shift))
-		if m := ch.Memory; m != nil && m.Waits != "" && l.Shift.Off == "" {
-			words = append(words, "memory's errands: "+m.Waits)
-		}
-	}
-	return finding{verdict: pass, topic: "chief", text: strings.Join(words, "; ")}
-}
-
-// shiftWords says when the running desk next changes shift: under way, due
-// and what it waits for, never by itself and why, or its rule.
-func shiftWords(s model.ChiefShift) string {
-	switch {
-	case !s.HandingOff.IsZero():
-		return "a shift change under way, handing the conversation into memory"
-	case s.Due != "":
-		return "a shift change due, waiting for " + s.Waits
-	case s.Off != "":
-		return "no shift change by itself: " + s.Off
-	}
-	switch s.Rule {
-	case model.RotateContext:
-		return "a shift change (rotate: context) once its context passes 60% and it is quiet"
-	case model.RotateNever:
-		return "no shift change by itself (rotate: never): attn chief --new begins a desk"
-	case model.RotateDaily:
-	}
-	return "a shift change (rotate: daily) once you're away 6 hours"
-}
-
-// errandsFinding says whether the chief's errands run, and today's count
-// against the cap; off is a warning only while the desk runs. An errand refused
-// is one until another has run: the pause it began ends before that. It says
-// where what they read goes, unless they run on Claude.
-func errandsFinding(ch model.Chief, e model.Errands) finding {
-	today := fmt.Sprintf("%d of %d today", e.Today.Count, e.Today.Cap)
-	if to := model.ErrandsGoTo(ch.Harness); to != "" {
-		today += "; " + to
-	}
-	switch {
-	case e.Off != "" && ch.Running:
-		return finding{verdict: warn, topic: "errands", text: "off: " + e.Off}
-	case e.Off != "":
-		return finding{verdict: pass, topic: "errands", text: "off: " + e.Off}
-	case e.Paused != "":
-		return finding{verdict: warn, topic: "errands", text: "paused: " + e.Paused + "; " + today}
-	case e.Refused != "":
-		return finding{verdict: warn, topic: "errands", text: "the last one was refused: " + e.Refused + "; the next one due tries again; " + today}
-	}
-	return finding{verdict: pass, topic: "errands", text: "on: " + today}
+	return finding{verdict: pass, topic: "chief", text: "not running; attn chief starts it, on " + ch.Harness}
 }
 
 // Bounds on the hosts line, which fits the daemon's cut of a finding

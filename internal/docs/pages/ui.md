@@ -6,14 +6,14 @@ This is how the board looks and what every key does. For what attn is and how to
 
 attn spends your attention only where it's needed.
 
-- **One screen at a time.** The board, Agents, Hosts, the chief's view and its memory are the top level, each a key: `1` to `5`. An agent and Archived each open full screen, one level in, and so do a host's agents and its details. Esc always goes back exactly one step, and from a top-level view to the board.
+- **One screen at a time.** The board, Agents, Hosts, the chief's view, its memory, Search and your library are the top level, each a key: `1` to `7`. An agent and Archived each open full screen, one level in, and so do a host's agents and its details, and a task of the chief's and its desk. Esc always goes back exactly one step, and from a top-level view to the board.
 - **The board on top.** It is broad and quiet: one card per agent, in a column per state, what needs you first. Detail is a key away.
 - **Nothing interrupts.** Nothing pops up on its own. Toasts only confirm what you just did, or say why it didn't happen (or hasn't yet: a process attn ended that doesn't exit). No bell.
 - **Your terminal stays yours.** Enter takes you into the agent, in its own screen (Claude's, OpenCode's, Codex's), and you answer it there. attn never types into an agent's dialogs.
 
 ### Zen and full
 
-Every screen has two views, and `ctrl+z` switches between them.
+Every screen has two views, and `z` switches between them.
 
 - **Zen**, the default, shows the least: no key hints, two-line cards, and the usage line only while some window is at 80% or more.
 - **Full** shows every hint, three-line cards and the usage always.
@@ -27,7 +27,7 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
 ```
  ┌┐┼┼┌┐
  └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34%
- ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ───────────────────────────────────────────────────────────
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search  7 library ────────────────────────────────────────────────
                                                                                    ~  chief    a  archived →    ?  keys
 
   ◆ NEEDS YOU             5     ● RUNNING               3     ◌ WAITING               2     ‖ PARKED                2
@@ -44,18 +44,157 @@ Every screen has the same bands, top to bottom. This is the board in full, at 12
   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
            ▼ 1 more
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ⏎  go to its iTerm2 tab ↗   d  details →   p  park   w  waiting on…   D  done   X  drop             ctrl+z  show less
+  ⏎  go to its iTerm2 tab ↗   d  details →   p  park   w  waiting on…   D  done   X  drop                  z  show less
 ```
 
-- **The top**, two lines. The `attn` logo at the left. On the right of the first line: the chief of staff's word when it waits on you (`chief replied`, `chief has a question`), how many of its proposals wait on you (`◇ 3 proposals`), and, off the board, the count of agents in each state (`◆ 5  ● 3  ◌ 2  ‖ 2`). On the second: your Claude usage, the 5-hour and 7-day windows, with when each resets once it is past 60%, and your Codex and Antigravity limits beside it where those are on (Antigravity's on a Mac). Where both don't fit, the meters go first, then the resets, then all but each one's fullest window.
-- **Where you are**, in the faint rule under the top. At the top level, in full, it names the views, each after its key, `1 board  2 agents  3 hosts  4 chief  5 memory  6 search`, the one you're on lit (in zen, that one alone, without its key); a key of yours shows in place of the default, and a view whose key you unbound shows its name alone; one level in, the path from the view you came from: `board › archived`, `board › agent  fix token refresh race`, `agents › agent  …`, `hosts › box`, `hosts › box › details`, `search › conversation  …`. The level you're on is lit.
+- **The top**, two lines. The `attn` logo at the left. On the right of the first line: the chief of staff's word when it waits on you or has something to tell you (`chief replied`, `chief has a question`, `chief has news`, `chief's prompt needs you`), how many of its proposals wait on you (`◇ 3 proposals`), and, off the board, the count of agents in each state (`◆ 5  ● 3  ◌ 2  ‖ 2`). On the second: your Claude usage, the 5-hour and 7-day windows, with when each resets once it is past 60%, and your Codex and Antigravity limits beside it where those are on (Antigravity's on a Mac). Where both don't fit, the meters go first, then the resets, then all but each one's fullest window.
+- **Where you are**, in the faint rule under the top. At the top level, in full, it names the views, each after its key, `1 board  2 agents  3 hosts  4 chief  5 memory  6 search  7 library`, the one you're on lit (in zen, that one alone, without its key); a key of yours shows in place of the default, and a view whose key you unbound shows its name alone; one level in, the path from the view you came from: `board › archived`, `board › agent  fix token refresh race`, `agents › agent  …`, `hosts › box`, `hosts › box › details`, `chief › task  …`, `chief › desk`, `search › conversation  …`, `library › rule  …`. The level you're on is lit.
 - **The location bar**, the row under it. On the left, a search you kept (`/atlas · 4 of 12 match`). On the right, in full, the keys that go somewhere (`~ chief`, `a archived →`, `? keys`), or, in an agent's view, where it sits (`agent 2 of 12 on the board`).
-- **The body**: the board, or one screen full width, with a 1-cell margin. Agents, Hosts and Archived are tables in a box, its title and count in its top edge, down to the status bar; there the location bar holds only a search you kept, and `?  keys` is at the status bar's right.
-- **The status bar.** On the left, in full, the keys that matter here, the last to go first when they don't fit; one level in, `esc` (the way back) always stays. On the right, `ctrl+z show more` or `show less`, then a status message when there is one (`⚠ disconnected from the daemon since 14:02:10 · retrying`). All well says nothing.
+- **The body**: the board, or one screen full width, with a 1-cell margin. Agents, Hosts, Archived and the chief's view are in a box, its title and count in its top edge, down to the status bar; there the location bar holds only a search you kept, and `?  keys` is at the status bar's right.
+- **The status bar.** On the left, in full, the keys that matter here, the last to go first when they don't fit; one level in, `esc` (the way back) always stays. On the right, `z show more` or `show less`, then a status message when there is one (`⚠ disconnected from the daemon since 14:02:10 · retrying`). All well says nothing.
 - **Setup's word,** at the status bar's right on the board, when there is something to do: `hooks off   S setup`, `found Codex   S connect`, `⚠ attn's hooks left Claude Code   S put them back`, or that a new attn is out.
 - **Once, a star.** When attn keeps five agents, the first board at rest asks, once ever, in its status bar in place of the keys: `★ 5 agents in — if attn helps, a star helps it: github.com/samsar/attn   * star ↗`. `*` opens attn's repository in your browser; any other key does what it always does, and the ask is gone for good. `ask_star: false` in `config.yaml` turns it off. attn never checks whether you starred.
 
 Under 24 rows the rules go, and where you are moves to the location bar's left. Under 40×8 the board says `attn: window too small`.
+
+### Narrow windows
+
+Under 60 columns, on a phone or in a narrow split, the board shows one column at a time, as wide as the window:
+
+```
+ board                               ◇ 3 proposals
+ Needs you 5   Running 3   Waiting 2   Parked 2
+ ━━━━━━━━━━━───────────────────────────────────
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+ ▕ ◆ M5 weekly digest                     14m ▏
+ ▕   input needed                             ▏
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  ←→  column   ⏎  transcript →   d  details →
+```
+
+- **`←` and `→`** (or `h` and `l`) go to the next column. The strip at the top names all four and how many agents each has.
+- **The board stays where you are** when the selected agent goes to another column: the next agent in the list is selected, so you can go down Needs you and answer one after another. From 60 columns the board goes with the agent.
+- **Keys pause as that happens.** For a second and a half after the selection moves by itself, keys and taps that would act on the selected agent do nothing, so one meant for the agent that just left never reaches the next. The last line says what moved, `“M5 weekly digest” went to Running`, and whether a key did nothing. Moving, searching and the other views work throughout.
+- **Enter opens the transcript** of an agent in a terminal of its own, here or on another host, since bringing that tab forward on your Mac is no use on a phone. `o` still goes to it. An agent attn hosts that is open nowhere else opens here, as in any window, and one in the split beside the board is zoomed.
+- **Every card says how long** its agent has been in its state, in zen too, and names its host if it is on another. Under 24 rows a card is two lines with no outline.
+- **The top line** has a search you kept, the chief's news, or how old the board is when the daemon is out of reach. The usage has a line of its own while it shows.
+- **The last line** has the main keys, in zen too, and what the status bar would warn of.
+- **Taps and clicks** work here with no setting: on a column's name to go to it, on a card to select it, and on the selected card for its details. Selecting text then needs ⌥ in iTerm2, or shift in Ghostty. `mouse: off` turns this off.
+
+The tables take the same width: Agents, Hosts and a host's agents, Archived, Search, the Library, the chief's memory, and an agent's Conversations, Events and Background. Each row is one line, and the columns that don't fit it are under the rows, for the row you're on:
+
+```
+ agents                                ◆ 9  ● 1
+ ╭─ agents (10) ──────────────────────────────╮
+ │  ◆ M5 weekly digest                    14m │
+ │▌ ◆ why does the token refresh flake o… 24m │
+ │  ● ingest pipeline perf                45s │
+ │                                            │
+ ├────────────────────────────────────────────┤
+ │ why does the token refresh flake on CI     │
+ │                                            │
+ │ now      approve Bash: go test -race ./... │
+ │          and then push it all              │
+ │ state    ◆ needs you                       │
+ │ host     box                               │
+ │ folder   atlas-platform-services           │
+ ╰────────────────────────────────────────────╯
+  ⏎  transcript →   d  details →   esc  board ←
+```
+
+- **On a short window** the part under the rows has fewer columns, then one line, then goes.
+- **Searching and sorting** work as in any window. The top edge says what the rows are sorted by.
+- **A host's dot** is filled while it answers, and has the color of what is wrong on it.
+- **Taps and clicks** work as on the board: one selects a row, a second opens it.
+
+Popups take the whole width too:
+
+```
+╭─ Waiting on…  M5 weekly digest ──────────────╮
+│                                              │
+│  ›  1  CI                                    │
+│     2  review                                │
+│     3  another agent                         │
+│     4  quota                                 │
+│     5  a time…                               │
+│     6  something else…                       │
+│                                              │
+├──────────────────────────────────────────────┤
+│   enter  choose    ↑↓  move     esc  cancel  │
+╰──────────────────────────────────────────────╯
+```
+
+- **A tap on a row or a field** goes to it. On the row you're on in a list, a second tap chooses it.
+- **A tap on a box** ticks it, and one on a choice, such as New agent's machine, chooses it.
+- **A tap on the last line** does what its first key or `esc` does. Destroying a machine and trusting a host's new key take their key alone.
+- **The commands that pick an agent up** can be selected as text, so that popup takes no taps.
+
+An agent's page has its tabs by name under its title, and the Overview is one column:
+
+```
+ board › M5 weekly digest             ◇ 3  ◆ 5
+ Overview   Transcript   Chats   Events   Work
+ ━━━━━━━━──────────────────────────────────────
+ ◆ needs you · approval · 32m
+
+ approve
+ ▌ Bash: git push origin feat/digest
+
+ goal
+ ▌ Send the digest every Monday, with last
+ ▌ week's numbers.
+
+ claude                                 15m ago
+ ▌ It passes; pushing needs your approval.
+ ▼ 14 more lines
+  ⏎  transcript →   ←→  tabs   esc  board ←
+```
+
+- **`←` and `→`** go to the next tab, and stop at the ends. The other keys are the same: `1` to `5`, `tab`, and `l` for the Transcript. Chats is Conversations and Work is Background, where the full names don't fit.
+- **The Overview scrolls as a whole,** with what the agent runs on at its end. What the agent needs from you comes first. The rest of a long answer is in the Transcript.
+- **A long title** is whole at the top of the Overview.
+- **The last line** says whether the Transcript is following, and has a search you kept in it.
+- **Taps and clicks** work on a tab, on a row, and in the Transcript, where a second tap shows the whole of a tool's output. A swipe or the wheel scrolls.
+
+The chief's view is its cards, as wide as the screen, over the list:
+
+```
+ chief  chief has news      ◆ 5  ● 3  ◌ 2  ‖ 2
+
+  For you                1 of 7  ● ○ ○ ○ ○ ○ ○
+ ╭─ ◆ DECISION  find the importer's leak ─────╮
+ │ Which release should the leak fix go in?   │
+ │ The fix is reviewed and tested, and memory │
+ │ stays flat for two hours. This release     │
+ │ ships today; the next one is two weeks     │
+ │ away.                                      │
+ │                                            │
+ │  1   This release ✓                        │
+ │  2   The next one                          │
+ │  r   say something else                    │
+ │                                            │
+ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 of 5 │
+ │ You asked: “fix the flaky import test an…” │
+ │ importer · 1h                   waiting 4m │
+ ╰────────────────────────────────────────────╯
+
+  The work
+   ● fix the flaky import test          2 of 5
+   ◌ audit the dependencies                 2h
+   ○ write the changelog                   20s
+   ○ 読み込みを速くする ⚡                  3m
+   ○ bump protos in 4 repos                40m
+
+  1-2  answer   esc  board ←
+```
+
+- **The keys are the same:** `1` to `4` and `r` answer the chief, `⏎` goes to the task's agent, or opens its transcript as on the board, `g` opens the task's page, `d` the desk's details.
+- **A task's page and the desk's details** are one column, as an agent's Overview is, and scroll as a whole. An earlier desk is a line you can select there.
+- **Taps and clicks:** one on an answer gives it. One on a row shows its card; a second, or one on the card, opens the task's page or goes to a proposal's agent. An earlier desk is selected, then asks whether to resume it.
+
+A file of the Library scrolls as a whole, from where it is on disk to its end. A conversation from Search that no agent had says over it which it is and how to go on with it, on one line on a short window.
+
+Crossing 60 columns keeps where you were and what you had selected.
 
 **Hints say where they go.** `→` goes deeper into attn (`d details →`), `←` goes back, `↗` leaves attn for your terminal (`⏎ go to its iTerm2 tab ↗`), and no arrow acts in place.
 
@@ -86,7 +225,7 @@ Moving between columns never changes an agent's state. Only what happens in the 
 
 A full card has three lines inside its outline:
 
-1. The state's glyph, the title (yours, or its harness's), and how long it has been in this state.
+1. The state's glyph, the title (yours, or its harness's; `◇` after it where the chief started the agent), and how long it has been in this state.
 2. Its folder. When the board holds agents of more than one harness, the harness comes first (`opencode · proj`). For an agent attn hosts, where it is open at the right: `in a tab`, `in a split`, `in a board` or `detached`. A Codex session whose terminal attn can't tell says `terminal unknown`. An agent on another host names it first: `on vm · in a tab`. While that host's VM sleeps, it names its state instead: `sb1 asleep` (`stopped`, `starting`, `in error`; `missing` in the needs-you color), in full, as a zen card has no such line; the agent's view begins `with sb1, asleep since 10:42:00 · ` in both. Enter opens nothing then, saying so.
 3. What's going on (`approve Bash: git push`, `turn done`, `waiting: review`), and how full its context window is (`ctx ━━━━ 63%`).
 
@@ -212,27 +351,82 @@ It reads the transcript, not the index, so it works with `search: off`, for Open
 `:` or `ctrl+k` opens one search over everything you can do from where you are:
 
 - the **actions** on the selected agent, each with its key; one that doesn't apply now is dimmed, saying why;
-- the **views**: the board, Archived, the chief's view, its memory, Search, the agent's tabs, the keys, each with the key that goes there;
+- the **views**: the board, Archived, the chief's view, its memory, Search, the library, the agent's tabs, the keys, each with the key that goes there;
 - every **agent** on the board, and, once you type, the archived ones that match;
 - the **themes**, the **mouse** setting and tmux's **status line**.
 
 Before you type, it lists all of them in sections, starting with what you ran lately. Type to narrow it: words match as whole words, the starts of words, or letters in order, and some rows answer to other words too (`archive` finds Done, Drop and Archived; `snooze` finds Waiting on…). `↑`/`↓` move, Enter runs, Esc closes.
 
+In the library, the palette has its actions too: edit or remove the item selected, or add one.
+
 Some actions live only in the palette: **Move into attn** moves a session you started in your own terminal into attn's tmux, **New chief desk** begins a new conversation for the chief, **What's new in attn** says what each release brought, and **Star attn on GitHub ↗** opens attn's repository in your browser.
 
 ## The chief of staff
 
-`~` (or `` ` ``) opens the chief of staff's desk: a Claude session attn hosts beside the board, which reads the board, writes its own lines on agents' cards, and proposes what only you change. Ask it what happened while you were away. It shows in the board's place, as a hosted agent does, starting first if it isn't running, and `ctrl+\` brings the board back.
+`~` (or `` ` ``) opens the chief of staff's desk: a Claude session attn hosts beside the board, which starts an agent for each thing you ask of it, reads the board, writes its own lines on agents' cards, and proposes what only you change. Ask it for something, or what happened while you were away. It shows in the board's place, as a hosted agent does, starting first if it isn't running, and `ctrl+\` brings the board back.
 
-While the desk waits on you, the top right of every screen says so: `chief replied`, `chief has a question`, `chief needs your OK`.
+While the desk waits on you, the top right of every screen says so: `chief replied`, `chief has a question`, `chief needs your OK`. `chief has news` is a line it has for you, which its view shows until you go to the desk (`~`). `chief's prompt needs you`: attn has had something to tell the chief for 5 minutes, and words you didn't send may sit at its prompt, so go there and send them, or anything.
 
-**Proposals.** The chief writes where an agent stands, its next step, what it needs from you, its decisions and a goal where you wrote none. What only you change it proposes: a line you wrote, a title, a done-when, or a status (done, drop, waiting on something), with why and the events that show it. Each waits on you: on the agent's Overview, first in the chief's view, and counted at the top right of every screen (`◇ 3 proposals`). `y` does what it shows, as you (a status asks what its own key asks: drop asks first, and done on a working Claude asks whether to end it), and `x` declines it. Nothing changes until you accept. Where the list refreshes and another takes the place of the one you were reading (the chief replaced it, or it expired), the next `y` or `x` answers nothing and says so; the one after answers what now shows. After you answer one, only the one that was next to it takes its place without this. One expires once what it would change moves on (you write that line, the agent's status changes, it begins a turn, it leaves the board), or after a day; one you declined isn't proposed again for 7 days.
+**Tasks.** Ask the chief for three things, and three agents start, each on the board with a title, a goal and what done means, in the chief's words until you write your own. They are agents like any other: step into one, answer it, end it. The chief has 5 at work at once at most, a task past that waiting its turn, and gives 30 tasks a day at most; `chief: agents:` and `chief: starts_a_day:` in `config.yaml` change both.
 
-With errands on, the chief also keeps each agent's card current, in short runs called errands. The **chief's view** (`4`, or `Chief` in the palette) shows the desk's state; when it next changes shift (`shift change  daily · once you're away 6 hours`), when the last began and how it handed off (`last shift  9h ago · you were away 6 hours · handoff 5 lines`), and what memory holds (`memory  412 notes · 3 to merge · merged 10:42`); the earlier desks, up to 10; today's errands and what they cost, the agents it judged stuck, and how to start it. There, `~` opens the desk, `n` begins a new desk, and Enter resumes the selected earlier desk (after asking) or opens the selected errand's agent. When errands pause near your usage limits, or at one, the chief's view says why, under its errands (`paused: 5h at 83%; they run again once it lifts`). Nothing about memory or shift changes shows on the board.
+The chief hears from them: attn types a line at its desk's prompt when one ends its turn, needs something or ends. It answers an agent that asks what your brief to it settles, ends one whose work is done, and brings you what is yours to decide. attn never types there while you are at the desk, or while something you typed sits at its prompt.
 
-The chief's **Memory** (`5`, or `Memory` in the palette) lists every note, newest first, in a table in a box (`memory (412)`): its date, its scope (you, or a project), who wrote it, and its line. `/` searches them; `x` forgets the one selected, after asking; the foot says what a forget can't reach. Esc goes to the board. Switching away and back keeps its search and the note selected, and the chief's view its selection.
+**Proposals.** The chief writes where an agent stands, its next step, what it needs from you, its decisions and a goal where you wrote none. What only you change it proposes: a line you wrote, a title, a done-when, or a status (done, drop, waiting on something), with why and the events that show it. Each waits on you: on the agent's Overview, as a card in the chief's view, and counted at the top right of every screen (`◇ 3 proposals`). `y` does what it shows, as you (a status asks what its own key asks: drop asks first, and done on a working Claude asks whether to end it), and `x` declines it. Nothing changes until you accept. Where the list refreshes and another takes the place of the one you were reading (the chief replaced it, or it expired), the next `y` or `x` answers nothing and says so; the one after answers what now shows. After you answer one, only the one that was next to it takes its place without this. One expires once what it would change moves on (you write that line, the agent's status changes, it begins a turn, it leaves the board), or after a day; one you declined isn't proposed again for 7 days.
 
-`chief: {errands: on}` in `config.yaml` turns errands on, every kind; `cards` or `memory` turns on one. They are off by default. With `harness: codex` there they run on Codex, and the desk, which needs Claude, doesn't start. `chief: off` turns the desk and errands off.
+The **chief's view** (`4`, or `Chief` in the palette) shows one card at a time, what needs you first, over a list of the work.
+
+```
+  For you                                                            1 of 4  ● ○ ○ ○
+ ╭─ ◆ DECISION  find the importer's leak ───────────────────────────────────────────╮
+ │ Which release should the leak fix go in?                                         │
+ │ The fix is reviewed and tested, and memory stays flat for two hours. This        │
+ │ release ships today; the next one is two weeks away.                             │
+ │                                                                                  │
+ │  1   This release   the chief suggests this                                      │
+ │  2   The next one                                                                │
+ │  r   say something else                                                          │
+ │                                                                                  │
+ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 of 5 │
+ │                                                                                  │
+ │                                                                                  │
+ │ You asked: “fix the flaky import test and look into the memory leak”             │
+ │ importer · 1h                                                         waiting 4m │
+ ╰──────────────────────────────────────────────────────────────────────────────────╯
+
+  The work
+   ● running    fix the flaky import test                  ━━━━━━━━━━━━ 2 of 5   38m
+   ◌ waiting    audit the dependencies                                            2h
+   ○ starting   write the changelog                                              20s
+   ○ queued     読み込みを速くする ⚡                                             3m
+   ○ queued     bump protos in 4 repos                                           40m
+
+  Finished
+   · dark mode for the docs  dropped                                              1d
+   ✓ upgrade the linter  merged as #412, with two rules off                       2d
+   · upgrade the test runner  called off                                          2d
+   ✖ upgrade the formatter  failed: Claude isn't logged in                        2d
+   ✓ tidy the scripts                                                             3d
+
+   5 of 5 agents at work: the next task starts as one ends
+```
+
+**For you** comes first: a decision the chief wants from you, a line it has for you, an agent that needs an approval or an answer, a task on hold, a proposal. `1 of 4` says how many. On a decision, `1` to `4` give one of the chief's answers, and `r` lets you answer in your own words; the chief gets it as you wrote it. While a decision shows, those numbers answer it and don't switch views: Esc first, then the number.
+
+`↓` goes past those cards into the list: **The work**, then **Finished**. The card shows the row you are on: where the work stands, its steps as its agent ticks them off, and what you asked for; for a finished one, what came of it, what the chief checked, and what nobody did. While you read one, `◆ 2 for you` stays at the card's right, and what comes meanwhile never takes its place: Esc goes back to it.
+
+A task with an agent shows that agent's state, as the board does; `with chief` means its turn ended and the chief is looking at it. Before that it is `queued`, saying what it waits for: a place, or the task before it. `on hold` means the task before it ended without being done, so it won't start by itself. One that ended is `done`, `dropped`, `called off`, or `failed` where no agent could start. Under the list, attn says what news of your tasks the chief hasn't heard yet, and what it waits for.
+
+- **Enter** goes to the task's agent, as it does on the board. For an agent that has ended, it opens the agent's view; for a task with no agent yet, the task's page.
+- **`g`** opens the task's page: what you asked, its steps, what it needs from you, where it stands and what comes next, what done means, what its agent runs behind its turn, and what the chief told it; then its folder, harness and model. Enter there goes to the agent, and Esc back to its card.
+- **`X`** calls off a task that hasn't started, or drops the agent of one that has. It asks first.
+- **`d`** is the desk itself, your conversation with the chief, laid out as an agent's Overview: its state, what you and the chief last said, and what it runs on. **`n`** there begins a new desk, which keeps your open tasks and the chief's notes. Under it are the earlier desks you can still go back to, each with the last thing you asked in it; Enter resumes the one selected, after asking.
+- **`~`** opens the desk.
+
+An agent the chief started has `◇` after its title, on its card and in the tables, and its Overview says what `you asked`.
+
+The chief's **Memory** (`5`, or `Memory` in the palette) lists every note, newest first, in a table in a box (`memory (412)`): its date, its scope (you, or a project), who wrote it, and its line. `/` searches them; `x` forgets the one selected, after asking; the foot says what a forget can't reach. Esc goes to the board. Switching away and back keeps its search and the note selected.
+
+`chief: off` in `config.yaml` turns the chief off.
 
 ## Agents
 
@@ -289,6 +483,30 @@ On an exe.dev host, `p` pauses its VM, keeping its memory, so its agents go on w
 
 An exe.dev host's STATE is its VM's while it isn't running, for how long (`asleep 1h`, faint; `missing` in the needs-you color; `error` in the error color), and LOCATION is where exe.dev says the VM is (`exe sb1-3fa9c2 (lon)`). STATUS says what resumes a sleeping one (`u resumes it`), `provider failing: …` while exe.dev doesn't answer, `missing: exe lists no sb1 since 10:42`, and `exe lists no sbx-3fa9c2` for a VM no list names, whose name in `config.yaml` may be wrong. Its details say whose VM it is (`exe sb1-3fa9c2 (lon) · standalone · attn's`) and what fixes it (`u resumes it, as attn host start sb1 does`, `attn host forget sb1`).
 
+## Your library
+
+The **library** (`7`, or `Library` in the palette) is one place for how you want work done: **rules** for every task, **workflows** for one kind of task, and **notes** on why. Each is a markdown file in `~/.attn/library`.
+
+```
+ ╭─ library (4) ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │  KIND       TITLE                  ABOUT                                                                   CHANGED │
+ │▌ rule       Comments               Prefer none. A comment says why, never what, and is as short as it c…       14h │
+ │  rule       Scope                  Do what was asked, and stop there: what you notice besides goes in t…        7h │
+ │  workflow   Large feature          One agent plans and hands out the parts, another reviews each; a per…        2d │
+ │  note       Success criteria       What can be measured converges: give an agent a way to tell that it …        7d │
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+The rules come first, then the workflows, then the notes, each by title. An item's title is its file's first heading, else its name, and ABOUT its first paragraph.
+
+- **Enter** reads one, full screen. Esc goes back to the list, and from there to the board.
+- **`e`** opens it in your editor, `$VISUAL`, else `$EDITOR`, else `vi`, in the board's terminal. The board comes back as you leave it. One with a window of its own ends at once unless told to wait (`code --wait`); the board shows what you save either way.
+- **`n`** asks for a kind and a name, then opens your editor on the new file. A space in the name becomes `-`.
+- **`/`** finds items by any words in them. Enter keeps the search, and Esc clears it.
+- **`X`** removes one, after asking. Its file moves to `~/.attn/library/.removed`.
+
+The files are yours: change, add or delete them with any program, and the board shows it within 2 seconds. A file attn doesn't read, one that is too long or a link, is listed with the reason. attn gives none of it to an agent.
+
 ## Keys
 
 Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the keys in use, yours included.
@@ -297,8 +515,8 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 |---|---|---|
 | `h` `l` `←` `→` | board | Column left, right |
 | `j` `k` `↓` `↑` | everywhere | Move down, up; scroll |
-| `g` `G` `home` `end` | board, lists | First, last |
-| `ctrl+f` `ctrl+b` `pgdown` `pgup` | Agents, Archived, agent view, keys, chief's view, Memory, Hosts, Search | A page down, up |
+| `g` `G` `home` `end` | board, lists | First, last (in the chief's view, `home` alone is first) |
+| `ctrl+f` `ctrl+b` `pgdown` `pgup` | Agents, Archived, agent view, keys, chief's view, Memory, Hosts, Search, the library | A page down, up |
 | `!` | board | Next agent that needs you |
 | `enter` | board, Agents, Archived, agent view | Go into the agent |
 | `enter` | Hosts | The host's agents → |
@@ -307,10 +525,11 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `s` | anywhere an agent is selected | Shell beside the board ↗ |
 | `d` | board, Agents, Archived | Details: the agent view → |
 | `d` | Hosts | The host's details → |
+| `d` | chief's view | The desk's details →, the earlier desks with them |
 | `t` | board, Agents, Archived | The agent's transcript →, at the message found where Archived's search found one |
 | `a` | board | Archived → |
-| `1`–`6` | board, Agents, Archived, Hosts, chief's view, Memory, Search | The board, Agents, Hosts, the chief's view, its memory, Search |
-| `/` | board, Agents, Archived, Memory, Search, keys, a transcript | Search |
+| `1`–`7` | board, Agents, Archived, Hosts, chief's view, Memory, Search, the library | The board, Agents, Hosts, the chief's view, its memory, Search, the library |
+| `/` | board, Agents, Archived, Memory, Search, the library, keys, a transcript | Search |
 | `n` `N` | a transcript searched | The next match, the one before |
 | `S` | board | Setup |
 | `N` | board, Agents, Hosts | New agent; in Hosts, on the host selected, logging in to it, asking to replace its key where that changed, or signing in there first where nothing there can start without it |
@@ -334,14 +553,21 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `1`–`5` `tab` `shift+tab` | agent view | Its tabs (`2` or `l` for the Transcript) |
 | `t` `F` | a transcript | Timestamps; follow again |
 | `enter` | a transcript; Conversations; Background; Search | Whole output; open the conversation; open the work; open the transcript at the message |
-| `n` | chief's view | New chief desk |
-| `enter` | chief's view | Resume the earlier desk (asks first), or open the errand's agent |
+| `enter` | chief's view | Go to the task's agent (its page → while it has none); fold or open the request; open the proposal's agent; resume the earlier desk (asks first) |
+| `space` | chief's view | Fold the request, or open it |
+| `g` | chief's view | The task's page → |
+| `X` | chief's view | Call off the task, or drop its agent (asks first) |
+| `n` | the desk's details | New chief desk |
 | `x` | Memory | Forget the note (asks first) |
+| `enter` | the library | Read the item → |
+| `e` | the library | Open the item in your editor |
+| `n` | the library | A new item: its kind and name, then your editor |
+| `X` | the library | Remove the item (asks first) |
 | `y` `x` | agent view's Overview, chief's view | Accept or decline the chief's proposal |
 | `:` `ctrl+k` | everywhere | Command palette |
 | `?` | everywhere | Keys |
-| `ctrl+z` | everywhere | Show more or less (zen, full) |
-| `q` | everywhere | Quit on the board; back elsewhere (to the board from the chief's view, Memory and Search) |
+| `z` | everywhere | Show more or less (zen, full) |
+| `q` | everywhere | Quit on the board; back elsewhere (to the board from the chief's view, Memory, Search and the library) |
 | `esc` | everywhere | Back one step, close, or clear a search |
 | `ctrl+c` | everywhere | Quit |
 

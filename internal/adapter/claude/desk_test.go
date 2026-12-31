@@ -316,3 +316,39 @@ func TestDeskMemoryNeedsNoSnapshot(t *testing.T) {
 		t.Errorf("permissions %+v, %v: want a forget always asked", set.Permissions, err)
 	}
 }
+
+// An agent of the chief's gets attn mcp beside its own servers, under a name of its
+// own, and its card without being asked; as its first message does, it comes
+// before --.
+func TestSessionTools(t *testing.T) {
+	mcp := harness.Command{Argv: []string{"/opt/attn/bin/attn", "mcp", "--as", "task:t-1"}, Env: []string{"ATTN_HOME=/h"}}
+	b, args, err := (&Adapter{}).SessionTools("attn-task", mcp, "/h/chief-tasks/t-1.json", []string{"card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{
+  "mcpServers": {
+    "attn-task": {
+      "command": "/opt/attn/bin/attn",
+      "args": [
+        "mcp",
+        "--as",
+        "task:t-1"
+      ],
+      "env": {
+        "ATTN_HOME": "/h"
+      }
+    }
+  }
+}
+`
+	if string(b) != want {
+		t.Errorf("wrote %s\nwant %s", b, want)
+	}
+	if want := []string{"--mcp-config", "/h/chief-tasks/t-1.json", "--allowedTools", "mcp__attn-task__card"}; !slices.Equal(args, want) {
+		t.Errorf("arguments %q, want %q", args, want)
+	}
+	if _, _, err := (&Adapter{}).SessionTools("attn-task", harness.Command{Argv: []string{"attn"}}, "/f", nil); err == nil {
+		t.Error("took attn by a name on PATH")
+	}
+}

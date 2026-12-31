@@ -1,0 +1,44 @@
+ board › token refresh, safely              ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Overview   Transcript   Chats   Events   Work  
+ ━━━━━━━━────────────────────────────────────── 
+ ◆ needs you · approval · 32m                   
+                                                
+ approve                                        
+ ▌ Bash: git push origin feat/auth              
+ ▌ o goes to its Ghostty tab ↗                  
+                                                
+ goal                                           
+ ▌ Refresh tokens without the race between two  
+ ▌ tabs that both see an expired one.           
+                                                
+ you                                            
+ ▌ nothing yet · ⏎ opens it, for its first      
+ ▌ prompt                                       
+                                                
+ ╭─ Runtime ──────────────────────────────────╮ 
+ │ model     opus-5-5                         │ 
+ │ context   ━━━━━━━━ 41% of 1M               │ 
+ │ harness   Claude Code                      │ 
+ │ chat      2 of 2 · 00000000                │ 
+ │ folder    /Users/test/projects/atlas       │ 
+ │ terminal  Ghostty ttys002                  │ 
+ │ host      this machine                     │ 
+ │ started   2d ago                           │ 
+ │ process   – ended                          │ 
+ ╰────────────────────────────────────────────╯ 
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+  ⏎  transcript →   ←→  tabs   esc  board ←     

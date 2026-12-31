@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/samsar/attn/internal/chief"
+	"github.com/samsar/attn/internal/library"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/provider"
@@ -98,6 +99,8 @@ type Options struct {
 	Search Search
 	// Memory keeps the chief's memory and desks; nil keeps none.
 	Memory store.Memory
+	// Library is your rules, workflows and notes.
+	Library *library.Library
 	// UserHome is the person's home folder, which attn mcp's tools write as
 	// ~ in what they answer.
 	UserHome string
@@ -153,6 +156,12 @@ type Server struct {
 	// keeps between looks (desk.go).
 	deskSoon chan struct{}
 	keeper   deskKeeper
+	// tasksSoon asks RunTasks to look at the chief's tasks, after a poll or a
+	// change to config.yaml (tasks.go).
+	tasksSoon chan struct{}
+	// newsSoon asks RunNews to look at what the desk hasn't been told, after a
+	// poll (news.go).
+	newsSoon chan struct{}
 	// working is how many of your changes, and of the steps of a restart or a
 	// move, are under way now (Busy).
 	working atomic.Int64
@@ -162,25 +171,21 @@ type Server struct {
 	doctorRuns doctorRuns
 	// mcp is attn mcp's tools, which the daemon runs for the relays (mcp.go).
 	mcp mcpTools
-	// errands runs the chief's errands; nil without a chief (errands.go).
-	errands *chief.Errands
 	// memory is the chief's memory, nil without a chief or a store for it;
 	// forgets is the last forget of a line the running desk's prompt held
 	// (memory.go).
 	memory  *chief.Memory
 	forgets deskForgets
-	// changing is held while a new desk hands off and begins off RunDesk's
-	// goroutine, background those goroutines; resumables is whether each
-	// earlier desk's transcript is there, as last read (shift.go).
-	changing   sync.Mutex
-	background sync.WaitGroup
+	// resumables is whether each earlier desk's transcript is there and what you
+	// asked last in it, as last
+	// read (desks.go).
 	resumables struct {
 		sync.Mutex
 		m      map[string]resumableRead
 		flight singleflight.Group
 	}
 	// misreads is when each failing read of the chief's records in attn.db
-	// was last logged (shift.go).
+	// was last logged (desks.go).
 	misreads struct {
 		sync.Mutex
 		at map[string]time.Time
@@ -201,7 +206,7 @@ func New(opts Options) *Server {
 
 	s := &Server{
 		opts: opts, log: opts.Log, starts: map[string]*sync.RWMutex{}, judgeSoon: make(chan struct{}, 1), stops: map[string]bool{}, deskSoon: make(chan struct{}, 1),
-		builds: newClientBuilds(opts.Build, opts.Log),
+		tasksSoon: make(chan struct{}, 1), newsSoon: make(chan struct{}, 1), builds: newClientBuilds(opts.Build, opts.Log),
 	}
 	s.hub = newHub(opts.State.Seq(), opts.MaxWatchers, opts.Node.SetWatched)
 	s.handler = withRequestID(s.recoverPanics(s.newMux()))
@@ -215,7 +220,6 @@ func New(opts Options) *Server {
 	s.stopping, stop = context.WithCancel(context.Background())
 	s.srv.RegisterOnShutdown(stop)
 	s.memory = s.newMemory()
-	s.errands = s.newErrands()
 	s.resumables.m = map[string]resumableRead{}
 	return s
 }
@@ -250,9 +254,6 @@ func (s *Server) Sync() {
 	}
 	if holds {
 		logs.Committed(s.opts.State.Positions())
-	}
-	if s.errands != nil && (changed || s.listed != was) {
-		s.errands.Kick()
 	}
 }
 
@@ -306,17 +307,16 @@ func (s *Server) takeRecords(logs node.HostLogs) bool {
 }
 
 // Notify tells the watch streams of a change outside the agents: your keys
-// or config.yaml reloaded (which the chief's errands also watch), an errand
-// begun or ended, or the index of what was said ready or not.
+// or config.yaml reloaded, the chief's memory changed, or the index of what
+// was said ready or not. What config.yaml lets the chief start may be more now.
 func (s *Server) Notify() {
 	s.hub.publish(s.opts.State.Touch())
-	if s.errands != nil {
-		s.errands.Kick()
-	}
+	signal(s.tasksSoon)
 }
 
 // Follow syncs after every node observation, then has RunDesk look at the
-// chief's desk, until ctx ends.
+// chief's desk, RunTasks at its tasks, and RunNews at what the desk hasn't been
+// told of them, until ctx ends.
 func (s *Server) Follow(ctx context.Context) {
 	changed := s.opts.Node.Changed()
 	for {
@@ -326,6 +326,8 @@ func (s *Server) Follow(ctx context.Context) {
 		case <-changed:
 			s.Sync()
 			signal(s.deskSoon)
+			signal(s.tasksSoon)
+			signal(s.newsSoon)
 		}
 	}
 }

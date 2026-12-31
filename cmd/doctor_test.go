@@ -51,7 +51,7 @@ func TestDoctorJSON(t *testing.T) {
 		}
 	}
 	if want := []string{"attn", "hooks", "harnesses", "claude", "signin", "daemon", "login", "transcripts", "transcripts", "search", "keys", "tmux", "hosted"}; !slices.Equal(topics, want) {
-		t.Errorf("topics %q, want %q: no chief, errands or hosts with no daemon", topics, want)
+		t.Errorf("topics %q, want %q: no chief or hosts with no daemon", topics, want)
 	}
 	if f := d.Findings[slices.Index(topics, "signin")]; f.Verdict != model.VerdictFail || f.Fix == nil || *f.Fix != (model.Fix{Command: "claude auth login", By: model.FixPerson}) {
 		t.Errorf("signed out: %+v, fix %+v", f, f.Fix)
@@ -141,27 +141,19 @@ func TestDoctorSignIn(t *testing.T) {
 	}
 }
 
-// Where the daemon runs, doctor says how its chief is and its errands as
-// the daemon says them: off (its errands off with it, whatever they say
-// yet), can't start, or not running; a daemon that hosts no chief says
-// nothing of either.
+// Where the daemon runs, doctor says how its chief is: off, can't start, not
+// running, or running and on what; of a daemon that hosts no chief, nothing.
 func TestDoctorChief(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		setting model.ChiefSetting
 		tooOld  string
-		want    []string
+		want    string
 	}{
-		{"off", model.ChiefSetting{Off: true}, "", []string{
-			"✓ chief        off: config.yaml says chief: off\n",
-			"✓ errands      off, since the chief is\n",
-		}},
-		{"can't start", model.ChiefSetting{}, "Claude 2.1.200 is too old for the desk: upgrade it", []string{
-			"! chief        can't start: Claude 2.1.200 is too old for the desk: upgrade it\n",
-		}},
-		{"not running", model.ChiefSetting{}, "", []string{
-			"✓ chief        not running; attn chief starts it, on claude\n",
-		}},
+		{"off", model.ChiefSetting{Off: true}, "", "✓ chief        off: config.yaml says chief: off\n"},
+		{"can't start", model.ChiefSetting{}, "Claude 2.1.200 is too old for the desk: upgrade it",
+			"! chief        can't start: Claude 2.1.200 is too old for the desk: upgrade it\n"},
+		{"not running", model.ChiefSetting{}, "", "✓ chief        not running; attn chief starts it, on claude\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := doctorCLI(t)
@@ -169,10 +161,8 @@ func TestDoctorChief(t *testing.T) {
 			s := chiefAPI(t, &deskHarness{tooOld: tt.tooOld}, &set)
 			holdLock(t, s.Home)
 			c.run("doctor")
-			for _, want := range tt.want {
-				if !strings.Contains(c.stdout.String(), want) {
-					t.Errorf("no %q in:\n%s", want, c.stdout.String())
-				}
+			if !strings.Contains(c.stdout.String(), tt.want) {
+				t.Errorf("no %q in:\n%s", tt.want, c.stdout.String())
 			}
 		})
 	}
@@ -180,70 +170,33 @@ func TestDoctorChief(t *testing.T) {
 	s := startAPI(t, boardRuns(), healthy)
 	holdLock(t, s.Home)
 	c.run("doctor")
-	if out := c.stdout.String(); strings.Contains(out, "chief  ") || strings.Contains(out, "errands  ") {
+	if out := c.stdout.String(); strings.Contains(out, "chief  ") {
 		t.Errorf("a daemon with no chief:\n%s", out)
 	}
-}
-
-// The chief's line says how it runs and, while it runs, when it next changes
-// shift and why memory's errands wait, where its shift change doesn't say
-// so already.
-func TestChiefFinding(t *testing.T) {
-	running := func(shift model.ChiefShift, waits string) model.Chief {
-		return model.Chief{Harness: "claude", Running: true, Lifecycle: &model.ChiefLifecycle{Shift: shift}, Memory: &model.ChiefMemory{Waits: waits}}
-	}
-	for _, tt := range []struct {
-		name string
-		ch   model.Chief
-		want string
-	}{
-		{"daily", running(model.ChiefShift{Rule: model.RotateDaily}, ""), "running on claude; a shift change (rotate: daily) once you're away 6 hours"},
-		{"due", running(model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily, Waits: "its turn to end"}, "3 to merge"),
-			"running on claude; a shift change due, waiting for its turn to end; memory's errands: 3 to merge"},
-		{"no shift without memory", running(model.ChiefShift{Rule: model.RotateDaily, Off: "memory's errands are off: chief: errands: in config.yaml"}, "memory's errands are off"),
-			"running on claude; no shift change by itself: memory's errands are off: chief: errands: in config.yaml"},
-		{"never", running(model.ChiefShift{Rule: model.RotateNever}, ""), "running on claude; no shift change by itself (rotate: never): attn chief --new begins a desk"},
-		{"context", running(model.ChiefShift{Rule: model.RotateContext}, ""), "running on claude; a shift change (rotate: context) once its context passes 60% and it is quiet"},
-		{"handing off", running(model.ChiefShift{HandingOff: cliNow}, ""), "running on claude; a shift change under way, handing the conversation into memory"},
-		{"not running", model.Chief{Harness: "opencode", Memory: &model.ChiefMemory{Waits: "config.yaml leaves memory's errands off"}},
-			"not running; attn chief starts it, on opencode"},
-	} {
-		if got := chiefFinding(tt.ch); got.verdict != pass || got.text != tt.want {
-			t.Errorf("%s: %+v, want %q", tt.name, got, tt.want)
-		}
+	if got, want := chiefFinding(model.Chief{Harness: "codex", Running: true}), (finding{verdict: pass, topic: "chief", text: "running on codex"}); got != want {
+		t.Errorf("running: %+v, want %+v", got, want)
 	}
 }
 
-// The errands line: off, a warning only while the desk runs; paused, a
-// warning saying why; on, today's count against the cap.
-func TestErrandsFinding(t *testing.T) {
-	today := model.ErrandsDay{Count: 12, Cap: 150}
+// doctor names each setting in config.yaml that does nothing, and says it can
+// go; of those that do something, nothing.
+func TestDoctorUnusedSettings(t *testing.T) {
 	for _, tt := range []struct {
-		name     string
-		e        model.Errands
-		deskRuns bool
-		want     finding
+		name, config, want string
 	}{
-		{"off, the desk running", model.Errands{Off: "chief: errands: turns them on", Today: today}, true, finding{verdict: warn, topic: "errands", text: "off: chief: errands: turns them on"}},
-		{"off, no desk", model.Errands{Off: "chief: errands: turns them on", Today: today}, false, finding{verdict: pass, topic: "errands", text: "off: chief: errands: turns them on"}},
-		{"paused", model.Errands{Paused: "5h at 83%", Today: today}, true, finding{verdict: warn, topic: "errands", text: "paused: 5h at 83%; 12 of 150 today"}},
-		{"refused, and paused for it", model.Errands{Paused: "codex is signed out: codex login signs in; attn tries again at 15:04", Refused: "codex is signed out: codex login signs in", Today: today}, true,
-			finding{verdict: warn, topic: "errands", text: "paused: codex is signed out: codex login signs in; attn tries again at 15:04; 12 of 150 today"}},
-		{"refused, its pause over", model.Errands{Refused: "codex is signed out: codex login signs in", Today: today}, true,
-			finding{verdict: warn, topic: "errands", text: "the last one was refused: codex is signed out: codex login signs in; the next one due tries again; 12 of 150 today"}},
-		{"on", model.Errands{Today: today}, true, finding{verdict: pass, topic: "errands", text: "on: 12 of 150 today"}},
+		{"both", "chief:\n  harness: claude\n  rotate: context\n  errands:\n    cards: true\n",
+			"! config       chief: rotate: and chief: errands: in config.yaml do nothing: they can go\n"},
+		{"one", "chief:\n  errands: off\n", "! config       chief: errands: in config.yaml does nothing: it can go\n"},
+		{"none", "chief:\n  harness: claude\n", ""},
 	} {
-		if got := errandsFinding(model.Chief{Harness: "claude", Running: tt.deskRuns}, tt.e); got != tt.want {
-			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)
-		}
-		// On Codex it says, unless they are off, who gets what they read.
-		want := tt.want
-		if tt.e.Off == "" {
-			want.text += "; on Codex: what they read, Claude agents' text included, goes to OpenAI"
-		}
-		if got := errandsFinding(model.Chief{Harness: "codex", Running: tt.deskRuns}, tt.e); got != want {
-			t.Errorf("on Codex, %s: %+v, want %+v", tt.name, got, want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := harnessCLI(t, tt.config)
+			c.run("doctor")
+			out := c.stdout.String()
+			if !strings.Contains(out, tt.want) || tt.want == "" && strings.Contains(out, " config ") {
+				t.Errorf("no %q in:\n%s", tt.want, out)
+			}
+		})
 	}
 }
 

@@ -1,0 +1,18 @@
+╭─ Pick up  why does the token refresh flake… ─╮
+│  Its process ended 12d ago. attn can't       │
+│  start Claude here: run this in a terminal,  │
+│  and it comes back to the board as its       │
+│  conversation resumes.                       │
+│                                              │
+│                                              │
+│    cd /Users/you/projects/atlas-platform…    │
+│    claude --resume 00000000-0000-4000-80…    │
+│                                              │
+│                                              │
+│  Cut short to fit:                           │
+│  attn agent show a-00000000000e has its      │
+│  folder and session whole.                   │
+├──────────────────────────────────────────────┤
+│                                  esc  close  │
+╰──────────────────────────────────────────────╯
+  u  how to pick it up   esc  board ←           

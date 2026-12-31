@@ -3,8 +3,7 @@ package model
 import "time"
 
 // The chief of staff's memory, as the API serves it: notes in a log per
-// scope (you, or a project's folder), summaries over them, and the view a
-// desk begins from.
+// scope (you, or a project's folder), and the view a desk begins from.
 
 // MemoryScope is one scope's log: its notes, those forgotten among them.
 type MemoryScope struct {
@@ -13,18 +12,13 @@ type MemoryScope struct {
 	Forgotten int    `json:"forgotten"`
 }
 
-// Memory is GET /v1/memory: each scope's notes, the summaries due, when
-// the compactor last merged and why it waits, why memory's errands don't
-// run (Off), and why a note would be refused now (Full).
+// Memory is GET /v1/memory: each scope's notes, and why a note would be
+// refused now (Full).
 type Memory struct {
-	Seq      uint64        `json:"seq"`
-	Scopes   []MemoryScope `json:"scopes"`
-	Notes    int           `json:"notes"`
-	Due      int           `json:"due"`
-	MergedAt time.Time     `json:"merged_at,omitzero"`
-	Waits    string        `json:"waits,omitempty"`
-	Off      string        `json:"off,omitempty"`
-	Full     string        `json:"full,omitempty"`
+	Seq    uint64        `json:"seq"`
+	Scopes []MemoryScope `json:"scopes"`
+	Notes  int           `json:"notes"`
+	Full   string        `json:"full,omitempty"`
 	// Unreached is what a forget doesn't reach, in words.
 	Unreached string `json:"unreached"`
 }
@@ -57,34 +51,13 @@ type MemoryNotes struct {
 	Before string       `json:"before,omitempty"`
 }
 
-// MemoryLine is a line of a view: a note whole, a summary of its node's
-// notes, or notes with no line yet (pending). Level and Idx place it for
-// memory_zoom; FromPos and ToPos are the notes it covers, both counted.
-type MemoryLine struct {
-	Scope   string    `json:"scope"`
-	Kind    string    `json:"kind"`
-	Level   int       `json:"level"`
-	Idx     int       `json:"idx"`
-	FromPos int       `json:"from_pos"`
-	ToPos   int       `json:"to_pos"`
-	From    time.Time `json:"from"`
-	To      time.Time `json:"to"`
-	Source  string    `json:"source,omitempty"`
-	Text    string    `json:"text"`
-	// Line is the line as the desk reads it, its place first.
-	Line string `json:"line"`
-}
-
-// MemoryWake is GET /v1/memory/wake: your view, a project's beside it if
-// asked, and the projects with notes.
+// MemoryWake is GET /v1/memory/wake: your newest notes, a project's after
+// them if asked, each newest first; how many older ones the view has no room
+// for; and the projects with notes.
 type MemoryWake struct {
-	Lines    []MemoryLine  `json:"lines"`
+	Notes    []MemoryNote  `json:"notes"`
+	Older    int           `json:"older"`
 	Projects []MemoryScope `json:"projects"`
-}
-
-// MemoryZoom is GET /v1/memory/zoom: a summary's two halves.
-type MemoryZoom struct {
-	Children []MemoryLine `json:"children"`
 }
 
 // NoteRequest is POST /v1/memory/notes: a line into a scope's log (yours

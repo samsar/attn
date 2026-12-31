@@ -22,8 +22,9 @@ import (
 // attn mcp's tools, which the daemon runs for each actor and serves to the
 // attn mcp relaying them: GET /v1/mcp/tools is the actor's list, held while
 // it is the one the relay has; POST /v1/mcp/tools/{name} calls a tool of it.
-// X-Attn-Actor chooses whose list: yours, or the chief's, with memory's
-// tools. The socket stays the boundary, as for every route.
+// X-Attn-Actor chooses whose list: yours; the chief's, with memory's, its change
+// and its task tools; or, for the agent of one of the chief's tasks, yours with
+// its own card. The socket stays the boundary, as for every route.
 
 const (
 	// mcpHold is how long a list request waits for a list other than the
@@ -253,7 +254,7 @@ func (s *Server) servedList(w http.ResponseWriter, r *http.Request) (string, mcp
 	list, ok := s.listFor(actor)
 	if !ok {
 		writeProblem(w, r, http.StatusNotFound, problemNoActor,
-			fmt.Sprintf("the daemon serves attn mcp's tools to you and to chief, not %q", textutil.Clean(actor, maxProductRunes)))
+			fmt.Sprintf("the daemon serves attn mcp's tools to you, to chief and to its agents (task:<id>), not %q", textutil.Clean(actor, maxProductRunes)))
 	}
 	return actor, list, ok
 }
@@ -305,7 +306,7 @@ func (s *Server) knownTool(name string) bool {
 	if err != nil {
 		return false
 	}
-	for _, actor := range []string{"", chiefActor} {
+	for _, actor := range []string{"", chiefActor, model.TaskActor + "any"} {
 		if l, ok := cat.List(actor); ok && l.Has(name) {
 			return true
 		}

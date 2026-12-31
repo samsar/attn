@@ -29,7 +29,7 @@ func (s *State) Gone(host string, now time.Time) (int, error) {
 	now = stamp(now)
 	for i, id := range ids {
 		req := model.ActionRequest{Note: whyGone, Process: model.ProcessKeep}
-		if _, err := s.act(store.SourceYou, id, model.ActionDrop, req, "gone:"+host+":"+id, now, nil); err != nil {
+		if _, err := s.act(id, model.ActionDrop, req, "gone:"+host+":"+id, now, acting{source: store.SourceYou}); err != nil {
 			return i, err
 		}
 	}

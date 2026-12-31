@@ -1,0 +1,18 @@
+ board › token refresh, safely              ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ conversation 2 of 3 · began yesterday 10:00 ·… 
+                                                
+    › /model opus                               
+     ⎿  Set model to opus (claude-opus-5-5)     
+                                                
+    › Make the widget parser tolerate a         
+      trailing comma.                           
+      Keep the old error for two commas:        
+      文字化け 🎉                               
+                                                
+ ▌ ⏺ I'll look at the parser first, then the    
+ ▌   tests that cover the error for two commas  
+ ▌   in a row.                                  
+                                                
+                                                
+  esc  agent ←   /  search          ● following 

@@ -56,8 +56,8 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
-// 1 to 5 switch views on the board, in Agents, Archived, Hosts, the
-// chief's view and its memory; in an agent's view the numbers are its tabs,
+// 1 to 7 switch views on the board, in Archived and in every view beside the
+// board; in an agent's view the numbers are its tabs,
 // and nowhere does a view's key act in the keys. In Hosts, Enter and d go
 // one level in; in Agents a row takes the board's keys, with search, paging
 // and q back, and its capitals and 0 sort it, nowhere else.
@@ -71,8 +71,8 @@ func TestViewKeys(t *testing.T) {
 		}
 		return ""
 	}
-	views := map[string]string{"1": ViewBoard, "2": ViewAgents, "3": ViewHosts, "4": ViewChief, "5": ViewMemory, "6": ViewSearch}
-	for _, v := range []model.KeyView{model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts, model.KeyViewSearch} {
+	views := map[string]string{"1": ViewBoard, "2": ViewAgents, "3": ViewHosts, "4": ViewChief, "5": ViewMemory, "6": ViewSearch, "7": ViewLibrary}
+	for _, v := range []model.KeyView{model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts, model.KeyViewSearch, model.KeyViewLibrary} {
 		for key, want := range views {
 			if got := bound(v, key); got != want {
 				t.Errorf("%s %s: %q, want %q", key, ViewWords(v), got, want)
@@ -86,10 +86,14 @@ func TestViewKeys(t *testing.T) {
 		{model.KeyViewHosts, "enter", HostAgents}, {model.KeyViewHosts, "d", Details}, {model.KeyViewHosts, "N", New}, {model.KeyViewHosts, "A", AddHost},
 		{model.KeyViewHosts, "p", PauseHost}, {model.KeyViewHosts, "u", ResumeHost}, {model.KeyViewHosts, "X", DestroyHost},
 		{model.KeyViewSearch, "enter", OpenConversation}, {model.KeyViewSearch, "/", Search}, {model.KeyViewSearch, "q", Back}, {model.KeyViewSearch, "j", MoveDown},
+		{model.KeyViewLibrary, "enter", OpenItem}, {model.KeyViewLibrary, "e", EditItem}, {model.KeyViewLibrary, "n", NewItem}, {model.KeyViewLibrary, "X", RemoveItem},
+		{model.KeyViewLibrary, "/", Search}, {model.KeyViewLibrary, "q", Back}, {model.KeyViewLibrary, "ctrl+f", PageDown}, {model.KeyViewLibrary, "G", Last},
 		{model.KeyViewAgents, "enter", GoToTab}, {model.KeyViewAgents, "d", Details}, {model.KeyViewAgents, "t", Transcript},
 		{model.KeyViewAgents, "/", Search}, {model.KeyViewAgents, "N", New}, {model.KeyViewAgents, "q", Back},
 		{model.KeyViewAgents, "ctrl+f", PageDown}, {model.KeyViewAgents, "p", model.ActionPark},
 		{model.KeyViewTranscript, "/", Search}, {model.KeyViewTranscript, "n", NextMatch}, {model.KeyViewTranscript, "N", PreviousMatch},
+		{model.KeyViewChief, "enter", OpenChiefItem}, {model.KeyViewChief, "r", AnswerChief}, {model.KeyViewChief, "g", OpenTask}, {model.KeyViewChief, "X", CallOffTask},
+		{model.KeyViewChief, "home", FirstInChief}, {model.KeyViewChief, "G", Last}, {model.KeyViewChief, "d", Details}, {model.KeyViewMemory, "g", First}, {model.KeyViewMemory, "d", ""},
 		{model.KeyViewChief, "n", NewChief}, {model.KeyViewEvents, "n", ""}, {model.KeyViewEvents, "/", ""},
 	} {
 		if got := bound(c.view, c.key); got != c.want {
@@ -165,24 +169,28 @@ func TestResolve(t *testing.T) {
 			errs: []string{"3:3: park_until is gone: wait (Waiting on…), on a time, brings an agent back at it; take this line out"}},
 		{name: "a reply, gone", entries: []Entry{entry(2, "reply", "c"), entry(3, model.ActionWait, "P")},
 			errs: []string{"2:3: reply is gone: go_to_tab (Enter) goes to the agent, to answer it there; take this line out"}},
+		{name: "an errand's agent, gone", entries: []Entry{entry(2, "open_errand_agent", "o"), entry(3, model.ActionWait, "P")},
+			errs: []string{"2:3: open_errand_agent is gone: open_chief_item opens what is selected in the chief's view; take this line out"}},
+		{name: "the key to a task's agent, gone", entries: []Entry{entry(2, "go_to_task", "o"), entry(3, model.ActionWait, "P")},
+			errs: []string{"2:3: go_to_task is gone: open_chief_item (Enter) goes to the task's agent, and open_task opens its page; take this line out"}},
 		{name: "a name given twice", entries: []Entry{entry(2, Archived, "A"), entry(5, Archived, "b")},
 			errs: []string{"5:3: archived is given keys twice: on line 2, and here"}},
-		{name: "keys attn doesn't take", entries: []Entry{entry(2, Details, "alt+d", "x"), entry(3, Archived, "g g")},
+		{name: "keys attn doesn't take", entries: []Entry{entry(2, Details, "alt+d", "Y"), entry(3, Archived, "g g")},
 			errs: []string{`2:10: details: "alt+d" isn't a key attn takes: macOS terminals type a character for Option+x (≈) unless set to send Esc+, so attn takes no alt`,
 				`3:10: archived: "g g" isn't a key attn takes: attn takes one key at a time, never a sequence of them`}},
-		{name: "a reserved key", entries: []Entry{entry(2, Details, "x", "esc"), entry(3, Archived, "ctrl+c")},
+		{name: "a reserved key", entries: []Entry{entry(2, Details, "Y", "esc"), entry(3, Archived, "ctrl+c")},
 			errs: []string{"2:11: details: esc always goes back, so nothing else takes it", "3:10: archived: ctrl+c always quits, so nothing else takes it"}},
 		{name: "the key that answers it", entries: []Entry{entry(2, DestroyHost, "X", "y")},
 			errs: []string{"2:11: destroy_host: y says yes to what it asks, so it can't ask it too"}},
 		{name: "a key given twice", entries: []Entry{entry(2, MoveDown, "Y", "Y")}, errs: []string{"2:11: move_down: Y is given twice"}},
-		{name: "a key bound twice in a view", entries: []Entry{entry(2, model.ActionPark, "z"), entry(4, model.ActionDrop, "z")},
-			errs: []string{"4:10: z is both Park and Drop on the board, in Agents, in Archived and in an agent's view"}},
+		{name: "a key bound twice in a view", entries: []Entry{entry(2, model.ActionPark, "Z"), entry(4, model.ActionDrop, "Z")},
+			errs: []string{"4:10: Z is both Park and Drop on the board, in Agents, in Archived and in an agent's view"}},
 		{name: "a key a default has", entries: []Entry{entry(3, Archived, "d")},
 			errs: []string{"3:10: d is both Details and Archived on the board"}},
 		{name: "a default's key taken elsewhere", entries: []Entry{entry(2, Rebind, "j")},
 			errs: []string{"2:10: j is both Move down and Rebind in the keys"}},
 		{name: "a page's key taken where a page moves", entries: []Entry{entry(2, Details, "ctrl+b")},
-			errs: []string{"2:10: ctrl+b is both Page up and Details in Agents, in Archived and in Hosts"}},
+			errs: []string{"2:10: ctrl+b is both Page up and Details in Agents, in Archived, in the chief's view and in Hosts"}},
 		{name: "a view's number taken where it switches", entries: []Entry{entry(2, model.ActionPark, "3")},
 			errs: []string{"2:10: 3 is both Hosts and Park on the board, in Agents and in Archived", "2:10: 3 is both Conversations tab and Park in an agent's view"}},
 		{name: "every problem, in order", entries: []Entry{entry(4, "nope", "x"), entry(2, Archived, "alt+a")},
@@ -262,7 +270,8 @@ func TestRebinding(t *testing.T) {
 		{name: "its own", binding: Archived, key: "a", err: "a is already Archived's key"},
 		{name: "reserved", binding: Archived, key: "esc", err: "esc always goes back, so nothing else takes it"},
 		{name: "the key that answers it", binding: DestroyHost, key: "y", err: "y says yes to what it asks, so it can't ask it too"},
-		{name: "two others'", binding: Details, key: "q", err: "q is already Back in Agents, in Archived and in Hosts and Quit on the board: pick another key"},
+		{name: "the key that answers it, of a task", binding: CallOffTask, key: "y", err: "y says yes to what it asks, so it can't ask it too"},
+		{name: "two others'", binding: Details, key: "q", err: "q is already Back in Agents, in Archived, in the chief's view and in Hosts and Quit on the board: pick another key"},
 		{name: "a swap that binds another twice", binding: Search, key: "d",
 			bindings: With(d, map[string][]string{Details: {"d"}, Search: {"a"}}, nil),
 			err:      "that would leave a bound to both Details and Archived on the board"},
@@ -320,8 +329,8 @@ func TestResetting(t *testing.T) {
 			reset: []string{model.ActionPark, Shell}, key: "p"},
 		{name: "the other way", binding: Shell, set: map[string][]string{model.ActionPark: {"s"}, Shell: {"p"}},
 			reset: []string{Shell, model.ActionPark}, key: "s"},
-		{name: "a default of several", binding: First, set: map[string][]string{First: {"x"}, Last: {"g", "home"}},
-			reset: []string{First, Last}, key: "g"},
+		{name: "a default of several", binding: MoveLeft, set: map[string][]string{MoveLeft: {"x"}, MoveRight: {"h", "left"}},
+			reset: []string{MoveLeft, MoveRight}, key: "h"},
 		{name: "the other's default taken in turn", binding: model.ActionPark,
 			set: map[string][]string{model.ActionPark: {"d"}, Details: {"a"}, Archived: {"p"}},
 			err: "default would leave p bound to both Archived and Park on the board: rebind the other first"},
@@ -405,6 +414,7 @@ func TestConflictsAcrossViews(t *testing.T) {
 		"x is Next agent, Decline the chief's proposal and Drop on an agent's Overview",
 		"x is Search, Next agent and Drop on a transcript",
 		"x is both Next agent and Drop on an agent's Conversations, on an agent's Events and on an agent's Background",
+		"x is both Details and Decline the chief's proposal in the chief's view",
 		"x is both Search and Forget the note in the chief's memory"}
 	if !slices.Equal(said, want) {
 		t.Errorf("conflicts %q, want %q", said, want)

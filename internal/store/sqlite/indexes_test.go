@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/memory"
-	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/store"
 	"github.com/samsar/attn/migrations"
 )
@@ -69,12 +68,6 @@ func TestIndexesAndPragmas(t *testing.T) {
 			want:  "runs_args_ended",
 		},
 		{
-			name:  "card_fields_field",
-			query: `SELECT agent_id, value, author, at, version FROM card_fields WHERE field = ?`,
-			args:  []any{model.FieldHealth},
-			want:  "card_fields_field",
-		},
-		{
 			name:  "card_versions_at",
 			query: `DELETE FROM card_versions WHERE at < ?`,
 			args:  []any{ms(t0)},
@@ -96,22 +89,6 @@ func TestIndexesAndPragmas(t *testing.T) {
 			name:  "memory_notes_scope_forgotten",
 			query: `SELECT scope, COUNT(*), COUNT(forgotten_at) FROM memory_notes GROUP BY scope ORDER BY scope`,
 			want:  "memory_notes_scope_forgotten",
-		},
-		{
-			name:  "memory_notes_handoff",
-			query: `SELECT substr(ref, 1, instr(ref, '#') - 1), COUNT(*) FROM memory_notes WHERE source = 'handoff' AND instr(ref, '#') > 1 GROUP BY 1`,
-			want:  "memory_notes_handoff",
-		},
-		{
-			name:  "memory_nodes_due_order",
-			query: `SELECT scope, level, idx, gen, due_at, refused FROM memory_nodes WHERE stale = 1 ORDER BY level, due_at, scope, idx LIMIT ?`,
-			args:  []any{16},
-			want:  "memory_nodes_due_order",
-		},
-		{
-			name:  "memory_nodes_made",
-			query: `SELECT MAX(made_at) FROM memory_nodes WHERE model <> ''`,
-			want:  "memory_nodes_made",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

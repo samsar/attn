@@ -30,6 +30,8 @@ const (
 // board, Esc back out. Its id is empty on the board.
 type agentView struct {
 	id string
+	// column is the board's column it was in as it opened, or -1.
+	column int
 	// gen identifies this opening: replies to an earlier opening of the same
 	// agent are dropped, so reads don't pile up as you step away and back.
 	gen int
@@ -68,6 +70,9 @@ type agentView struct {
 	factsDue   bool
 	// scroll is the Overview's first visible line.
 	scroll int
+	// desk: it is what the desk's page read of the chief's desk (deskview.go), which
+	// ~ opens and which has no tabs.
+	desk bool
 	// tab is the tab shown; the other tabs' views load when first shown.
 	// drill is a conversation or piece of work opened one level further in.
 	tab           agentTab
@@ -216,7 +221,11 @@ func (m Model) openAgent(a model.Agent, tab agentTab) (Model, tea.Cmd) {
 // subagent it is in, one level into Conversations.
 func (m Model) openAgentAt(a model.Agent, tab agentTab, said *model.SaidLine, found string) (Model, tea.Cmd) {
 	gaveWay := m.flushMark()
-	m.open = agentView{id: a.ID, gen: m.open.gen + 1, tab: tab, transcript: m.newTranscript(a.ID, ""), mark: &a}
+	column, _, onBoard := m.find(a.ID)
+	if !onBoard {
+		column = -1
+	}
+	m.open = agentView{id: a.ID, column: column, gen: m.open.gen + 1, tab: tab, transcript: m.newTranscript(a.ID, ""), mark: &a}
 	m.proposals.moved = ""
 	var list tea.Cmd
 	switch {
@@ -356,7 +365,6 @@ func cleanCard(c model.Card) model.Card {
 		links[i] = model.Link{URL: clean(l.URL), Label: clean(l.Label)}
 	}
 	c.Decisions.Value, c.Links.Value = decisions, links
-	c.Health.Value = model.HealthLine{Verdict: model.Verdict(clean(string(c.Health.Value.Verdict))), Why: clean(c.Health.Value.Why)}
 	return c
 }
 
@@ -421,9 +429,12 @@ func (m Model) onProcessDue(msg processDueMsg) (Model, tea.Cmd) {
 }
 
 // closeAgent returns to the view it was opened from, selects the agent
-// there, and marks it read if not yet done.
+// there, and marks it read if not yet done. The narrow board shows the column the
+// agent was in as it opened, where it has moved to another since (stay).
 func (m *Model) closeAgent() tea.Cmd {
-	id, mark := m.open.id, m.flushMark()
+	id, column, mark := m.open.id, m.open.column, m.flushMark()
+	a, _ := m.openAgentNow()
+	title := a.Title
 	m.open = agentView{gen: m.open.gen}
 	if _, s, ok := m.agentList(); ok {
 		s.key = id
@@ -433,8 +444,15 @@ func (m *Model) closeAgent() tea.Cmd {
 		m.followArchived()
 		return mark
 	}
-	m.selID = id
+	was := model.Agent{ID: id, Title: title}
+	if now, _, ok := m.find(id); ok && m.narrow() && column >= 0 && now != column {
+		m.col, m.selID = column, ""
+	} else {
+		m.selID = id
+	}
 	m.follow()
+	m.left = nil // of one selected before it
+	m.leaves(was)
 	return mark
 }
 
@@ -450,12 +468,17 @@ func (m *Model) onAgent(msg agentMsg) tea.Cmd {
 	}
 	d := msg.detail
 	d.Agent, d.HostName = cleanAgent(d.Agent), clean(d.HostName)
+	first := !m.open.have
 	m.open.detail, m.open.have, m.open.err = d, true, ""
+	var tasks tea.Cmd
+	if _, known := m.requestOf(d.Agent.Task); first && d.Agent.Task != "" && !known {
+		tasks = m.requestFetch() // what you asked for, which the Overview says
+	}
 	if !live(d.Agent) || m.open.polling {
-		return nil
+		return tasks
 	}
 	m.open.polling = true
-	return m.processCmd()
+	return tea.Batch(tasks, m.processCmd())
 }
 
 // onProcess takes in a process-use read and schedules the next. Once the
@@ -506,7 +529,8 @@ func (m Model) openAgentNow() (model.Agent, bool) {
 }
 
 // current is the agent keys act on: the open one, or the one selected in a
-// table of agents, in Archived or on the board.
+// table of agents, in Archived or on the board, or the one that has the task
+// selected in the chief's view.
 func (m Model) current() (model.Agent, bool) {
 	if t, s, ok := m.agentList(); ok && m.open.id == "" {
 		return t.selected(*s)
@@ -514,7 +538,9 @@ func (m Model) current() (model.Agent, bool) {
 	switch {
 	case m.open.id != "":
 		return m.openAgentNow()
-	case m.chiefOpen, m.hostView.open, m.said.open:
+	case m.chiefOpen:
+		return m.taskAgent()
+	case m.hostView.open, m.said.open, m.library.open:
 		return model.Agent{}, false
 	case m.archived.open:
 		return m.archivedSelected()

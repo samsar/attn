@@ -31,10 +31,11 @@ func (f *fakeMemory) MemoryWake(_ context.Context, project string, _ int) (model
 	defer f.mu.Unlock()
 	f.wakes = append(f.wakes, project)
 	return model.MemoryWake{
-		Lines: []model.MemoryLine{
-			{Scope: "you", Kind: "summary", Level: 1, Idx: 0, Line: "you 1:0 · 2026-10-01 to 2026-10-02 · decided \x1b[31mmerges"},
-			{Scope: "you", Kind: "note", Level: 0, Idx: 2, Line: "you #2 · 2026-10-03 · chief · prefers squash merges"},
+		Notes: []model.MemoryNote{
+			{Scope: "you", Pos: 2, At: now, Source: "chief", Text: "prefers \x1b[31msquash merges"},
+			{Scope: "project:/Users/test/projects/attn", Pos: 4, At: now, Source: "you", Text: "its CI is slow"},
 		},
+		Older:    12,
 		Projects: []model.MemoryScope{{Scope: "project:/Users/test/projects/attn", Notes: 4}},
 	}, nil
 }
@@ -45,11 +46,6 @@ func (f *fakeMemory) MemoryNotes(_ context.Context, q model.NotesQuery) (model.M
 	f.queries = append(f.queries, q)
 	return model.MemoryNotes{Notes: []model.MemoryNote{{Scope: "project:/Users/test/projects/attn", Pos: 3, At: now.Add(-time.Hour), Source: "handoff",
 		Text: "its CI needs docker"}}, Before: "41"}, nil
-}
-
-func (*fakeMemory) MemoryZoom(context.Context, string, int, int) (model.MemoryZoom, error) {
-	return model.MemoryZoom{Children: []model.MemoryLine{{Scope: "you", Kind: "note", Line: "you #0 · 2026-10-01 · you · decided"}, {Scope: "you",
-		Kind: "note", Idx: 1, Line: "you #1 · 2026-10-02 · chief · merges"}}}, nil
 }
 
 func (f *fakeMemory) AddNote(_ context.Context, req model.NoteRequest) (model.NoteAnswer, error) {
@@ -69,7 +65,7 @@ func (f *fakeMemory) Forget(_ context.Context, req model.ForgetRequest) (model.F
 	return model.Forgotten{Notes: 1, Unreached: "a forget doesn't reach attn's backups"}, nil
 }
 
-// The chief's attn mcp lists the reads and its memory's five tools, those
+// The chief's attn mcp lists the reads and its memory's four tools, those
 // as golden; a forget is destructive, a note not read-only; every other
 // attn mcp keeps its reads.
 func TestChiefToolList(t *testing.T) {
@@ -86,7 +82,7 @@ func TestChiefToolList(t *testing.T) {
 			mem = append(mem, tool)
 		}
 	}
-	if len(names) != len(yourTools)+5 {
+	if len(names) != len(yourTools)+4 {
 		t.Errorf("%d tools: %q", len(names), names)
 	}
 	for _, tool := range mem {
@@ -118,16 +114,17 @@ func TestChiefToolList(t *testing.T) {
 func TestMemoryTools(t *testing.T) {
 	m := &fakeMemory{}
 	cs := connectWith(t, fixture(), "", Options{Memory: m})
-	if got := textOfResult(t, call(t, cs, "memory_wake", map[string]any{"project": "/Users/test/projects/attn"})); !strings.Contains(got, "you #2") ||
-		strings.Contains(got, "\x1b") || !strings.Contains(got, "project /Users/test/projects/attn: 4 notes") {
-		t.Errorf("memory_wake:\n%s", got)
+	day := now.Format(time.DateOnly)
+	if got, want := textOfResult(t, call(t, cs, "memory_wake", map[string]any{"project": "/Users/test/projects/attn"})),
+		"you #2 · "+day+" · chief · prefers squash merges\n"+
+			"/Users/test/projects/attn #4 · "+day+" · you · its CI is slow\n"+
+			"12 older: memory_recall finds them by their words\n"+
+			"project /Users/test/projects/attn: 4 notes\n"; got != want {
+		t.Errorf("memory_wake:\n%s\nwant:\n%s", got, want)
 	}
 	got := textOfResult(t, call(t, cs, "memory_recall", map[string]any{"words": "docker ci", "scope": "/Users/test/projects/attn"}))
 	if !strings.Contains(got, "/Users/test/projects/attn #3") || !strings.Contains(got, "before=41") {
 		t.Errorf("memory_recall:\n%s", got)
-	}
-	if got := textOfResult(t, call(t, cs, "memory_zoom", map[string]any{"scope": "you", "level": 1, "idx": 0})); !strings.Contains(got, "you #1") {
-		t.Errorf("memory_zoom:\n%s", got)
 	}
 	if got := textOfResult(t, call(t, cs, "memory_note", map[string]any{"text": "remember the canary"})); got != "Kept, as you #7.\n" {
 		t.Errorf("memory_note: %q", got)

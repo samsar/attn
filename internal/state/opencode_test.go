@@ -289,38 +289,6 @@ func TestAnOpenCodeSessionShownAgain(t *testing.T) {
 	}
 }
 
-// An errand reads the agents of every harness whose transcripts the node reads,
-// OpenCode's beside Claude's, and none of a harness whose it doesn't, since an
-// errand's packet and the tripwires read the agent's transcript.
-func TestErrandAgentsByCapability(t *testing.T) {
-	f := openCodeFixture(t)
-	runs := []node.Run{
-		run("a", model.ActivityNeedsYou, model.BecauseTurnDone),
-		openCodeRun("ses_a", model.ActivityNeedsYou, model.BecauseTurnDone),
-		openCodeRun("ses_b", model.ActivityRunning, ""),
-		ofPi(run("p", model.ActivityNeedsYou, model.BecauseTurnDone)),
-	}
-	health := openCodeObserved
-	health.Harnesses = append(slices.Clone(health.Harnesses), node.HarnessHealth{Harness: pi, LastAttempt: t0, LastSuccess: t0})
-	f.Apply(node.Snapshot{Runs: runs, Health: health}, t0)
-	f.Apply(node.Snapshot{Runs: runs, Health: health}, t0.Add(time.Second))
-	for _, key := range []string{"opencode:ses_a", "opencode:ses_b", "p"} {
-		if rec, err := f.rec.Agent(t.Context(), AgentID("local", key)); err != nil || !rec.Begun {
-			t.Fatalf("the fixture: %s's conversation hasn't begun: %+v, %v", key, rec, err)
-		}
-	}
-	got := f.ErrandAgents()
-	ids := make([]string, 0, len(got))
-	for _, a := range got {
-		ids = append(ids, a.Agent.ID)
-	}
-	want := []string{AgentID("local", "a"), AgentID("local", "opencode:ses_a"), AgentID("local", "opencode:ses_b")}
-	slices.Sort(want)
-	if !slices.Equal(ids, want) {
-		t.Errorf("errand agents %v, want %v: Claude's and OpenCode's, not pi's", ids, want)
-	}
-}
-
 // Each OpenCode agent carries its session's tab in the TUI that shows it, as
 // its run says, and follows it as tabs close: one left alone in its TUI carries
 // none, nor one whose run ended. Agents compare it as a value, so the same tabs

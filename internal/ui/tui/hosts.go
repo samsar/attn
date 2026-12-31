@@ -511,23 +511,46 @@ func (m Model) hostsTable() table[hostRow] {
 	}
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	t.title, t.zen = viewHosts, m.zen()
+	t.title, t.zen, t.slim = viewHosts, m.zen(), m.narrow()
 	t.cols = []column[hostRow]{
-		{header: "NAME", width: fitUpTo(maxHostWidth), zen: true, name: true, cell: func(r hostRow) string { return text.Render(r.Name) }},
-		{header: "STATE", width: fitUpTo(0), zen: true, lit: true, cell: m.rowState},
+		{header: "NAME", width: fitUpTo(maxHostWidth), zen: true, name: true, slim: slimText, cell: func(r hostRow) string { return text.Render(r.Name) }},
+		{header: "STATE", width: fitUpTo(0), zen: true, lit: true, slim: slimLead, brief: m.hostDot, cell: m.rowState},
 		{header: "AGENTS", width: fitUpTo(0), zen: true, cell: func(r hostRow) string {
 			if r.unheld != nil {
 				return subtle.Render(fitRight("–", totals))
 			}
+			if t.slim {
+				return m.countsCell(counts[r.key()], 1) // in no column
+			}
 			return m.countsCell(counts[r.key()], totals)
+		}, slim: slimEnd, brief: func(r hostRow) string {
+			if r.notHeld() != "" || !answers(r.Host) {
+				return m.rowState(r)
+			}
+			return m.countsOf(counts[r.key()])
 		}},
 		{header: "SYSTEM", width: fitUpTo(0), drop: 2, cell: func(r hostRow) string { return subtle.Render(systemOf(r.Host)) }},
 		{header: "LOCATION", width: fitUpTo(maxLocationWidth), drop: 1, cell: func(r hostRow) string { return subtle.Render(rowLocation(r)) }},
-		{header: "STATUS", width: flexFrom(minStatusWidth), zen: true, lit: true, cell: m.rowStatus},
+		{header: "STATUS", width: flexFrom(minStatusWidth), zen: true, lit: true, most: 3, cell: m.rowStatus},
 	}
 	t.dim = func(r hostRow) bool { return r.notHeld() != "" || !answers(r.Host) }
 	t.foot = m.hostsFoot()
 	return t
+}
+
+// hostDot is r's state as a dot in its color, filled where it answers, and in its
+// first problem's color where it has one.
+func (m Model) hostDot(r hostRow) string {
+	switch {
+	case r.notHeld() != "" || !answers(r.Host):
+		state := m.rowState(r)
+		return strings.Replace(state, ansi.Strip(state), "○", 1)
+	default:
+		if problems := m.hostProblems(r.Host); len(problems) > 0 {
+			return m.troubleStyle(problems[0].trouble).Render("●")
+		}
+		return fg(m.pal.running).Render("●")
+	}
 }
 
 // hostsFoot is what goes under the hosts: why they couldn't be read, or,

@@ -1,0 +1,44 @@
+ chief › desk                ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ not running: its conversation is kept, and the 
+ desk resumes it                                
+                                                
+ you                                     1h ago 
+ ▌ what did the agents finish today, and what   
+ ▌ is waiting on me?                            
+                                                
+ the chief                               1h ago 
+ ▌ Two things wait on you:                      
+ ▌                                              
+ ▌ • find the importer's leak: which release    
+ ▌   the fix goes in. The fix is ready and its  
+ ▌   tests pass.                                
+ ▌ • rotate the deploy keys: it asks to run gh  
+ ▌   secret set DEPLOY_KEY.                     
+ ▌                                              
+ ▌ Finished today: the linter upgrade, merged   
+ ▌ as #412. The flaky import test is in its     
+ ▌ second review.                               
+ ▌                                              
+ ▌ Should the leak fix go out in this release,  
+ ▌ or wait for the next one?                    
+                                                
+ the desk                                       
+ ▌ Your conversation with the chief. It goes on 
+ ▌ until you begin a new one.                   
+                                                
+ new desk                                       
+ ▌ n begins one with an empty context. It keeps 
+ ▌ your 8 open tasks and 37 notes.              
+ ▌ Talk that became no task and no note stays   
+ ▌ in this one.                                 
+                                                
+ earlier                                        
+ ▌ Aug 29 – Sep 13  “which of the two cache d…” 
+ ▌ Aug 29 11:00     “summarize what the agent…” 
+ ▌ Aug 2 – Aug 3    you asked nothing there     
+                                                
+ ╭─ Runtime ──────────────────────────────────╮ 
+ │ model     opus-5-5                         │ 
+ ▼ 10 more lines                                
+  ~  start the desk   esc  chief ←              

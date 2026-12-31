@@ -337,7 +337,7 @@ func TestMigrateToCards(t *testing.T) {
 		yours(model.FieldDoneWhen, "CI green", 1), yours(model.FieldStands, "tests pass", 2))
 	a.Title = "a newer title of Claude's"
 	putAgent(t, db, a) // its card as read before: empty
-	a.Card = store.Card{Title: "fix the race", Goal: "refresh tokens safely", DoneWhen: "CI green", Version: 2}
+	a.Card = store.Card{Title: "fix the race", TitleBy: model.AuthorYou, Goal: "refresh tokens safely", DoneWhen: "CI green", Version: 2}
 	if got, err := db.Agent(t.Context(), a.ID); err != nil || got != a {
 		t.Errorf("with a card: %+v, %v; want %+v", got, err, a)
 	}
@@ -353,7 +353,6 @@ func TestMigrateToCards(t *testing.T) {
 // Version 13's cards become the user's fields at version 1, dated by the
 // last edit in the event log, else the agent's start, with one write per
 // carded agent; the last-seen time comes from the last seen event.
-// Migrating down keeps the cards table.
 func TestMigrateToCardVersions(t *testing.T) {
 	d := openTest(t, upTo(t, 13))
 	ctx := t.Context()
@@ -404,7 +403,7 @@ func TestMigrateToCardVersions(t *testing.T) {
 		seen   int64
 		seenAt time.Time
 	}{
-		"a-000000000001": {store.Card{Title: "mine", Goal: "ship it", Version: 1}, 1, fromMS(400)},
+		"a-000000000001": {store.Card{Title: "mine", TitleBy: model.AuthorYou, Goal: "ship it", Version: 1}, 1, fromMS(400)},
 		"a-000000000002": {store.Card{DoneWhen: "CI green", Version: 1}, 1, time.Time{}},
 		"a-000000000003": {store.Card{}, 0, fromMS(500)},
 	} {
@@ -416,20 +415,6 @@ func TestMigrateToCardVersions(t *testing.T) {
 	if v, err := db.CardVersions(ctx, "a-000000000001", 10); err != nil || len(v) != 1 ||
 		v[0].Version != 1 || v[0].By != model.AuthorYou || !v[0].At.Equal(fromMS(200)) || !slices.Equal(v[0].Fields, []string{model.FieldTitle, model.FieldGoal}) {
 		t.Errorf("the first agent's versions: %+v, %v", v, err)
-	}
-
-	// Down again: the cards table holds what was written.
-	p, err := goose.NewProvider(goose.DialectSQLite3, db.db, migrations.FS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.DownTo(ctx, 13); err != nil {
-		t.Fatal(err)
-	}
-	var title, goal, doneWhen string
-	if err := db.db.QueryRowContext(ctx, `SELECT title, goal, done_when FROM cards WHERE agent_id = 'a-000000000001'`).Scan(&title, &goal, &doneWhen); err != nil ||
-		title != "mine" || goal != "ship it" || doneWhen != "" {
-		t.Errorf("down again: %q %q %q, %v", title, goal, doneWhen, err)
 	}
 }
 
@@ -1301,7 +1286,7 @@ func TestMergeAgent(t *testing.T) {
 	if _, err := db.Agent(ctx, from.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the merged agent: %v", err)
 	}
-	if a, err := db.Agent(ctx, into.ID); err != nil || a.Card != (store.Card{Title: "the job", Version: 1}) {
+	if a, err := db.Agent(ctx, into.ID); err != nil || a.Card != (store.Card{Title: "the job", TitleBy: model.AuthorYou, Version: 1}) {
 		t.Errorf("the card after the merge: %+v (%v); want the merged agent's", a.Card, err)
 	}
 	if v, err := db.CardVersions(ctx, into.ID, 10); err != nil || len(v) != 1 || v[0].AgentID != into.ID {

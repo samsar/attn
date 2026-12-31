@@ -375,6 +375,28 @@ func TestMissingDays(t *testing.T) {
 	}
 }
 
+// A day rolled up beside numbers no answer reads, as an earlier attn kept, is
+// read as any other: its agents' other numbers, and no row for an agent with
+// none.
+func TestADayRolledUpWithOtherNumbers(t *testing.T) {
+	f := newFixture(t)
+	const day = "2026-10-05"
+	if err := f.db.RollUp(t.Context(), day, []store.AgentDay{
+		{Day: day, AgentID: "a-api", Metric: MetricRunningS, Value: hour},
+		{Day: day, AgentID: "a-api", Metric: "errands", Value: 3},
+		{Day: day, AgentID: "a-web", Metric: "errand_cost_micro_usd", Value: 12500},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.Time(t.Context(), q(day, day, "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.MissingDays) != 0 || len(got.Rows) != 1 || got.Rows[0].Agent != "a-api" || got.Rows[0].RunningS != hour {
+		t.Errorf("the day: %+v, missing %v; want a-api's hour alone", got.Rows, got.MissingDays)
+	}
+}
+
 // daysBefore is the n local dates before d's, the oldest first.
 func daysBefore(d time.Time, n int) []string {
 	out := make([]string, n)
@@ -449,28 +471,16 @@ func TestTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chief.Desk) != 1 || chief.Desk[0] != (model.DeskDay{Day: "2026-10-06", Responses: 99, Output: 999}) || len(chief.Rows) != 0 || chief.Proposals == nil {
-		t.Errorf("the chief: rows %+v, desk %+v", chief.Rows, chief.Desk)
+	if len(chief.Desk) != 1 || chief.Desk[0] != (model.DeskDay{Day: "2026-10-06", Responses: 99, Output: 999}) || chief.Proposals == nil {
+		t.Errorf("the chief: desk %+v, proposals %+v", chief.Desk, chief.Proposals)
 	}
 }
 
-// stats_chief: each day's errands, by how each ended and why it ran, with
-// their tokens and cost.
+// stats_chief: the chief's proposals made in the range, by kind and how each
+// was answered. It counts nothing by agent or project.
 func TestChief(t *testing.T) {
 	f := newFixture(t, dayEvents()...)
 	err := f.db.Write(t.Context(), func(tx store.Tx) error {
-		for _, e := range []model.Errand{
-			{ID: "e-1", Agent: "a-api", Why: model.ErrandAfterTurn, State: model.ErrandDone, TokensIn: 900, TokensOut: 80, CostUSD: 0.25,
-				Wrote: []string{model.FieldStands, model.FieldNextStep}, StartedAt: at(1, 10, 0)},
-			{ID: "e-2", Agent: "a-web", Why: model.ErrandOpened, State: model.ErrandStale, CostUSD: 0.5, Yours: []string{model.FieldGoal},
-				StartedAt: at(1, 11, 0)},
-			{ID: "e-3", Agent: "a-api", Why: model.ErrandTripwire, Tripwire: model.TripRepeatedFailure, State: model.ErrandFailed,
-				StartedAt: at(2, 10, 0)},
-		} {
-			if err := tx.PutErrand(e); err != nil {
-				return err
-			}
-		}
 		// Proposals: two of a field's, one of them answered, and a status
 		// one; one made before the range is left out.
 		for i, p := range []struct {
@@ -501,19 +511,18 @@ func TestChief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []model.ErrandRow{
-		{Day: "2026-10-06", Errands: 2, Done: 1, Stale: 1, ForTurn: 1, ForOpened: 1, TokensIn: 900, TokensOut: 80, CostUSD: 0.75, FieldsWritten: 2, FieldsYours: 1},
-		{Day: "2026-10-07", Errands: 1, Failed: 1, ForTripwire: 1},
-	}
-	if fmt.Sprint(got.Rows) != fmt.Sprint(want) {
-		t.Errorf("errands %+v\nwant %+v", got.Rows, want)
-	}
 	proposals := []model.ProposalRow{
 		{Kind: model.ProposalField, Made: 2, Accepted: 1, Open: 1},
 		{Kind: model.ProposalStatus, Made: 1, Declined: 1},
 	}
 	if fmt.Sprint(got.Proposals) != fmt.Sprint(proposals) {
 		t.Errorf("proposals %+v\nwant %+v", got.Proposals, proposals)
+	}
+	for _, q := range []model.StatsQuery{q("2026-10-05", "2026-10-08", "agent"), {From: "2026-10-05", Project: "/Users/test/projects/api"}, {From: "2026-10-05", Agent: "a-api"}} {
+		var bad *BadQuery
+		if _, err := f.s.Chief(t.Context(), q); !errors.As(err, &bad) {
+			t.Errorf("%+v: %v, want it refused", q, err)
+		}
 	}
 }
 
@@ -791,7 +800,7 @@ func TestMetrics(t *testing.T) {
 		}
 		seen[n] = true
 	}
-	for _, n := range []string{MetricRunningS, "needs_turn_done_s", "needs_exited", MetricErrandFieldsYours} {
+	for _, n := range []string{MetricRunningS, "needs_turn_done_s", "needs_exited", MetricLeftEnded} {
 		if !seen[n] {
 			t.Errorf("%s isn't listed", n)
 		}

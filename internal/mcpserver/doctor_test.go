@@ -50,8 +50,8 @@ func diagnosisFixture() model.Diagnosis {
 		{Verdict: model.VerdictPass, Topic: "attn", Text: testHome + "/.local/bin/attn on your PATH is this attn"},
 		{Verdict: model.VerdictPass, Topic: "hooks", Text: "installed in " + testHome + "/.claude/settings.json (11 events)"},
 		{Verdict: model.VerdictPass, Topic: "signin", Text: "signed in (claude.ai)"},
-		{Verdict: model.VerdictPass, Topic: "chief", Text: "running on claude; a shift change (rotate: daily) once you're away 6 hours"},
-		{Verdict: model.VerdictWarn, Topic: "errands", Text: "off: config.yaml leaves the chief's errands off (the default); set chief: {errands: on} to turn them on"},
+		{Verdict: model.VerdictPass, Topic: "chief", Text: "running on claude"},
+		{Verdict: model.VerdictWarn, Topic: "config", Text: "chief: rotate: in config.yaml does nothing: it can go"},
 		{Verdict: model.VerdictWarn, Topic: "hosts", Text: "vm offline since 11:40:00: ssh couldn't reach dev@vm.example.com: ssh: connect to host vm.example.com port 22: Connection refused; " +
 			"lab offline since 11:50:00: ssh can't log in to lab-alias by itself (sam@10.1.2.3: Permission denied (publickey).): add your key to your agent (ssh-add), or run ssh lab-al…; " +
 			"attn doctor --host <name> says more of each"},

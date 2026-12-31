@@ -238,11 +238,14 @@ func (m Model) paletteAgent() (a model.Agent, ok, gone bool) {
 }
 
 // leftWhy is why the palette agent's rows don't apply once the selection
-// moved off it: it left the board or Archived, or is no longer selected.
+// moved off it: it left the board, Archived or the chief's tasks, or is no longer selected.
 func (m Model) leftWhy() string {
 	view, where := m.boardOrder(), "the board"
-	if m.archived.open {
+	switch {
+	case m.archived.open:
 		view, where = m.archived.list.Agents, "Archived"
+	case m.chiefOpen:
+		view, where = m.taskAgents(), "the chief's tasks"
 	}
 	if slices.ContainsFunc(view, func(a model.Agent) bool { return a.ID == m.command.target.ID }) {
 		return "it is no longer selected"
@@ -469,6 +472,8 @@ func (m Model) paletteItems() []paletteItem {
 	items = append(append(append(items, m.logInItems()...), m.replaceKeyItems()...), m.signInItems()...)
 	items = append(items, m.hostVerbItems()...)
 	items = append(items, m.addHostItem())
+	items = append(items, m.libraryItems()...)
+	items = append(items, m.chiefItems()...)
 	items = append(items, newItem(kindAction, keys.Chief, "Chief of staff", keys.Chief, actionSynonyms[keys.Chief]), m.newChiefItem())
 	items = append(items, m.zenItem(), setupItem(), newsItem(), starItem())
 	items = append(items, m.sortItems()...)
@@ -500,6 +505,12 @@ var (
 		keys.ResumeHost:    {"host", "machine", "vm", "start", "wake", "unpause"},
 		keys.DestroyHost:   {"host", "machine", "vm", "delete", "remove", "kill"},
 		keys.Chief:         {"chief", "staff", "desk", "assistant", "brief", "ask"},
+		keys.CallOffTask:   {"cancel", "drop", "remove", "stop", "task"},
+		keys.OpenTask:      {"details", "brief", "outcome", "why"},
+		keys.AnswerChief:   {"reply", "decide", "choose", "say", "tell"},
+		keys.NewItem:       {"add", "create", "write", "rule", "workflow", "note"},
+		keys.EditItem:      {"open", "write", "change", "editor", "file"},
+		keys.RemoveItem:    {"delete", "drop", "discard"},
 		keys.Zen:           {"zen", "view", "full", "minimal", "details", "keys", "more", "less"},
 		model.ActionPark:   {"pause", "snooze", "hold", "later", "shelve"},
 		model.ActionWait:   {"blocked", "ci", "review", "quota", "agent", "snooze", "later", "remind", "time"},
@@ -517,6 +528,7 @@ var (
 		memoryRow:    {"notes", "remember", "forget", "recall", "chief's memory"},
 		viewHosts:    {"machines", "nodes", "servers", "remote", "ssh", "linux"},
 		viewSearch:   {"find", "said", "transcripts", "history", "sessions", "grep"},
+		viewLibrary:  {"rules", "workflows", "notes", "playbooks", "prompts", "markdown", "files"},
 	}
 	tabSynonyms = [...][]string{
 		tabOverview:      {"details", "info", "process", "card", "describe"},
@@ -635,15 +647,15 @@ func whileText(a model.Agent) string {
 
 // viewItems is a row for each view reachable from here, except the current
 // one: the board, Agents, Archived, Hosts, the chief view, its memory, Search,
-// the agent's tabs when there is one (a, ok), and the keys (?). A top-level
+// the library, the agent's tabs when there is one (a, ok), and the keys (?). A top-level
 // view's row names its key where it acts, or back where back goes there.
 func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 	inAgent := m.open.id != "" && !m.open.drilled()
 	// fromTop is the top-level view back goes to from here, if any: the one an
-	// agent's view or a conversation was opened from, or, from Archived, the
-	// board.
+	// agent's view, a task's page or a conversation was opened from, or, from
+	// Archived, the board.
 	fromTop, shown := "", m.topViewShown()
-	if m.open.id == "" && (m.archived.open || m.said.reading()) || inAgent && !m.archived.open {
+	if m.open.id == "" && (m.archived.open || m.said.reading() || m.chiefOpen && m.chiefIn != chiefCards) || inAgent && !m.archived.open {
 		fromTop = m.topView()
 	}
 	var items []paletteItem
@@ -671,6 +683,9 @@ func (m Model) viewItems(a model.Agent, ok bool) []paletteItem {
 	}
 	if shown != viewSearch {
 		items = append(items, m.searchItem(m.viewRowKey(keys.ViewSearch, fromTop == viewSearch)))
+	}
+	if shown != viewLibrary {
+		items = append(items, libraryItem(m.viewRowKey(keys.ViewLibrary, fromTop == viewLibrary)))
 	}
 	if ok {
 		for i, t := range tabs {
@@ -1026,6 +1041,15 @@ func (m Model) runPalette() (tea.Model, tea.Cmd) {
 		if it.name == chiefNewRow {
 			return m.askChief(true)
 		}
+		if it.name == deskRow {
+			return m, m.openDesk()
+		}
+		if t, ok := m.taskHere(); ok && it.name == keys.OpenTask {
+			return m.openTask(t)
+		}
+		if it.name == keys.CallOffTask {
+			return m.callOffTask()
+		}
 		if slices.Contains(sorts, it.name) {
 			m.sortAgents(it.name)
 			return m, nil
@@ -1078,6 +1102,8 @@ func (m Model) goTo(name string) (tea.Model, tea.Cmd) {
 		return m.openMemory()
 	case viewSearch:
 		return m.openSearch()
+	case viewLibrary:
+		return m.openLibrary()
 	case viewHosts:
 		return m.openHosts()
 	case viewArchived:

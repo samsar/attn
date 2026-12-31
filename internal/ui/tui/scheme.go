@@ -100,7 +100,8 @@ func (b background) off() string {
 }
 
 // Update handles msg (update, with the ask for a star around it), stops a
-// transcript's search no longer wanted (dropFinding), then, if
+// transcript's search no longer wanted (dropFinding), starts the pause for an
+// agent that left the narrow board's selection (startPause), then, if
 // the board switched from dark or light to auto and owes a query, schedules
 // it.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -112,6 +113,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	n, ok := next.(Model)
 	if !ok {
 		return next, cmd
+	}
+	if pause := n.startPause(); pause != nil {
+		cmd = tea.Batch(cmd, pause)
 	}
 	if n.dropFinding(); !canvas || n.onCanvas() {
 		return n, cmd

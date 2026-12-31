@@ -32,6 +32,48 @@ type fakeTerminals struct {
 	lastKey time.Time
 	asked   []string
 	notes   []string
+	// busy is why the desk isn't at rest, and typed what attn typed there of
+	// itself. empty is what Empty says, and answered when Answered was told.
+	busy     error
+	typed    []string
+	empty    bool
+	answered []time.Time
+}
+
+func (f *fakeTerminals) AtRest(context.Context, string, node.Rest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.busy
+}
+
+func (f *fakeTerminals) SendAtRest(_ context.Context, _, text string, _ node.Rest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.busy != nil {
+		return f.busy
+	}
+	f.typed = append(f.typed, text)
+	return nil
+}
+
+func (f *fakeTerminals) Empty(context.Context, string, time.Time, time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.empty, nil
+}
+
+func (f *fakeTerminals) Answered(_ context.Context, _ string, since time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answered = append(f.answered, since)
+	return nil
+}
+
+// wakes is every line attn typed into the desk.
+func (f *fakeTerminals) wakes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.typed)
 }
 
 func (f *fakeTerminals) LastKey(_ context.Context, run string) (time.Time, error) {

@@ -5,16 +5,16 @@ import (
 	"strings"
 )
 
-// An errand's packet goes to the chief's account, so secrets in agents'
-// text are removed first, each replaced by removed: private keys, tokens
+// What the chief writes, on a card, in a proposal or in memory, may repeat
+// a secret from an agent's text, and stays in attn.db and in its prompts. So
+// secrets are removed first, each replaced by removed: private keys, tokens
 // identified by their issuers' prefixes, authorization values (whatever
 // scheme they name), cookies, the credentials in a URL, API key headers,
 // and the values of secret-named keys as .env lines, JSON, YAML, a query
 // or a flag give them. This is a best effort: a secret written another way
 // can pass.
-// Only the count is recorded (on the errand and its card's event), never
-// the values, and nothing is logged. Tool output, where secrets land most,
-// never enters a packet.
+// Only the count is recorded (on the event of a card's write), never the
+// values, and nothing is logged.
 
 // removed replaces each secret the scrubber takes out.
 const removed = "[removed]"

@@ -115,3 +115,13 @@ func TestLaunchEnv(t *testing.T) {
 		t.Errorf("from a Codex session = %q, want %q", got, want)
 	}
 }
+
+// attn gives it no first message yet, and says so rather than start it
+// without.
+func TestLaunchWithAFirstMessage(t *testing.T) {
+	a := New(Config{Bin: standIn(t)})
+	want := "attn doesn't give " + a.Name() + " a first message yet"
+	if _, err := a.Launch(node.RunSpec{Prompt: "fix the parser"}); !errors.Is(err, node.ErrCantStart) || !strings.Contains(err.Error(), want) {
+		t.Errorf("%v, want %s", err, want)
+	}
+}

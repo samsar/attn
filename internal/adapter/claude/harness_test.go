@@ -35,7 +35,7 @@ func TestHarnessCore(t *testing.T) {
 	if a.ID() != "claude" || a.Name() != "Claude Code" {
 		t.Errorf("ID %q, Name %q", a.ID(), a.Name())
 	}
-	want := []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "desk", "errands", "tokens", "restart", "move", "reply"}
+	want := []string{"hooks", "transcripts", "end", "arguments", "usage", "versions", "desk", "tokens", "restart", "move", "reply"}
 	if got := harness.Capabilities(a); !slices.Equal(got, want) {
 		t.Errorf("capabilities %v, want %v", got, want)
 	}
@@ -62,6 +62,15 @@ func TestLaunch(t *testing.T) {
 			[]string{"/opt/test/claude", "--resume", "s1", "--model", "opus"}, env},
 		{"begun afresh", node.RunSpec{Args: []string{"-c", "--model", "opus"}, Begin: "s1", Env: env},
 			[]string{"/opt/test/claude", "--session-id", "s1", "--model", "opus"}, env},
+		{"begun with a first message", node.RunSpec{Args: []string{"--model", "opus"}, Begin: "s1", Prompt: "--fix the\nparser", Env: env},
+			[]string{"/opt/test/claude", "--session-id", "s1", "--model", "opus", "--", "--fix the\nparser"}, env},
+		{"begun with a first message after options that take all they can",
+			node.RunSpec{Args: []string{"--mcp-config", "/h/t-1.json", "--allowedTools", "mcp__attn-task__card"}, Begin: "s1", Prompt: "fix the parser", Env: env},
+			[]string{"/opt/test/claude", "--session-id", "s1", "--mcp-config", "/h/t-1.json", "--allowedTools", "mcp__attn-task__card", "--", "fix the parser"}, env},
+		{"a new one with a first message", node.RunSpec{Prompt: "fix the parser", Env: env},
+			[]string{"/opt/test/claude", "--", "fix the parser"}, env},
+		{"a resume, which has its first message", node.RunSpec{Args: []string{"--model", "opus"}, Resume: "s1", Prompt: "fix the parser", Env: env},
+			[]string{"/opt/test/claude", "--resume", "s1", "--model", "opus"}, env},
 		{"asked from inside a session", node.RunSpec{Env: nested},
 			[]string{"/opt/test/claude"}, []string{"HOME=/Users/test"}},
 	} {

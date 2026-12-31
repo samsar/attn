@@ -21,4 +21,4 @@
   │   enter  set up    space  tick    v  exact changes         esc  not now  │
   ╰──────────────────────────────────────────────────────────────────────────╯
  ────────────────────────────────────────────────────────────────────────────── 
-  /  search   N  new agent   h/l  ←/→   j/k  ↓/↑              ctrl+z  show less 
+  /  search   N  new agent   h/l  ←/→   j/k  ↓/↑   !  next ◆       z  show less 

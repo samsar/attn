@@ -22,8 +22,11 @@ const howToFind = "ATTN_CODEX_BIN, config.yaml's harnesses: codex: path:, or cod
 // gives it. Codex names its threads itself, so one to begin under an id
 // (RunSpec.Begin) begins under another. It refuses, wrapping node.ErrCantStart,
 // a Codex it can't find (on a host node.ErrNotInstalled), and one that would keep
-// its sessions where attn doesn't look.
+// its sessions where attn doesn't look; and a first message (RunSpec.Prompt).
 func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
+	if err := spec.NoPrompt(a.Name()); err != nil {
+		return harness.Command{}, err
+	}
 	path := a.Path()
 	_, err := os.Stat(path)
 	switch {

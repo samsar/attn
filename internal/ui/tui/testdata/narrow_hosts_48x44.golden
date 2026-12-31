@@ -1,0 +1,44 @@
+ hosts      chief replied    ◆ 5  ● 3  ◌ 2  ‖ 2 
+ ╭─ hosts (8) ────────────────────────────────╮ 
+ │  ● local                ◆ 4  ● 2  ◌ 1  ‖ 2 │ 
+ │▌ ● box                            ◆ 1  ● 1 │ 
+ │  ○ lab                          offline 1h │ 
+ │  ○ gpu                             refused │ 
+ │  ○ edge                          upgrading │ 
+ │  ● fresh                                   │ 
+ │  ● ci                                      │ 
+ │  ● vm                                      │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ box                                        │ 
+ │                                            │ 
+ │ status    a gap in its log                 │ 
+ │ state     connected                        │ 
+ │ agents    2 (◆ 1  ● 1)                     │ 
+ │ system    linux/amd64                      │ 
+ │ location  dev@box.example                  │ 
+ │                                            │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   esc  board ← 

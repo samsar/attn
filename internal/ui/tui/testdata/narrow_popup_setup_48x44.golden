@@ -1,0 +1,44 @@
+ board                                          
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Needs you 0   Running 0   Waiting 0   Parked 0 
+ ━━━━━━━━━━━─────────────────────────────────── 
+                                                
+               nothing needs you                
+                                                
+╭─ Set up attn ────────────────────────────────╮
+│                                              │
+│  Coding agents                               │
+│  › [x] Claude Code  3 sessions open          │
+│    [x] Codex  1 session open                 │
+│     ✓  OpenCode  connected · not signed in   │
+│     !  Antigravity  early support            │
+│        agy has never run here: run agy once  │
+│                                              │
+│  attn                                        │
+│    [x] add its hooks to these                │
+│        knows the moment one needs you        │
+│    [x] start at login                        │
+│        agents come back after a restart      │
+│    [ ] look for new versions daily           │
+│        asks GitHub, sends nothing else       │
+│                                              │
+│  Changes ~/.claude/settings.json,            │
+│  ~/.codex/hooks.json: each is backed up      │
+│  first, and attn uninstall takes it all      │
+│  out.                                        │
+│                                              │
+├──────────────────────────────────────────────┤
+│   enter  set up                esc  not now  │
+╰──────────────────────────────────────────────╯
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+  ←→  column   N  new agent   /  search         

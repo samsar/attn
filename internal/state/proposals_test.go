@@ -180,7 +180,6 @@ func TestProposeRefusals(t *testing.T) {
 		{"an agent attn doesn't know", stands("a-000000000000", "x"), ErrNotFound},
 		{"an agent off the board", stands(AgentID("local", "c"), "x"), ErrInvalid},
 		{"a field the chief writes", model.ProposeRequest{Agent: id, Kind: model.ProposalField, Field: model.FieldNextStep, Value: value("x"), Why: "y"}, ErrNotYours},
-		{"the health line", model.ProposeRequest{Agent: id, Kind: model.ProposalField, Field: model.FieldHealth, Value: value("x"), Why: "y"}, ErrInvalid},
 		{"links", model.ProposeRequest{Agent: id, Kind: model.ProposalField, Field: model.FieldLinks, Value: value("x"), Why: "y"}, ErrInvalid},
 		{"no such field", model.ProposeRequest{Agent: id, Kind: model.ProposalField, Field: "mood", Value: value("x"), Why: "y"}, ErrInvalid},
 		{"a value it holds", stands(id, " tests pass\n"), ErrInvalid},
@@ -330,8 +329,8 @@ func runsOf(keys []string) []node.Run {
 }
 
 // A field proposal expires as that field is written: by you, an edit, a
-// clear, or an earlier proposal's acceptance; an errand writing another field
-// leaves it.
+// clear, or an earlier proposal's acceptance; the chief writing another
+// field leaves it.
 func TestFieldProposalExpires(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -350,11 +349,11 @@ func TestFieldProposalExpires(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f, id := proposeFixture(t)
 			p := f.propose(stands(id, "tests fail"), t0)
-			if _, err := f.WriteErrandCard(id, 1, model.CardPatch{NextStep: new("fix it")}, "e-1", 0, t0.Add(time.Minute)); err != nil {
+			if _, err := f.WriteCard(id, model.AuthorChief, 1, model.CardPatch{NextStep: new("fix it")}, t0.Add(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			if got := f.stored(p.Proposal.ID); got.State != model.ProposalOpen {
-				t.Fatalf("after an errand wrote another field: %s", got.State)
+				t.Fatalf("after the chief wrote another field: %s", got.State)
 			}
 			if err := tt.write(f, id, 2); err != nil {
 				t.Fatal(err)
@@ -574,7 +573,6 @@ func TestAcceptField(t *testing.T) {
 	if c, err := f.Card(id, nil); err != nil || c.Stands.Value != "tests pass" || f.stored(p.Proposal.ID).State != model.ProposalOpen {
 		t.Fatalf("after a failed accept: %q, %v, %s", c.Stands.Value, err, f.stored(p.Proposal.ID).State)
 	}
-	looks := f.Looks()
 	got, err := f.AcceptProposal(p.Proposal.ID, "", t0.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)
@@ -590,9 +588,6 @@ func TestAcceptField(t *testing.T) {
 	if e := f.rec.eventsOf(id, store.EventProposalAccepted); len(e) != 1 || e[0].Source != store.SourceYou ||
 		summary(e[0], model.HarnessClaude) != "you accepted the chief's proposal: a new line on where it stands" {
 		t.Errorf("accepted events %+v", e)
-	}
-	if !f.Looks().At.After(looks.At) {
-		t.Error("accepting wasn't a look of yours")
 	}
 	n := len(f.rec.eventsOf(id))
 	again, err := f.AcceptProposal(p.Proposal.ID, "", t0.Add(3*time.Minute))
@@ -768,7 +763,7 @@ func TestWriteChiefCard(t *testing.T) {
 	if _, err := f.WriteChiefCard(id, 1, model.CardPatch{NextStep: new("x")}, desk, t0.Add(2*time.Minute)); !errors.Is(err, ErrStale) {
 		t.Errorf("at an old version: %v", err)
 	}
-	for _, p := range []model.CardPatch{{Title: new("x")}, {DoneWhen: new("x")}, {Links: &[]model.Link{}}, {Health: &model.HealthLine{}}, {}} {
+	for _, p := range []model.CardPatch{{Title: new("x")}, {DoneWhen: new("x")}, {Links: &[]model.Link{}}, {}} {
 		if _, err := f.WriteChiefCard(id, 2, p, desk, t0.Add(2*time.Minute)); !errors.Is(err, ErrInvalid) {
 			t.Errorf("write_card %+v: %v", p, err)
 		}

@@ -16,6 +16,7 @@ view_hosts (Hosts): 3
 view_chief (Chief's view): 4
 view_memory (Chief's memory): 5
 view_search (Search conversations): 6
+view_library (Library): 7
 search (Search): /
 next_match (Next match): n
 previous_match (Previous match): N
@@ -51,15 +52,23 @@ sort_age (Sort by age): A
 sort_context (Sort by context): C
 sort_off (Attention order): 0
 chief (Chief of staff): ~ K, yours
-open_errand_agent (Open the errand's agent, or resume the desk): enter
+open_chief_item (Open what is selected in the chief's view): enter
+answer_chief (Answer the chief in your own words): r
+open_task (The task's page): g
+call_off_task (Call off the task, or drop its agent): X
+first_in_chief (First in the chief's view): home
 new_chief (New chief desk): n
 forget_note (Forget the note): x
+open_item (Read the library's item): enter
+edit_item (Edit the library's item): e
+new_item (Add to the library): n
+remove_item (Remove from the library): X
 accept_proposal (Accept the chief's proposal): y
 decline_proposal (Decline the chief's proposal): x
 back (Back): q
 help (Keys): ?
 palette (Command palette): : ctrl+k
-zen (Show more or less): ctrl+z
+zen (Show more or less): z
 setup (Set up attn): S
 quit (Quit): q
 rebind (Rebind): r
@@ -216,6 +225,13 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       ],
       "label": "Search conversations",
       "name": "view_search"
+    },
+    {
+      "keys": [
+        "7"
+      ],
+      "label": "Library",
+      "name": "view_library"
     },
     {
       "keys": [
@@ -469,8 +485,36 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       "keys": [
         "enter"
       ],
-      "label": "Open the errand's agent, or resume the desk",
-      "name": "open_errand_agent"
+      "label": "Open what is selected in the chief's view",
+      "name": "open_chief_item"
+    },
+    {
+      "keys": [
+        "r"
+      ],
+      "label": "Answer the chief in your own words",
+      "name": "answer_chief"
+    },
+    {
+      "keys": [
+        "g"
+      ],
+      "label": "The task's page",
+      "name": "open_task"
+    },
+    {
+      "keys": [
+        "X"
+      ],
+      "label": "Call off the task, or drop its agent",
+      "name": "call_off_task"
+    },
+    {
+      "keys": [
+        "home"
+      ],
+      "label": "First in the chief's view",
+      "name": "first_in_chief"
     },
     {
       "keys": [
@@ -485,6 +529,34 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       ],
       "label": "Forget the note",
       "name": "forget_note"
+    },
+    {
+      "keys": [
+        "enter"
+      ],
+      "label": "Read the library's item",
+      "name": "open_item"
+    },
+    {
+      "keys": [
+        "e"
+      ],
+      "label": "Edit the library's item",
+      "name": "edit_item"
+    },
+    {
+      "keys": [
+        "n"
+      ],
+      "label": "Add to the library",
+      "name": "new_item"
+    },
+    {
+      "keys": [
+        "X"
+      ],
+      "label": "Remove from the library",
+      "name": "remove_item"
     },
     {
       "keys": [
@@ -524,7 +596,7 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     },
     {
       "keys": [
-        "ctrl+z"
+        "z"
       ],
       "label": "Show more or less",
       "name": "zen"

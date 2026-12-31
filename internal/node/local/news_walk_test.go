@@ -2,7 +2,6 @@ package local
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,15 +9,11 @@ import (
 	"math/rand/v2"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/adapter/claude"
-	"github.com/samsar/attn/internal/chief"
-	"github.com/samsar/attn/internal/harness"
-	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -32,14 +27,12 @@ var (
 	newsTrace = flag.String("news.trace", "", "a file TestNewsAtRandom writes each step of its walks to, to compare two versions of attn by")
 )
 
-// Random walks of one Claude agent through a real node, state and errand runner,
-// with daemons that start anew on the same attn.db. After each step:
+// Random walks of one Claude agent through a real node and state, with daemons
+// that start anew on the same attn.db. After each step:
 //
 //   - the agent is unread exactly if what it does changed, as two looks of one
 //     daemon show it, since you last looked: unknown counts as any other, so that
 //     losing sight of it is news however it goes on;
-//   - an errand begins for each piece of news that is due one, and as soon as it is
-//     (errandDue), so none is missing; none begins earlier, nor twice for the same;
 //   - the agent is in one of the board's two counts wherever attn knew it to wait
 //     on you, or doesn't know what it did.
 func TestNewsAtRandom(t *testing.T) {
@@ -59,7 +52,7 @@ func TestNewsAtRandom(t *testing.T) {
 		})
 	}
 	t.Logf("%d walks: %v", *newsWalks, met)
-	for _, what := range []string{metUnknown, metFailing, metQuiet, metStart, metStartUnknown, metStartFailing, metErrand, metRead} {
+	for _, what := range []string{metUnknown, metFailing, metQuiet, metStart, metStartUnknown, metStartFailing, metRead} {
 		if met[what] == 0 {
 			t.Errorf("no walk met: %s", what)
 		}
@@ -71,34 +64,29 @@ func TestNewsAtRandom(t *testing.T) {
 	}
 }
 
-// A gap in what attn sees of an agent that waits on you brings one errand, once
-// attn can tell again, and none while it can't, for however long. Nor do the first
-// looks of a daemon that can't tell: they write no event, so that the agent is
-// only counted, and is news as attn can tell again.
-func TestAGapsErrand(t *testing.T) {
+// A gap in what attn sees of an agent that waits on you is news as it begins, and
+// as attn can tell again. The first looks of a daemon that can't tell write no
+// event, so that the agent is only counted, and is news as attn can tell again.
+func TestNewsAcrossAGap(t *testing.T) {
 	for _, start := range []bool{false, true} {
 		t.Run(fmt.Sprintf("a daemon's start %v", start), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newNewsWalk(t, 0, map[string]int{})
 				w.passes(5 * time.Minute)
 				w.reads()
-				w.passes(15 * time.Minute) // past the time between two errands
-				if w.errands != 1 {
-					t.Fatalf("%d errands before the gap, want its turn's", w.errands)
-				}
 				w.listUnknown()
 				if start {
 					w.stop()
 					w.starts()
 				}
 				w.passes(10 * time.Minute)
-				if a, _ := w.agent(); a.State != model.StateUnknown || a.Unread == start || w.errands != 1 {
-					t.Errorf("10 min on: %s, unread %v, %d errands; want unknown, unread %v, none more", a.State, a.Unread, w.errands, !start)
+				if a, _ := w.agent(); a.State != model.StateUnknown || a.Unread == start {
+					t.Errorf("10 min on: %s, unread %v; want unknown, unread %v", a.State, a.Unread, !start)
 				}
 				w.obs.setRuns(w.cur)
-				w.passes(30 * time.Minute)
-				if a, _ := w.agent(); a.State != model.StateNeedsYou || !a.Unread || w.errands != 2 {
-					t.Errorf("told again: %s, unread %v, %d errands; want needs you, unread, one more", a.State, a.Unread, w.errands)
+				w.passes(time.Minute)
+				if a, _ := w.agent(); a.State != model.StateNeedsYou || !a.Unread {
+					t.Errorf("told again: %s, unread %v; want needs you, unread", a.State, a.Unread)
 				}
 				w.stop()
 			})
@@ -114,7 +102,6 @@ const (
 	metStart        = "a daemon's start"
 	metStartUnknown = "a start whose first look can't tell"
 	metStartFailing = "a start whose first looks fail"
-	metErrand       = "errands"
 	metRead         = "news read"
 )
 
@@ -128,15 +115,10 @@ type newsWalk struct {
 	met   map[string]int
 	began time.Time
 	trail []string
-	// told is locked for a moment by the walk before it lets anything else run, and
-	// by the errands' runner before it reads or changes what is here: a bubble puts
-	// the two in order, but tells the race detector nothing of it.
-	told sync.Mutex
 
 	// The daemon running.
 	n    *Node
 	st   *state.State
-	runs *chief.Errands
 	stop func()
 
 	// news is main's rule, as this test has it: last is what the last look that
@@ -145,16 +127,8 @@ type newsWalk struct {
 	looked bool
 	unread bool
 	tried  bool // it has looked, though that may have failed
-	// logged is what the newest event says it does, and through the newest news an
-	// errand read up to.
-	logged  newsDoes
-	through int64
-	errands int
-	// owed says that no errand has read the newest news, and opened that you opened
-	// the agent since; heardAt is when this daemon's runner heard of that news, and
-	// ranAt when the last errand began.
-	owed, opened   bool
-	heardAt, ranAt time.Time
+	// logged is what the newest event says it does.
+	logged newsDoes
 	// lost is since when the agent is unknown, or this daemon's start if that is
 	// later; known what this daemon last saw it do.
 	lost        time.Time
@@ -182,8 +156,7 @@ func (w *newsWalk) say(f string, args ...any) {
 	w.trail = append(w.trail, fmt.Sprintf("%7.1f ", time.Since(w.began).Seconds())+fmt.Sprintf(f, args...))
 }
 
-// starts starts a daemon: a node, the state on the attn.db there is, and the
-// errands' runner.
+// starts starts a daemon: a node, and the state on the attn.db there is.
 func (w *newsWalk) starts() {
 	w.t.Helper()
 	ctx, cancel := context.WithCancel(w.t.Context())
@@ -193,68 +166,31 @@ func (w *newsWalk) starts() {
 		w.t.Fatal(err)
 	}
 	w.st = st
-	desk := chief.New(chief.Options{
-		Home: home.Home{Path: w.t.TempDir()}, Attn: "/opt/attn/bin/attn",
-		Harness: func(string) (harness.Harness, bool) { return newsHarness{w.obs.claudeAdapter()}, true },
-		Setting: func() model.ChiefSetting { return model.ChiefSetting{Errands: model.ErrandKinds{Cards: true}} },
-	})
-	w.runs = chief.NewErrands(chief.ErrandsOptions{Desk: desk, Agents: newsAgents{w}, Log: slog.New(slog.DiscardHandler)})
-	ran, errands := make(chan struct{}), make(chan struct{})
+	ran := make(chan struct{})
 	go func() {
 		defer close(ran)
 		if err := w.n.Run(ctx); !errors.Is(err, context.Canceled) {
 			w.t.Errorf("Run = %v", err)
 		}
 	}()
-	go func() {
-		defer close(errands)
-		w.runs.Run(ctx)
-	}()
 	w.stop = func() {
-		w.settle()
 		cancel()
 		<-ran
-		<-errands
 	}
 	w.looked, w.tried, w.known, w.lost = false, false, "", time.Now()
-	w.opened, w.heardAt = false, time.Now()
 	w.sync()
-}
-
-// settle puts what the walk or the errands' runner did before it in order with what
-// the other does after.
-func (w *newsWalk) settle() {
-	w.told.Lock()
-	defer w.told.Unlock()
 }
 
 // sync has the daemon take the node's snapshot, as it does at each change, and
 // checks what it makes of it.
 func (w *newsWalk) sync() {
 	w.t.Helper()
-	w.settle()
 	synctest.Wait()
 	now, snap := time.Now(), w.n.Snapshot()
 	w.st.Apply(snap, now)
 	w.st.Expire(now)
 	w.expect(snap)
 	w.check()
-	w.settle()
-	w.runs.Kick()
-	synctest.Wait()
-	if a, _ := w.agent(); w.errandDue(a) {
-		w.t.Errorf("no errand began, though one was due: news heard at %s, the last errand at %s", w.heardAt.Format(time.TimeOnly), w.ranAt.Format(time.TimeOnly))
-	}
-}
-
-// errandDue reports whether an errand is due for a, by main's rule: there is news
-// that none has read, and either you opened a since, or a needs you and nothing new
-// has come for 90 s; and 10 min have passed since the last one began.
-func (w *newsWalk) errandDue(a model.Agent) bool {
-	const quiet, every = 90 * time.Second, 10 * time.Minute
-	now := time.Now()
-	turn := a.State == model.StateNeedsYou && now.Sub(w.heardAt) >= quiet
-	return w.owed && (w.opened || turn) && (w.ranAt.IsZero() || now.Sub(w.ranAt) >= every)
 }
 
 // expect notes what snap shows by main's rule.
@@ -276,7 +212,6 @@ func (w *newsWalk) expect(snap node.Snapshot) {
 	switch {
 	case isNew, w.looked && does != w.last:
 		w.unread, w.logged = true, does
-		w.owed, w.heardAt = true, time.Now()
 	case !w.looked && does.activity == model.ActivityUnknown:
 		w.met[metStartUnknown]++
 	}
@@ -342,7 +277,6 @@ func (w *newsWalk) checkCounts(a model.Agent) {
 func (w *newsWalk) passes(d time.Duration) {
 	w.t.Helper()
 	for ; d > 0 && !w.t.Failed(); d -= time.Second {
-		w.settle()
 		time.Sleep(min(d, time.Second))
 		w.sync()
 	}
@@ -455,17 +389,10 @@ func (w *newsWalk) failing(looks int) {
 	}
 }
 
-// reads has you read the agent, or open it first, for which an errand may run.
+// reads has you read the agent.
 func (w *newsWalk) reads() {
 	w.t.Helper()
 	id := state.AgentID("local", runKey)
-	if w.rnd.IntN(4) == 0 {
-		w.say("you open it")
-		w.opened = w.owed
-		w.settle()
-		w.runs.Opened(id)
-		synctest.Wait() // an errand may begin at once
-	}
 	w.say("you read it")
 	w.met[metRead]++
 	w.hooks++
@@ -474,64 +401,3 @@ func (w *newsWalk) reads() {
 	}
 	w.unread = false
 }
-
-// newsHarness is Claude, whose errands answer without running.
-type newsHarness struct{ *claude.Adapter }
-
-func (newsHarness) CanRunErrands() error { return nil }
-
-func (newsHarness) Errand(context.Context, harness.ErrandSpec) (harness.ErrandResult, error) {
-	return harness.ErrandResult{Subtype: "success", Turns: 1, Output: json.RawMessage(
-		`{"stands":"tests pass","next_step":"","needs":"","decisions":[],"goal":"","health":{"verdict":"fine","why":""}}`)}, nil
-}
-
-// newsAgents is the walk's daemon as the errands' runner sees it: they write no
-// card, so that the events are the agent's own.
-type newsAgents struct{ w *newsWalk }
-
-func (a newsAgents) ErrandAgents() []state.ErrandAgent              { return a.w.st.ErrandAgents() }
-func (newsAgents) Card(string) (model.Card, error)                  { return model.Card{}, nil }
-func (newsAgents) Events(string, int64) ([]model.AgentEvent, error) { return nil, nil }
-
-func (newsAgents) Facts(context.Context, string, time.Time) (model.Facts, error) {
-	return model.Facts{}, nil
-}
-
-func (newsAgents) Transcript(context.Context, string, model.TranscriptQuery) (model.Transcript, error) {
-	return model.Transcript{}, nil
-}
-
-func (newsAgents) WriteCard(string, int64, model.CardPatch, string, int) ([]string, error) {
-	return nil, nil
-}
-
-func (a newsAgents) RecordErrand(e model.Errand) error {
-	a.w.settle()
-	if e.State == model.ErrandRunning {
-		w := a.w
-		shown, _ := w.agent()
-		w.say("an errand, %s, through %d", e.Why, e.Through)
-		w.met[metErrand]++
-		w.errands++
-		if !w.errandDue(shown) {
-			w.t.Errorf("an errand, %s, that isn't due, while the agent is %s", e.Why, shown.State)
-		}
-		if e.Through <= w.through {
-			w.t.Errorf("an errand through %d, where one read through %d", e.Through, w.through)
-		}
-		w.through, w.owed, w.opened, w.ranAt = e.Through, false, false, time.Now()
-	}
-	return a.w.st.RecordErrand(e, time.Now())
-}
-
-func (a newsAgents) FailRunningErrands() ([]model.Errand, error) {
-	return a.w.st.FailRunningErrands(time.Now())
-}
-
-func (a newsAgents) ErrandsSince(since time.Time) (model.ErrandsDay, error) {
-	return a.w.st.ErrandsSince(since)
-}
-
-func (newsAgents) Usage() model.Usage          { return model.Usage{} }
-func (newsAgents) Desk() (chief.DeskNow, bool) { return chief.DeskNow{}, false }
-func (newsAgents) Projects() []string          { return nil }

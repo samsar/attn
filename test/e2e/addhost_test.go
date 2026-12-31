@@ -69,7 +69,9 @@ func TestAddAHostFromHosts(t *testing.T) {
 	}
 	r.edit(t, func(f *rentedFile) { f.run(sb1) })
 	b.waitRow(t, "sb1", "connected", "fake "+sb1)
-	b.waitFor(t, "the toast", showsAll("sb1 added: connected"))
+	// Read from all the board wrote: the toast may have gone by the time the row
+	// is seen.
+	waitUntil(t, "the toast", func() bool { return strings.Contains(ansi.Strip(string(b.written())), "sb1 added: connected") })
 	if got := daemonPID(t, r.daemon); got != pid {
 		t.Fatalf("adding sb1 restarted the daemon: %d became %d", pid, got)
 	}
@@ -151,7 +153,13 @@ func TestAddAHostFromHosts(t *testing.T) {
 		t.Errorf("after the adds, attn status: exit %d, want the daemon running %s\n%s", code, r.bin, out)
 	}
 	r.install(t, "2")
-	if out, code := attn(t, r.bin, r.env, "agents", "--plain"); code != 0 || !strings.Contains(out, "attn: replaced the daemon") {
+	// The command replaces the daemon, unless that moved to the new build first.
+	out, code := attn(t, r.bin, r.env, "agents", "--plain")
+	moved, err := os.ReadFile(r.daemon.DaemonLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || !strings.Contains(out, "attn: replaced the daemon") && !strings.Contains(string(moved), "the daemon moves to it") {
 		t.Errorf("after an upgrade: exit %d\n%s", code, out)
 	}
 

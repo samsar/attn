@@ -1,10 +1,10 @@
 attn doctor, as the daemon ran it 4s ago:
-✓ attn     ~/.local/bin/attn on your PATH is this attn
-✓ hooks    installed in ~/.claude/settings.json (11 events)
-✓ signin   signed in (claude.ai)
-✓ chief    running on claude; a shift change (rotate: daily) once you're away 6 hours
-! errands  off: config.yaml leaves the chief's errands off (the default); set chief: {errands: on} to turn them on
-! hosts    vm offline since 11:40:00: ssh couldn't reach <vm's ssh destination>: ssh: connect to host <vm's ssh destination> port 22: Connection refused; lab offline since 11:50:00: ssh can't log in to <lab's ssh destination> by itself (<an address>: Permission denied (publickey).): add your key to your agent (ssh-add), or run ssh <lab's ssh destination>…; attn doctor --host <name> says more of each
+✓ attn    ~/.local/bin/attn on your PATH is this attn
+✓ hooks   installed in ~/.claude/settings.json (11 events)
+✓ signin  signed in (claude.ai)
+✓ chief   running on claude
+! config  chief: rotate: in config.yaml does nothing: it can go
+! hosts   vm offline since 11:40:00: ssh couldn't reach <vm's ssh destination>: ssh: connect to host <vm's ssh destination> port 22: Connection refused; lab offline since 11:50:00: ssh can't log in to <lab's ssh destination> by itself (<an address>: Permission denied (publickey).): add your key to your agent (ssh-add), or run ssh <lab's ssh destination>…; attn doctor --host <name> says more of each
 Run by the attn daemon, in its environment: attn doctor in a terminal like this session's also checks that terminal's PATH; a host's own checks (its login shell, tmux, Claude, OpenCode, Codex, Antigravity, git, disk) are attn doctor --host <name>, over ssh.
 ---
 {
@@ -25,13 +25,13 @@ Run by the attn daemon, in its environment: attn doctor in a terminal like this 
       "verdict": "pass"
     },
     {
-      "text": "running on claude; a shift change (rotate: daily) once you're away 6 hours",
+      "text": "running on claude",
       "topic": "chief",
       "verdict": "pass"
     },
     {
-      "text": "off: config.yaml leaves the chief's errands off (the default); set chief: {errands: on} to turn them on",
-      "topic": "errands",
+      "text": "chief: rotate: in config.yaml does nothing: it can go",
+      "topic": "config",
       "verdict": "warn"
     },
     {

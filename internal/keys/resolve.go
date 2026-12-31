@@ -14,6 +14,7 @@ import (
 var Views = []model.KeyView{
 	model.KeyViewBoard, model.KeyViewAgents, model.KeyViewArchived, model.KeyViewAgent, model.KeyViewTranscript, model.KeyViewConversations, model.KeyViewEvents,
 	model.KeyViewBackground, model.KeyViewKeys, model.KeyViewChief, model.KeyViewMemory, model.KeyViewHosts, model.KeyViewSearch,
+	model.KeyViewLibrary,
 }
 
 // Pos is a 1-based line and column in config.yaml; zero means nowhere in
@@ -117,7 +118,7 @@ func reservedWhy(key string) string {
 // answers maps a binding that asks before it acts, where nothing undoes
 // it, to the key that says yes. The binding can't take that key: held down,
 // it would answer its own question.
-var answers = map[string]string{DestroyHost: "y"}
+var answers = map[string]string{DestroyHost: "y", CallOffTask: "y"}
 
 // answersWhy says why a binding can't take the key that answers it.
 func answersWhy(key string) string { return key + " says yes to what it asks, so it can't ask it too" }
@@ -126,8 +127,11 @@ func answersWhy(key string) string { return key + " says yes to what it asks, so
 // config.yaml still naming one is refused whole, as for any unknown name,
 // so the problem says what to use instead.
 var gone = map[string]string{
-	"park_until": "wait (Waiting on…), on a time, brings an agent back at it",
-	"reply":      "go_to_tab (Enter) goes to the agent, to answer it there",
+	"park_until":        "wait (Waiting on…), on a time, brings an agent back at it",
+	"reply":             "go_to_tab (Enter) goes to the agent, to answer it there",
+	"open_errand_agent": "open_chief_item opens what is selected in the chief's view",
+	"fold_request":      "nothing folds in the chief's view any more: it shows a card at a time",
+	"go_to_task":        "open_chief_item (Enter) goes to the task's agent, and open_task opens its page",
 }
 
 // Gone reports whether name is a removed binding, and what replaces it.
@@ -302,6 +306,8 @@ func ViewWords(v model.KeyView) string {
 		return "in Hosts"
 	case model.KeyViewSearch:
 		return "in Search"
+	case model.KeyViewLibrary:
+		return "in the library"
 	}
 	return "in " + string(v)
 }

@@ -72,6 +72,8 @@ type Settings struct {
 	// transcripts:.
 	Search     model.SearchSetting
 	SearchRead bool
+	// Unused names the settings the file gives that do nothing.
+	Unused []string
 }
 
 // Keys holds the daemon's keys and settings, the defaults with
@@ -131,7 +133,8 @@ func (k *Keys) View() model.View {
 }
 
 // Chief returns the chief: setting, which the daemon reads when starting
-// the chief of staff's desk and when reporting whether it can.
+// the chief of staff's desk or an agent of its, and when reporting whether it
+// can.
 func (k *Keys) Chief() model.ChiefSetting {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -262,7 +265,7 @@ func Check(path string, defaults []model.Binding) (exists bool, s Settings, prob
 	}
 	return f.Exists, Settings{Bindings: bindings, Mouse: file.Mouse, Theme: file.Theme, StatusLine: file.StatusLine, View: file.View,
 		Harnesses: file.Harnesses, Chief: file.Chief, AskStar: file.AskStar, Transcripts: file.Transcripts, TranscriptsRead: true,
-		Search: file.Search, SearchRead: true}, nil
+		Search: file.Search, SearchRead: true, Unused: file.Unused}, nil
 }
 
 // HarnessesIn returns config.yaml's harnesses: as the daemon takes them at
@@ -341,8 +344,8 @@ func (k *Keys) take(exists bool, s Settings, problems []model.ConfigProblem) boo
 	if changed && len(problems) == 0 {
 		k.log.Info("config.yaml read", "yours", k.file.Yours, "mouse", k.inUse.Mouse, "theme", k.inUse.Theme,
 			"status_line", k.inUse.StatusLine, "view", k.inUse.View, "chief_off", k.inUse.Chief.Off, "chief_harness", k.inUse.Chief.Harness,
-			"chief_card_errands", k.inUse.Chief.Errands.Cards, "chief_memory_errands", k.inUse.Chief.Errands.Memory,
-			"chief_rotate", k.inUse.Chief.Rotation(), "ask_star", k.inUse.AskStar,
+			"chief_agents", k.inUse.Chief.MostAgents(), "chief_starts_a_day", k.inUse.Chief.MostADay(),
+			"ask_star", k.inUse.AskStar,
 			"transcripts_keep", k.inUse.Transcripts.Keeps(), "transcripts_max", k.inUse.Transcripts.MaxBytes(), "search", k.inUse.Search, "file", exists)
 	}
 	return changed
@@ -437,7 +440,7 @@ func (k *Keys) Change(c model.KeyChange) (model.KeyMap, error) {
 			Bindings: bindings, Mouse: cmp.Or(c.Mouse, file.Mouse), Theme: cmp.Or(c.Theme, file.Theme),
 			StatusLine: cmp.Or(c.StatusLine, file.StatusLine), View: cmp.Or(c.View, file.View), Harnesses: file.Harnesses,
 			Chief: file.Chief, AskStar: file.AskStar, Transcripts: file.Transcripts, TranscriptsRead: true,
-			Search: file.Search, SearchRead: true,
+			Search: file.Search, SearchRead: true, Unused: file.Unused,
 		}
 		written = out
 		return out, nil

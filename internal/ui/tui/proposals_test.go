@@ -105,8 +105,7 @@ func TestProposalsGolden(t *testing.T) {
 			desk := deskAgent(true)
 			m, api, _ := chiefModel(t, chiefOf(&desk, true), size[0], size[1])
 			withProposals(api, proposalsFor(m.board.Columns[0].Rows[1]))
-			m, cmd := m.openChief()
-			golden(t, name, settle(t, m, cmd))
+			golden(t, name, chiefRead(t, m))
 		})
 	}
 }
@@ -240,31 +239,38 @@ func TestNoProposals(t *testing.T) {
 	}
 }
 
-// The chief view's selection runs through the proposals, then the earlier
-// desks, then the errands; y and x answer the one selected, and Enter opens
-// its agent.
+// chiefRead is m in the chief's view, once a fetch has read the proposals, on the
+// first of them.
+func chiefRead(t *testing.T, m Model) Model {
+	t.Helper()
+	m, _ = m.openChief()
+	m = settle(t, m, m.fetchCmd())
+	if i := slices.IndexFunc(m.cards(), func(c chiefCard) bool { return c.proposal != nil }); i > 0 {
+		m.chiefRow = i
+	}
+	return m
+}
+
+// The chief's proposals are the last of the cards for you, before the work; y and x
+// answer the one shown, and Enter opens its agent.
 func TestChiefViewSelectsProposals(t *testing.T) {
 	desk := deskAgent(true)
-	c := chiefOf(&desk, true)
-	c.Desks = []model.ChiefDeskPast{{Agent: "a-00000000c41d", BeganAt: testNow.Add(-48 * time.Hour), BeganWhy: model.BeganFirst, Resumable: true}}
-	m, api, _ := chiefModel(t, c, 120, 32)
-	api.errands = someErrands()
+	m, api, _ := chiefModel(t, chiefOf(&desk, true), 120, 32)
 	withProposals(api, proposalsFor(m.board.Columns[0].Rows[1]))
-	m, cmd := m.openChief()
-	m = settle(t, m, cmd)
+	api.tasks = tasksFixture()
+	m = chiefRead(t, m)
 	if p, ok := m.proposalSelected(); !ok || p.ID != "p-00000000000a" {
 		t.Fatalf("selected %+v", p)
 	}
 	m = press(t, m, "j", "j", "j")
-	if d, ok := m.deskSelected(); !ok || d.Agent != "a-00000000c41d" {
-		t.Errorf("after the proposals, the desk: %+v", d)
+	if got, want := selectedItem(m), "find the importer's leak"; got != want {
+		t.Errorf("after the proposals: %s, want %s", got, want)
 	}
-	m = press(t, m, "j")
-	if _, ok := m.errandSelected(); !ok {
-		t.Error("after the desk, an errand")
+	if m = press(t, m, "G", "j"); m.chiefRow != m.chiefRows()-1 {
+		t.Errorf("past the last: row %d of %d", m.chiefRow, m.chiefRows())
 	}
-	m = press(t, m, "g", "j")
-	m, cmd = pressCmd(t, m, "x")
+	m = press(t, m, "esc", "j", "j", "j")
+	m, cmd := pressCmd(t, m, "x")
 	settle(t, m, cmd)
 	if got := api.answered(); !slices.Equal(got, []string{"decline p-00000000000b"}) {
 		t.Errorf("answers %q", got)
@@ -282,17 +288,15 @@ func TestChiefViewSelectsProposals(t *testing.T) {
 // A refresh keeps the chief view's selection on what it was on: the same
 // proposal as newer ones come and older ones go above it, so y answers the
 // one you were reading; the one below it once you answered it, which y and
-// x then answer at once; the same desk below them.
+// x then answer at once; the same request below them.
 func TestChiefViewSelectionHolds(t *testing.T) {
 	desk := deskAgent(true)
-	c := chiefOf(&desk, true)
-	c.Desks = []model.ChiefDeskPast{{Agent: "a-00000000c41d", BeganAt: testNow.Add(-48 * time.Hour), BeganWhy: model.BeganFirst, Resumable: true}}
-	m, api, _ := chiefModel(t, c, 120, 32)
+	m, api, _ := chiefModel(t, chiefOf(&desk, true), 120, 32)
+	api.tasks = tasksFixture()
 	race := m.board.Columns[0].Rows[1]
 	ps := proposalsFor(race)
 	withProposals(api, ps)
-	m, cmd := m.openChief()
-	m = settle(t, m, cmd)
+	m = chiefRead(t, m)
 	m = press(t, m, "j")
 	refresh := func(ps []model.Proposal) {
 		t.Helper()
@@ -309,7 +313,7 @@ func TestChiefViewSelectionHolds(t *testing.T) {
 	if p, ok := m.proposalSelected(); !ok || p.ID != "p-00000000000b" {
 		t.Fatalf("after one above it went: %+v", p)
 	}
-	m, cmd = pressCmd(t, m, "y")
+	m, cmd := pressCmd(t, m, "y")
 	m = settle(t, m, cmd)
 	if got := api.answered(); !slices.Equal(got, []string{"accept p-00000000000b"}) {
 		t.Errorf("answers %q", got)
@@ -325,9 +329,10 @@ func TestChiefViewSelectionHolds(t *testing.T) {
 		t.Errorf("x on the next: answers %q", got)
 	}
 	m = press(t, m, "j")
+	was := selectedItem(m)
 	refresh(ps)
-	if d, ok := m.deskSelected(); !ok || d.Agent != "a-00000000c41d" {
-		t.Errorf("on the desk as one more came: %+v (row %d)", d, m.errand.row)
+	if now := selectedItem(m); was == "" || now != was {
+		t.Errorf("on %s as one more came: %s (row %d)", was, now, m.chiefRow)
 	}
 }
 
@@ -355,8 +360,7 @@ func TestChiefViewAnswersNothingUnread(t *testing.T) {
 			m, api, _ := chiefModel(t, chiefOf(&desk, true), 120, 32)
 			ps := proposalsFor(m.board.Columns[0].Rows[1])
 			withProposals(api, ps)
-			m, cmd := m.openChief()
-			m = settle(t, m, cmd)
+			m = chiefRead(t, m)
 			for range tt.down {
 				m = press(t, m, "j")
 			}
@@ -365,7 +369,7 @@ func TestChiefViewAnswersNothingUnread(t *testing.T) {
 			if p, ok := m.proposalSelected(); !ok || p.ID != tt.want {
 				t.Fatalf("selected %+v; want %s", p, tt.want)
 			}
-			m, cmd = pressCmd(t, m, "y")
+			m, cmd := pressCmd(t, m, "y")
 			m = settle(t, m, cmd)
 			if got := api.answered(); len(got) != 0 || !hasToast(m, "the proposal here just changed: read it, then answer") {
 				t.Fatalf("the first y: answers %q, toasts %+v", got, m.toasts)
@@ -381,12 +385,11 @@ func TestChiefViewAnswersNothingUnread(t *testing.T) {
 		m, api, _ := chiefModel(t, chiefOf(&desk, true), 120, 32)
 		ps := proposalsFor(m.board.Columns[0].Rows[1])
 		withProposals(api, ps)
-		m, cmd := m.openChief()
-		m = settle(t, m, cmd)
+		m = chiefRead(t, m)
 		withProposals(api, ps[1:])
 		m = settle(t, m, m.fetchCmd())
 		m = press(t, m, "j", "k")
-		m, cmd = pressCmd(t, m, "x")
+		m, cmd := pressCmd(t, m, "x")
 		settle(t, m, cmd)
 		if got := api.answered(); !slices.Equal(got, []string{"decline p-00000000000b"}) {
 			t.Errorf("answers %q", got)
@@ -421,13 +424,12 @@ func TestChiefViewMovesUpOnlyTheNext(t *testing.T) {
 			m, api, _ := chiefModel(t, chiefOf(&desk, true), 120, 32)
 			ps := fourProposals(m.board.Columns[0].Rows[1])
 			withProposals(api, ps)
-			m, cmd := m.openChief()
-			m = settle(t, m, cmd)
+			m = chiefRead(t, m)
 			for range tt.down {
 				m = press(t, m, "j")
 			}
 			answered := ps[tt.down].ID
-			m, cmd = pressCmd(t, m, "y")
+			m, cmd := pressCmd(t, m, "y")
 			if tt.before != nil {
 				withProposals(api, tt.before(ps))
 				m = settle(t, m, m.fetchCmd())
@@ -539,7 +541,7 @@ func TestProposalsBadge(t *testing.T) {
 		{"the word short", 40, "chief ◇ 3"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			m, api := pausedModel(t, chiefOf(&waiting, true), tt.w, 24)
+			m, api, _ := chiefModel(t, chiefOf(&waiting, true), tt.w, 24)
 			withProposals(api, proposalsFor(m.board.Columns[0].Rows[1]))
 			m = send(t, m, dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &api.chief, at: testNow})
 			m, _ = m.openChief()

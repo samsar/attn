@@ -186,6 +186,9 @@ type Spec struct {
 	// Quits says its program quits on ctrl+c, and then ends what it began,
 	// which a hangup would leave running (quit.go).
 	Quits bool
+	// Typing says to note whether something is typed at its prompt that wasn't
+	// sent (typing.go), for a run attn types to by itself.
+	Typing bool
 	// Replaces, for Respawn only, is the process now in the pane, which
 	// the new run waits out. Note is a line printed on the pane before the
 	// run starts, once any replaced process has exited.
@@ -260,6 +263,9 @@ func (s *Server) Create(ctx context.Context, spec Spec) (Host, error) {
 	// once.
 	args = append(args, ";", "set-option", "-t", paneTarget(spec.ID), runOption, spec.ID)
 	args = append(args, scrollKeys(spec)...)
+	if spec.Typing {
+		args = append(args, noteTyping(spec.ID)...)
+	}
 	if spec.Quits {
 		args = append(args, setQuits(spec.ID)...)
 	}

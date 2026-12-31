@@ -18,8 +18,8 @@
                       │    Add a host                                                            │                      
                       │    Chief of staff                                                        │                      
                       │    New chief desk  a new conversation, as attn chief --new               │                      
-                      │    Show less  show the least                                    ctrl+z   │                      
-                      │    ▼ 37 more                                                             │                      
+                      │    Show less  show the least                                         z   │                      
+                      │    ▼ 38 more                                                             │                      
                       │                                                                          │                      
                       │                                                                          │                      
  ╭─ Runtime ────────  │                                                                          │  ──────────────────╮ 
@@ -29,4 +29,4 @@
  │ chat      2 of 2 · 00000000           started   2d ago                                                             │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
-  ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park           ctrl+z  show less 
+  ⏎  go to its Ghostty tab ↗   esc  board ←   e  edit card   [ ]  previous · next   p  park                z  show less 

@@ -1,0 +1,44 @@
+ hosts › lab › details             chief    ◆ 5 
+ ╭─ lab ──────────────────────────────────────╮ 
+ │                                            │ 
+ │  why       ssh: connect to host            │ 
+ │            lab.example port 22: Operation  │ 
+ │            timed out                       │ 
+ │  fix       attn doctor --host lab          │ 
+ │  state     offline since 10:42:07          │ 
+ │  location  ssh ops@lab.example · kept      │ 
+ │            detached                        │ 
+ │  machine   lab · linux/arm64               │ 
+ │  tmux      3.5a                            │ 
+ │  attn      v0.9.0 (d2d4c1f) · this         │ 
+ │            machine's build · clock 1.2s    │ 
+ │            behind                          │ 
+ │  claude    –                               │ 
+ │  home      /home/ops                       │ 
+ │  agents    1 (◌ 1)                         │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  its agents →   esc  hosts ←                

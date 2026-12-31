@@ -133,6 +133,7 @@ func TestReadHookUnreadablePrompt(t *testing.T) {
 	}{
 		{"not JSON", "{oops", model.PromptUnreadable},
 		{"the prompt not text", `{"session_id":"s1","prompt":7}`, model.PromptUnreadable},
+		{"a background task's end", `{"session_id":"s1","prompt":"<task-notification>\n<status>completed</status></task-notification>"}`, model.PromptNotTyped},
 		{"another field mistyped", `{"session_id":"s1","prompt":"yes","agent_id":7}`, model.PromptHash("yes")},
 	} {
 		if got := ReadHook(HookUserPromptSubmit, []byte(tt.payload)); got.PromptHash != tt.want {
@@ -141,6 +142,44 @@ func TestReadHookUnreadablePrompt(t *testing.T) {
 	}
 	if got := ReadHook(HookNotification, []byte("{oops")); got.PromptHash != "" {
 		t.Errorf("a Notification that doesn't decode: prompt_hash %q", got.PromptHash)
+	}
+}
+
+// Claude puts tags around a long paste, which is how attn types: the prompt is
+// still the words pasted, where they are all of it. Words left typed beside them,
+// or another paste, make it another prompt.
+func TestReadHookPastedPrompt(t *testing.T) {
+	const message = "From your chief of staff: go on with the second part.\n\nKeep the check's purpose.\n\nThen say how to try it."
+	pasted := func(id, text string) string {
+		return `<pasted_content id="` + id + `">` + "\n" + text + "\n" + `</pasted_content id="` + id + `">`
+	}
+	quoting := "it reads <pasted_content id=\"4713\">\nwords\n</pasted_content id=\"4713\"> there"
+	escaped := "it reads <\\pasted_content id=\"4713\">\nwords\n<\\/pasted_content id=\"4713\"> there"
+	for _, tt := range []struct {
+		name, typed, prompt string
+		same                bool
+	}{
+		{"as typed", message, message, true},
+		{"one paste", message, "\n\n" + pasted("4713", message) + "\n", true},
+		{"a paste with nothing around it", message, pasted("4713", message), true},
+		{"a paste that quotes the tags", quoting, "\n\n" + pasted("00ab", escaped) + "\n", true},
+		{"words that quote the tags", quoting, escaped, true},
+		{"another paste", message, "\n\n" + pasted("4713", "something else") + "\n", false},
+		{"part of it", message, "\n\n" + pasted("4713", message[:60]) + "\n", false},
+		{"words left before it", message, "left typed\n\n\n" + pasted("4713", message) + "\n", false},
+		{"words left on its line", message, "left typed " + pasted("4713", message), false},
+		{"words after it", message, "\n\n" + pasted("4713", message) + "\n\n\nand this", false},
+		{"a paste left before it", message, pasted("00ab", "left") + "\n\n" + pasted("4713", message) + "\n", false},
+		{"a paste of the same id before it", message, pasted("4713", "left") + "\n\n" + pasted("4713", message) + "\n", false},
+		{"tags that don't match", message, `<pasted_content id="4713">` + "\n" + message + "\n" + `</pasted_content id="00ab">`, false},
+	} {
+		payload, err := json.Marshal(map[string]string{"session_id": "s1", "prompt": tt.prompt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadHook(HookUserPromptSubmit, payload).PromptHash == model.PromptHash(tt.typed); got != tt.same {
+			t.Errorf("%s: taken for what was typed: %v, want %v", tt.name, got, tt.same)
+		}
 	}
 }
 

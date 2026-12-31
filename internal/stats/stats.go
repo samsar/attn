@@ -74,7 +74,7 @@ type query struct {
 }
 
 // byOf is, for each stats name, the keys its rows can be grouped by, and
-// the default.
+// the default; none for one that takes a range alone.
 var byOf = map[string]struct {
 	keys     []string
 	fallback []string
@@ -82,9 +82,9 @@ var byOf = map[string]struct {
 	model.StatsTime:   {[]string{model.ByDay, model.ByProject, model.ByAgent, model.ByHarness}, []string{model.ByProject}},
 	model.StatsWaits:  {[]string{model.ByDay, model.ByProject, model.ByAgent, model.ByHarness}, []string{model.ByProject}},
 	model.StatsAgents: {[]string{model.ByDay, model.ByProject, model.ByAgent, model.ByHarness}, []string{model.ByDay}},
-	model.StatsChief:  {[]string{model.ByDay, model.ByProject, model.ByAgent, model.ByHarness}, []string{model.ByDay}},
 	model.StatsTokens: {[]string{model.ByDay, model.ByProject, model.ByAgent, model.ByHarness, model.ByModel}, []string{model.ByProject}},
 	model.StatsUsage:  {nil, nil},
+	model.StatsChief:  {nil, nil},
 }
 
 // resolve checks q for name's answer and resolves its range: to defaults to
@@ -123,7 +123,7 @@ func (s *Service) resolve(q model.StatsQuery, name string) (query, error) {
 	out.From, out.To = out.days[0], out.days[len(out.days)-1]
 	out.until = minTime(out.end, s.o.Now())
 	if allowed.keys == nil && (len(q.By) > 0 || q.Project != "" || q.Agent != "") {
-		return query{}, &BadQuery{Words: "stats_usage counts the account's windows, which are no agent's or project's: it takes from and to alone"}
+		return query{}, &BadQuery{Words: "stats_" + name + " counts nothing by agent or project: it takes from and to alone"}
 	}
 	var err error
 	if out.By, err = checkBy(q.By, allowed.keys, allowed.fallback); err != nil {
@@ -337,12 +337,8 @@ func (s *Service) count(ctx context.Context, q query, intents map[string]model.I
 	if err != nil {
 		return counted{}, err
 	}
-	errands, err := s.o.Store.ErrandsBegun(ctx, open[0], until)
-	if err != nil {
-		return counted{}, err
-	}
-	numbers := Count(events, errands, Span{Loc: s.o.Loc, From: open[0], Until: until, Intents: intents})
-	recorded := s.recorded(events, errands)
+	numbers := Count(events, Span{Loc: s.o.Loc, From: open[0], Until: until, Intents: intents})
+	recorded := s.recorded(events)
 	whole, today := s.wholeFrom(now), s.midnight(now)
 	held := map[string]bool{}
 	for _, start := range open {
@@ -383,15 +379,11 @@ func (s *Service) wholeFrom(now time.Time) time.Time {
 	return first
 }
 
-// recorded is the local days with an event or a begun errand: the days attn
-// was recording.
-func (s *Service) recorded(events []store.Event, errands []model.Errand) map[string]bool {
+// recorded is the local days with an event: the days attn was recording.
+func (s *Service) recorded(events []store.Event) map[string]bool {
 	out := map[string]bool{}
 	for _, e := range events {
 		out[e.At.In(s.o.Loc).Format(time.DateOnly)] = true
-	}
-	for _, e := range errands {
-		out[e.StartedAt.In(s.o.Loc).Format(time.DateOnly)] = true
 	}
 	return out
 }

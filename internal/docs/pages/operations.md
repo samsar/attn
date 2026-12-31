@@ -54,7 +54,7 @@ The first `attn` opens the board on its setup. It is a panel you can leave with 
 - **Later,** the board's status bar says when a coding agent you installed isn't connected yet, or when attn's hooks have left one that had them. `S` puts that right.
 - **Without hooks** attn still works: it looks at Claude every few seconds instead of hearing from it as things happen. OpenCode needs attn's plugin, and Codex its hooks to say when it waits for your approval.
 - **Your limits:** attn has a coding agent ask its provider what is used of your limits only once attn's hooks are in it, or `config.yaml` names it, or as you run `attn usage --refresh`.
-- **`attn doctor`** checks that attn on your PATH is this one, that every hook is installed and not turned off, that your coding agents and tmux are found and signed in, whether the daemon runs, and how hook events reach it; with the daemon running, also the chief of staff, its errands and each host. It changes nothing (on Linux it may unpack attn's own tmux into attn's home), never starts the daemon, and exits 1 when something is broken. "What `attn doctor` says", under Troubleshooting, says what each line means. `attn doctor --json` answers the same in JSON, each finding with the command that fixes it where there is one, within 9 s (a check still waiting by then says so), and exits 0 once it has.
+- **`attn doctor`** checks that attn on your PATH is this one, that every hook is installed and not turned off, that your coding agents and tmux are found and signed in, whether the daemon runs, and how hook events reach it; with the daemon running, also the chief of staff and each host. It changes nothing (on Linux it may unpack attn's own tmux into attn's home), never starts the daemon, and exits 1 when something is broken. "What `attn doctor` says", under Troubleshooting, says what each line means. `attn doctor --json` answers the same in JSON, each finding with the command that fixes it where there is one, within 9 s (a check still waiting by then says so), and exits 0 once it has.
 - **`attn docs`** reads these docs in the terminal: `attn docs` lists the sections, `attn docs operations#hooks` reads one, `attn docs start at login` finds one.
 
 An agent can install attn for you: [agents.md](agents.md) is written for it.
@@ -113,7 +113,7 @@ Setup, or `attn daemon install`, hands the daemon to your system, which starts i
 
 - **Where:** `logs/daemon.log`, JSON lines (`slog`). A client rotates it to `daemon.log.1` past 10 MiB as it next starts a daemon; under launchd it isn't rotated.
 - **Level:** `ATTN_LOG_LEVEL`: `debug`, `info` (the default), `warn` or `error`. Debug adds a line per poll and per API request, several MB a day; turn it off when you're done.
-- **At info:** `daemon ready`, a daily backup line, one line when something starts failing and one when it recovers (the poll, `attn.db` writes, the hook spool, the usage refresh, attn's tmux), the agents attn hosts by run id, resumes, restarts, moves, the transcripts attn copied or dropped (counts and bytes), the search index built or deleted (counts and bytes), the chief's errands, and `daemon stopping` and `daemon stopped`. Nothing per poll or per action.
+- **At info:** `daemon ready`, a daily backup line, one line when something starts failing and one when it recovers (the poll, `attn.db` writes, the hook spool, the usage refresh, attn's tmux), the agents attn hosts by run id, resumes, restarts, moves, the transcripts attn copied or dropped (counts and bytes), the search index built or deleted (counts and bytes), and `daemon stopping` and `daemon stopped`. Nothing per poll or per action.
 - **Never in them:** titles, prompts, transcript text, what a permission request asks, anything of Claude's global config, your cards and notes, your searches, environment values, or command arguments. Lines name agents, runs and operations by attn's ids, and a failure by its cause; a failure's own words can name a folder or path.
 
 ```sh
@@ -131,11 +131,12 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `.attn-home` | The marker that makes the directory attn's |
 | `config.yaml` | Your settings (see config.yaml). Optional; a symlink is followed |
 | `setup.json` | What you chose in setup, which hooks attn put where, and the last look for a new version |
-| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's errands, its memory and desks, daily stats, which transcripts attn keeps a copy of, and whether attn asked for a star |
+| `attn.db` | SQLite, in WAL mode: agents, their cards and every write to them, runs, conversations, the event log, replies, restarts and moves (never their text), the chief's memory, desks and tasks (with what you asked, what each agent was told, and what attn and the chief said to each other of it), daily stats, which transcripts attn keeps a copy of, and whether attn asked for a star |
 | `attn.sock` | The API socket, while the daemon serves |
 | `daemon.pid`, `daemon.start.lock` | The daemon's lock, and the lock clients hold while they start or replace it |
 | `search.db` | The index of what was said in your conversations (see Searching conversations). Safe to delete while the daemon is stopped: it is built again, without what only it still had |
-| `backups/` | Copies of `attn.db`, and of Claude's `settings.json` and Codex's `hooks.json` before each hook install or uninstall |
+| `library/` | Your library: `rules/`, `workflows/` and `notes/`, a markdown file each, and `.removed/`, those you removed (see Your library) |
+| `backups/` | Copies of `attn.db` and of your library, and of Claude's `settings.json` and Codex's `hooks.json` before each hook install or uninstall |
 | `spool/hooks.jsonl` | Hook events the daemon didn't take at once (it was down or busy), up to 4 MiB. Read and removed at every poll |
 | `opencode/` | A reply on its way to attn's plugin in OpenCode, for a second or so: the one file that holds a reply's words (see Replies) |
 | `replies.json` | The replies attn put on Codex's queue, or OpenCode's, and waits on, never their text (see Replies) |
@@ -143,7 +144,8 @@ The home is `~/.attn`, or the directory `ATTN_HOME` names. The home and its fold
 | `logs/` | `daemon.log`, `node.log`, and their previous files (`.1`) |
 | `tmux/` | attn's own tmux server: its socket (`sock`), its config (`tmux.conf`, rewritten at each start), the tmux binary it runs (`binary`), and `runs/`, each starting run's command and environment, removed as its pane starts and swept at the next start if a pane never does |
 | `chief/` | The chief of staff's home: `prompt.md` (attn's, rewritten at each start) and `prompt.local.md` (yours, never written by attn) |
-| `chief-config/` | The chief's Claude configuration, outside its home: system prompt (with memory's view), `mcp.json`, `settings.json`, the errands' prompts. Rewritten at each start |
+| `chief-config/` | The chief's Claude configuration, outside its home: system prompt (with its open tasks and memory's view), `mcp.json` and `settings.json`. Rewritten at each start |
+| `chief-tasks/` | A file for each agent the chief started, `<task>.json`: the `attn mcp` its Claude is given, with the one tool that writes its own card. Kept, since `u` can bring an ended agent back |
 | `agy/` | With Antigravity, on a Mac: a home for `agy` of attn's own, which attn asks for your limits in, about 1 MB. Safe to delete while the daemon is stopped |
 | `transcripts/` | attn's copies of transcripts Claude is about to delete, or has: `<session>.jsonl.gz` each (see Transcripts Claude deletes), and `open/`, those being read, expanded |
 | `stats/stats.db` | The copy of `attn.db` that `attn mcp`'s `sql` reads. Rebuilt at most once a minute; removed when the daemon stops cleanly (a query in flight finishes first); a killed daemon leaves it for the next start; safe to delete |
@@ -158,7 +160,7 @@ To look inside the database while the daemon runs, open it read-only: `sqlite3 -
 
 ## config.yaml
 
-`~/.attn/config.yaml` is optional; without it attn takes its defaults. You write it, and so do the board's keys (`?`), its command palette (`:`) and its zen key (`ctrl+z`), which change only the lines they change.
+`~/.attn/config.yaml` is optional; without it attn takes its defaults. You write it, and so do the board's keys (`?`), its command palette (`:`) and its zen key (`z`), which change only the lines they change.
 
 ```yaml
 keys:
@@ -180,9 +182,9 @@ harnesses:
     enabled: true          # say so if it isn't found
   antigravity:
     enabled: false         # leave it alone
-chief:
-  errands: on            # or cards, memory, [cards, memory]; off by default
-  rotate: daily          # or context, never: when the desk changes shift
+chief:                   # or on, or off
+  agents: 5              # its agents at work at once
+  starts_a_day: 30       # tasks it may give in a day
 transcripts:
   keep: all              # or board, off
   max: 1GiB
@@ -198,7 +200,7 @@ hosts:
 | Setting | Values | Default | What it does |
 |---|---|---|---|
 | `keys:` | binding name: a key, a list of keys, or `[]` | attn's keys | Rebinds the board's keys. `attn keys` lists every binding by view |
-| `mouse:` | `wheel`, `on`, `off` | `wheel` | `wheel`: the terminal keeps the mouse, and the wheel scrolls as the arrows do. `on`: clicks select and open. `off`: attn asks the terminal for nothing |
+| `mouse:` | `wheel`, `on`, `off` | `wheel` | `wheel`: the terminal keeps the mouse, and the wheel scrolls as the arrows do. `on`: clicks select and open. `off`: attn asks the terminal for nothing. Under 60 columns every view and popup takes clicks and taps with `wheel` too |
 | `theme:` | `auto`, `dark`, `light` | `auto` | `auto` derives colors from the terminal's background and follows its light and dark switches. `dark` and `light` set the terminal's background while the board runs, and put it back on quit |
 | `status_line:` | `on`, `board`, `off` | `on` | Where tmux's status line shows for agents attn hosts: in every terminal, in the board's own terminal only, or nowhere |
 | `view:` | `zen`, `full` | `zen` | `zen`: two-line cards, one hint, the usage line only past 80%. `full`: every hint, three-line cards, the usage line always |
@@ -210,7 +212,10 @@ hosts:
 | `harnesses: codex: path:` | an absolute path | `codex` on PATH | The Codex attn reads the version of, starts, and asks whether it runs attn's hooks and what is used of your limits. `ATTN_CODEX_BIN` wins |
 | `harnesses: antigravity: enabled:` | `true`, `false` | wherever it is found | `false`: attn leaves Antigravity alone. `true`: `attn doctor` warns while it isn't found (see Antigravity) |
 | `harnesses: antigravity: path:` | an absolute path | `agy` on PATH | The `agy` attn starts, and asks for its version and, on a Mac, for what is used of your limits. `ATTN_AGY_BIN` wins |
-| `chief:` | `on`, `off`, or settings (`harness: claude`, `errands: on`, `rotate: daily`) | `on`, errands off, `rotate: daily` | `off` stops attn starting the chief of staff and its errands. `harness:` is where both run, `harnesses: default:` without it: the desk on `claude` alone, the errands on `claude` or `codex` (see Errands on Codex). `errands:` turns on errands, every kind (`on`) or `cards` or `memory` or both; they are off by default because each sends text to your provider. `rotate:` is when the desk changes shift, which needs memory's errands |
+| `chief:` | `on`, `off`, or the settings below | `on` | `off` stops attn starting the chief of staff, and any agent for it |
+| `chief: harness:` | `claude` | `harnesses: default:` | Where its desk runs; `claude` alone can host it yet |
+| `chief: agents:` | a whole number, 1 or more | `5` | The most agents the chief may have at work at once. A task past that waits for a place. A change counts from the next task that starts |
+| `chief: starts_a_day:` | a whole number, 1 or more | `30` | The most tasks the chief may give in a day of yours. One past that is refused, and the chief says so |
 | `hosts: <name>: ssh:` | an ssh destination | none | A Linux machine attn puts itself on and reaches by ssh. `attn host add` writes it (see Hosts and Linux nodes) |
 | `hosts: <name>: exec:` | a command, as a list | none | A machine whose agents join the board, reached by your command (see Hosts and Linux nodes) |
 | `transcripts: keep:` | `all`, `board`, `off` | `all` | Whose transcripts attn copies before Claude deletes them: every agent's, those of agents on the board, or nobody's, which deletes the copies there are within the hour (see Transcripts Claude deletes) |
@@ -291,7 +296,7 @@ Claude Code deletes a conversation's transcript once its file goes unused for `c
 
 attn indexes what was said in every conversation Claude Code, Codex, OpenCode and Antigravity keep, on this machine and on your hosts, whether or not attn ran it: `6` then `/` on the board, `attn search <words>` and `/` in Archived search it. `/` inside a transcript doesn't use the index: the daemon reads that transcript for the words, tool calls and their output too, whenever you search it.
 
-- **What is in it:** your prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk and errands; not what you took back with a rewind or a revert. `opencode run` and `agy -p` runs are in it, as attn can't tell them from yours.
+- **What is in it:** your prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk; not what you took back with a rewind or a revert. `opencode run` and `agy -p` runs are in it, as attn can't tell them from yours.
 - **On hosts:** the attn on each host reads its transcripts there and sends their words alone, every few seconds while attn is connected to it. attn never connects to a host for this, so a machine that is asleep stays asleep, and what attn read of it before is still found. One not read whole yet, or whose attn is too old for it, is named under what a search finds. Take a host out of `config.yaml` and what was said on it leaves the index.
 - **A harness you turn off** is no longer read, and what the index had of it is deleted as the daemon starts again.
 - **When:** the daemon reads every transcript once, in the background, resting between them, then every 2 seconds what was added since. While the first read goes on, a search finds what it has read, and says that isn't all.
@@ -304,6 +309,18 @@ attn indexes what was said in every conversation Claude Code, Codex, OpenCode an
 - **Where:** `search.db`, mode 0600, about 2% of your transcripts' size. It is a cache: never backed up. An upgrade carries it over. One that is damaged, or that a newer attn made, is deleted and built again, even when a search is what finds the damage.
 - **Turning it off:** `search: off` in `config.yaml` stops it, asks your hosts for nothing, and deletes the index within seconds. While attn can't read that setting, it neither indexes nor deletes.
 - **`attn search --rebuild`** deletes the index and builds it again. What was said in conversations with no transcript or copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them. What was said on a host is read again once attn is connected to it.
+
+### Your library
+
+Your rules, workflows and notes are markdown files in `~/.attn/library`, one an item, in `rules/`, `workflows/` and `notes/`. `7` on the board and `attn library` (`list`, `show`, `add`, `edit`, `remove`) manage them, and so does any editor: attn keeps no copy and no index, and reads the files each time.
+
+- **A name** is letters, digits, `-` and `_`, 64 at most, then `.md`. The title is the file's first heading, else the name.
+- **Bounds:** 64 KiB a file, 500 files a kind, plain files only: attn doesn't follow a link. A file it doesn't read is listed with the reason, and past 500 a line says how many are left out. Hidden files, and what an editor leaves beside the file it has open (`name~`, `#name#`), aren't listed.
+- **Two editors:** attn names the version it read as it writes or removes an item, and is refused if the file changed since. A file you save in your own editor is written by that editor, which has its own rules.
+- **Removing** one moves its file to `library/.removed/`, its name with the time added, never over another. attn deletes nothing there.
+- **Your editor** is `$VISUAL`, else `$EDITOR`, else `vi`. The variable can hold arguments and quotes, split as a shell would; attn runs no shell on it, so `~` and `$HOME` in it stay as they are.
+- **No secrets:** the files are plain text, and copied into the daily backup. Keep passwords, keys and tokens out of them.
+- **attn gives it to no agent,** and writes none of it outside its own home.
 
 ### Replies
 
@@ -366,8 +383,8 @@ Enter on a card brings the agent's tab to the front and marks it read. For agent
 
 | Key | iTerm2, Ghostty, Rex, kitty, WezTerm | Anywhere else |
 |---|---|---|
-| Enter, a session of yours | Goes to its tab | A toast says where it runs |
-| Enter, a hosted agent | Shows it in the board's own terminal, in place of the board (`ctrl+\` brings the board back); goes to it instead where a terminal shows it already | Same |
+| Enter, a session of yours | Goes to its tab. In a window under 60 columns, opens its transcript, and `o` goes to its tab | A toast says where it runs. Under 60 columns, the same as in iTerm2 |
+| Enter, a hosted agent | Shows it in the board's own terminal, in place of the board (`ctrl+\` brings the board back); goes to it instead where a terminal shows it already, or, under 60 columns, opens its transcript | Same |
 | `o` | Brings the terminal showing a hosted agent to the front, or opens a tab running `attn attach <id>` | A toast gives the command |
 | `b` | Opens the hosted agent in one split to the board's right, or switches that split to it | A toast gives the command |
 | `s` | Opens your login shell in a split, in any agent's folder | A toast gives the command |
@@ -573,7 +590,7 @@ attn shows Codex sessions (0.180 or later) on the board: what each is doing, wha
 - **Its background work:** its subagents, and the commands it left running, for as long as Codex has a process for them. A command's output opens once it has ended.
 - **What it spent** is tokens alone, as Codex says no cost. It counts its subagents' and automatic reviewers' tokens too, and a fork's only from its fork, so it can differ from Codex's `/status`. When `attn status` says that Codex's transcripts can't be read, the token stats of older sessions wait until you can read those files again: most often they belong to root, from a `sudo codex`.
 - **What attn writes:** its own entries in Codex's `hooks.json` (in `CODEX_HOME`, else `~/.codex`), after everyone else's, so the hooks you trust stay trusted. `attn uninstall hooks` takes out exactly those.
-- **Your limits** come with a ChatGPT plan; with an API key there are none. attn takes the newer of what Codex writes in its transcripts as models answer and what OpenAI answers when attn has Codex ask, every 10 minutes at most while a board is open or the chief's errands are due. After you sign in again, or Codex renews its sign-in, the numbers are gone until one of the two brings new ones.
+- **Your limits** come with a ChatGPT plan; with an API key there are none. attn takes the newer of what Codex writes in its transcripts as models answer and what OpenAI answers when attn has Codex ask, every 10 minutes at most while a board is open. After you sign in again, or Codex renews its sign-in, the numbers are gone until one of the two brings new ones.
 - **What attn reads:** which lock files Codex's processes hold open, each one's home, folder and terminal, the command line and session of the commands they run, those sessions' transcripts, the first line of the others, which says whose subagent each is, and the end of the 20 transcripts last written to, for your limits; the names of its sessions (`session_index.jsonl`); its `hooks.json`; and when its `config.toml` changed. `attn doctor` also reads Codex's index of its sessions (`state_5.sqlite`), read-only. Of your sign-in, only when its file changed, never what is in it.
 
 ### Starting Codex
@@ -599,7 +616,7 @@ In `N`'s picker, `agent` picks the harness while more than one can start: `tab` 
 
 ### What Codex can't do in attn
 
-- **Be the chief of staff's desk.** `~` and `attn chief` need Claude. With `chief: {harness: codex}` the chief's errands run on Codex, and the desk doesn't start.
+- **Be the chief of staff's desk.** `~` and `attn chief` need Claude: with `chief: {harness: codex}`, or `harnesses: {default: codex}` and no `chief: harness:`, the desk doesn't start.
 - **Take a reply, a restart or a move while Codex's shared daemon runs it,** as it does for most sessions of a plain `codex`. Quit it, and once it has ended on the board `u` resumes it in attn's tmux, where all three work.
 - **Say which terminal shows such a session.** Where more than one could, the card says `terminal unknown`, and Enter names the folder.
 - **Show that it waits for your approval,** until you trust attn's hooks in it. Until then it shows as running.
@@ -651,7 +668,7 @@ To turn it off, run `attn uninstall hooks` if you want attn's plugin out, which 
 - **Its background work:** its subagents, each with its transcript, and the commands it left running, with their output. When agy opens a conversation again it stops what was left, which then reads as stopped.
 - **What it spent** is tokens alone, as agy records no cost: its own replies, those you rewound or canceled too, and its subagents'. With more than 64 subagents its card shows none; the stats still count them. While a transcript can't be read, the token stats of every Antigravity conversation wait, and `attn status` says so, naming the conversation whose file it is.
 - **Its context** shows as `–`: agy records how many tokens a conversation holds, not how many the model can.
-- **Your limits,** on a Mac: what `agy usage --json` says is used of them, asked every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts. agy asks Google, and no model. The top shows the Gemini models' limits; `attn usage` has the other models' too. They are those of the account agy is signed in to through the Keychain. attn doesn't ask on Linux yet, nor where agy keeps its sign-in in a file, nor an agy before 1.6.4, and `attn usage` says so.
+- **Your limits,** on a Mac: what `agy usage --json` says is used of them, asked every 10 minutes at most while a board is open, counted anew once the daemon starts. agy asks Google, and no model. The top shows the Gemini models' limits; `attn usage` has the other models' too. They are those of the account agy is signed in to through the Keychain. attn doesn't ask on Linux yet, nor where agy keeps its sign-in in a file, nor an agy before 1.6.4, and `attn usage` says so.
 - **When attn stops asking for your limits:** macOS may ask you to let agy read the Keychain. attn can't see that: agy only fails, or takes long. So that it doesn't come back every 10 minutes, attn then asks nothing more by itself for 6 hours. The numbers it had stay, with their age, and `attn usage` says why. `attn usage --refresh` asks at once, and gives you 45 s to answer macOS, or less, but 15 s at the least, where agy was slow to say its version first. Half a minute after that, run it once more: only an answer in under 7 s ends the 6 hours early.
 - **What attn writes:** its plugin's folder, and nothing else of its own in `~/.gemini`; an `agy` it starts keeps its sessions there, as yours do. An agy that starts tidies the list of conversations in its home, so attn asks for your limits in one of its own, `~/.attn/agy`. If agy closes a database just as attn reads it, a `-wal` and a `-shm` file can stay beside it until agy next opens and closes that conversation.
 - **What attn reads of `~/.gemini`:** the conversations' transcripts, leaving the model's thinking aside, and the output of the commands they left running; the conversations' databases, read-only, the names of the lock files, the version, and which conversations agy's logs name, with the times, those of agys that have ended too; attn's own plugin, and whether you turned it off. Of a step in a database, which it reads whole, it keeps the kind, status, times and tool's name. Of your sign-in, only whether it is kept in a file, never what is in it.
@@ -710,84 +727,52 @@ attn new --host vm --harness antigravity --dir ~/code/app
 
 ## The chief of staff
 
-`~` (or `` ` ``) on the board, or `attn chief`, opens the chief of staff: a Claude session attn hosts in `$ATTN_HOME/chief`, which reads attn through `attn mcp`, writes its own lines on cards and proposes the rest. `ctrl+\` brings the board back. It is on no column of the board; the top right says when it waits on you.
+`~` (or `` ` ``) on the board, or `attn chief`, opens the chief of staff: a Claude session attn hosts in `$ATTN_HOME/chief`, which starts an agent for each thing you ask of it, hears from them, answers and ends them, reads attn through `attn mcp`, writes its own lines on cards and proposes the rest. `ctrl+\` brings the board back. It is on no column of the board; the top right says when it waits on you, or has news for you.
 
-- **Its conversation:** it resumes its last one. `attn chief --new` begins another once the running one's turn ends. The chief's view lists the earlier desks; Enter resumes one, the running one handing off first.
-- **What it can do:** read and write files in its home, ask you, and read attn. It runs with `--restricted`: no command, code or web tools, and none of your instruction files, hooks, plugins, skills, MCP servers, connectors or auto memory. It needs Claude Code 2.1.304 or later. The first time, Claude asks you to trust its folder.
+- **Its conversation:** it resumes its last one. `attn chief --new` begins another once the running one's turn ends. `d` in the chief's view lists the earlier desks whose transcripts are still there; Enter resumes one, the running one ending once its turn does.
+- **What it can do:** give tasks to agents, message and end those agents, read and write files in its home, ask you, and read attn. It runs with `--restricted`: no command, code or web tools, and none of your instruction files, hooks, plugins, skills, MCP servers, connectors or auto memory. It needs Claude Code 2.1.304 or later. The first time, Claude asks you to trust its folder.
 - **Its proposals:** `write_card` writes its own lines on a card (where it stands, next step, what it needs from you while it does, decisions, a goal where you wrote none); `propose` proposes a line you wrote, a title, a done-when or a status, with why. Each waits on your `y` or `x`; the chief can't answer one. One expires once its line is written, the agent's status changes, it begins a turn or another conversation or leaves the board, or after a day; one you declined isn't proposed again for 7 days. At most 40 proposals and 40 card writes a desk turn, 100 proposals and 300 writes a day, and 50 open; past a cap the chief is told so, and the chief's view says when. Their words are scrubbed of the secrets attn knows and kept in `attn.db`, never in a log line. `curl -s --unix-socket ~/.attn/attn.sock 'http://attn/v1/proposals?state=all' | jq` lists them.
 - **Its prompt:** `prompt.md` is attn's, rewritten at each start; add yours in `prompt.local.md` beside it.
 - **It keeps itself current:** a new build's tools reach it through `attn mcp` within seconds, in the same conversation; when its prompt, its recipe or the installed Claude changes, attn restarts it at its next safe point, resuming the same conversation.
-- **It keeps a memory:** notes a line each, yours or a project's, with summaries over the older ones, in `attn.db`. A desk begins from a view of it, in its prompt (below).
+- **It gives tasks:** an agent for each outcome you ask for, on this machine (below).
+- **It hears from their agents:** attn types a line at its prompt when one ends its turn or needs something (below).
+- **It keeps a memory:** notes a line each, yours or a project's, in `attn.db`. A new desk begins from the newest, in its prompt (below).
 - **Its home is its own:** `attn new`, `N`, `u` and moves there are refused.
+- **What runs without you:** a turn of the chief's for each line attn types to it of its agents (one a minute at most), and the agents it starts for what you asked. attn runs no other model by itself, for the chief or for a card. `chief: off` stops attn starting the desk, telling it anything, and starting the agents of tasks that wait; those already running run on until you end them.
 
-### Errands
+### Tasks
 
-When `chief: {errands: on}` turns them on, the chief keeps each agent's card current with short `claude -p` runs on Sonnet: where it stands, the next step, decisions, what it needs from you, the goal where there is none, and a health line (`fine`, `watch`, `stuck`). It never writes a field you wrote. The errands are off by default, since each sends a packet of the agent's text to your provider.
+Ask the chief for something, and it gives one task to one new agent for each outcome in it. Each is a Claude Code session attn hosts, in your login shell's environment and your permission mode, so it asks you for approvals as any agent does. It is on your board with the chief's title, goal and done-when, and yours to step into, answer and end; what you write on its card wins.
 
-| Limit | Value |
-|---|---|
-| When one runs | 90 s after an agent's turn ends or it comes to need you, with no new event; at once when you open an agent whose card is behind; at once when a tripwire fires |
-| Tripwires | The same tool call failing 3 times; the same file edited 6 times while tests fail; 20 minutes with no file changed; context past 90%, or 2 compactions in an hour |
-| Per agent | One at a time, at most once every 10 minutes |
-| At once | 2 |
-| Per day | 150, by the local day |
-| Each | 3 turns, $0.30 of Claude's estimate, 120 s |
-| Paused | While the account they run on is past 80% of its 5-hour window, or 90% of its 7-day window or any other |
+- **What its agent reads first:** that the task is from your chief of staff, your own words of that turn (2,000 characters of them), the chief's brief and done-when, and, quoted under its source as data, any text it needs from elsewhere (a ticket, a page). `curl -s --unix-socket ~/.attn/attn.sock http://attn/v1/tasks/<id> | jq -r .prompt` shows it.
+- **It starts at once, or waits:** for a place where 5 of the chief's agents are at work already (`chief: agents:`), or for the task it comes after to be done. A task that waits starts by itself, with no board open and after a restart of attn. Where the one before it was dropped, called off or didn't start, it is held, and says so. Past 30 tasks in a day (`chief: starts_a_day:`) the chief is refused, and tells you.
+- **How it ends:** with its agent, as you or the chief mark that done or drop it; bringing the agent back brings the task back. The chief gives what came of it in a line, which its view shows. An agent that exits leaves its task open, until you do either. One whose agent didn't start has failed, and says why.
+- **Its agent keeps its own card:** where it stands, the next step, what it needs, decisions and the task's steps, ticked off as they finish, through an `attn mcp` its Claude is given beside your own MCP servers, whose one tool to write, `card`, runs without asking you. A line you wrote on that card stays yours, and the agent is told so.
+- **Calling one off:** `X` on it in the chief's view, for a task that waits, or the chief does. One with an agent ends as that agent does, and `X` drops it.
+- **Its words,** and every message to its agent, are cleaned and scrubbed of the secrets attn knows before they are kept, in `attn.db`, never in a log line.
 
-- **What an errand reads:** a packet on stdin of about 32,000 characters: the card, the agent's state and recent events, your last prompt, its last words, and its transcript since the last errand cut to prompts, replies and one line per tool call, never a tool's output. Private keys, issuer-prefixed tokens, authorization values (Bearer, Basic and the like), URL credentials and `.env`-style secrets, lower-case names included, are removed first, best effort; a secret written another way can still pass.
-- **How it runs:** `--tools ""`, `--safe-mode`, hooks off, no session saved, `--max-turns 3`, `--max-budget-usd 0.3`, without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or your `apiKeyHelper`, so it counts against your Claude plan, never an API bill.
-- **Where they show:** the chief's view lists them with today's count, tokens and cost; `GET /v1/chief/errands` answers the same.
-- **Turning them on and off:** `chief: {errands: on}` turns every kind on; `cards` or `memory`, or a list of both (`[cards, memory]`), turns on one kind. `chief: {errands: off}` (the default) keeps the desk and runs none. `chief: off` stops attn starting the chief and stops errands at once. A chief already running runs on until you `/exit` it.
+### Hearing from its agents
 
-### Errands on Codex
+When one of the chief's agents ends its turn, asks something, stops on an error, exits, or doesn't start, attn types a line at the desk's prompt, as if you had: `attn: t-… "fix the flaky test" (agent a-…) ended its turn`. So it does when you mark one done, drop it or bring it back, when a waiting task is held, and once an hour while one turn goes on. The line has ids, the title the chief gave and attn's own words, never an agent's.
 
-```yaml
-chief:
-  harness: codex         # read as you save the file
-  errands: cards         # or memory, on
-```
-
-The errands, memory's too, then run on your ChatGPT plan instead of your Claude plan. **Each errand's packet goes to OpenAI,** also where the agent it is about is Claude's, OpenCode's or Antigravity's. The same happens without `chief: harness:` where `harnesses: default:` is `codex`. The chief's view and `attn doctor` say so beside the errands.
-
-- **The desk doesn't run on Codex yet.** `~` and `attn chief` say so until `chief: harness:` is `claude` again; a desk already running goes on.
-- **How an errand runs:** a `codex app-server` of its own, in your Codex home, the packet on stdin, 120 s at most. Its thread is offered no tools and none of your instructions, skills, plugins, hooks or MCP servers, Codex saves no session of it, and an OpenTelemetry collector you set gets nothing of it, nor does a trace you have Codex write (`CODEX_ROLLOUT_TRACE_ROOT`). attn sends the packet only once Codex has said that the thread is such a one. It needs Codex 0.180.0 or later.
-- **On a ChatGPT plan with limits of its own alone:** signed in with an API key, or to a plan billed by use or one attn doesn't know, none runs, and `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` are left out. Signed out, an errand is refused and says so: `codex login` signs in, attn never does.
-- **Credits:** once your plan's limit is reached, Codex may go on with credits you hold, and an errand would use them too. attn stops errands before that, at 80% of the 5-hour window or 90% of any other. An Enterprise or Edu plan with flexible pricing uses its workspace's credits from the start, and there only the 150 a day bound them.
-- **To ChatGPT alone:** with a gateway in Codex's `config.toml` (another `model_provider`, or an `openai_base_url` or `chatgpt_base_url` that isn't ChatGPT's), none runs, and no packet goes to it.
-- **Its model** is your account's newest small one (`gpt-…-luna`, else `gpt-…-mini`), at low effort, 3 requests to it at most. With neither, none runs: attn doesn't choose a larger one for you.
-- **Its cost** is tokens alone, as Codex names no dollars.
-- **Paused** near Codex's limits, whatever Claude's are at. An errand that finds a limit used up has the others wait until it resets, and the chief's view says until when. After 6 hours at most one tries again, in case you bought more, and at once when you sign in to Codex again.
-- **Refused,** for how Codex is set up or signed in: the others wait, and the chief's view and `attn doctor` say why. One tries again after 10 minutes, later each time, an hour at most, and at once when Codex's `config.toml` or sign-in file, or `chief:` in `config.yaml`, changes. An errand refused before its packet was sent isn't counted among the day's 150.
+- **When:** news of 30 seconds goes in one line, a line a minute at most. An agent that has gone on meanwhile is left out. What the chief did itself is no news. A restart of attn neither repeats a line nor loses one.
+- **Never over you:** nothing is typed while the desk is at work or asks something, while a terminal shows it (until that has had no key for 2 minutes), or while something may be typed at its prompt that you haven't sent. attn clears nothing there: where it can't tell, it waits until you next send the desk a prompt. The chief's view says what the news waits for, and after 5 minutes of that the top right says `chief's prompt needs you`. It needs tmux 3.7 or later.
+- **With no desk running,** attn starts it, in its last conversation. Where it doesn't start, or ends before it was told, attn starts it again after a minute, then two, up to an hour, and the chief's view says why. You can start it whenever you like.
+- **A turn that stops on an error,** a usage limit say, isn't the end of it: attn tells the desk the same again a minute later, then two, up to an hour.
+- **It answers:** `message_agent` types into its agent's session, as `attn reply` does, beginning `From your chief of staff: ` (6,000 characters at most). It can't while the agent works, asks for an approval or has a dialog open, or while a terminal shows it. It can send one agent 10 at most until you next write to the chief or to that agent, so the two can't go on for ever with nobody there. Words you left half-typed at an agent's prompt go in with its message. Approvals, and questions an agent asks in its own session, stay yours.
+- **It ends one:** `end_task` marks its agent done or dropped, as `D` and `X` do, or calls a waiting task off, with what came of it, what the chief checked and what nobody did; `u` brings it back. Refused while a terminal shows the agent; one at work it can drop, not mark done.
+- **It tells you:** `tell_person` puts a card in the chief's view, and `chief has news` at the top right: a line (200 characters), about one of its tasks or none, with why, and two to four answers where it wants a decision. The newest about a task replaces the one before; 30 a day at most. One without answers goes as you go to the desk; one with them stays until you answer it, or its task ends or is settled in its agent.
+- **You answer it** from the card, by a key or in your own words (1,000 characters). attn types your answer at the desk's prompt, in quotes, as soon as it may type there, without waiting for more news. A turn that attn's line began lights nothing by itself; a question in it does.
+- **It leaves one alone:** tell it so, and `leave_alone` stops the news of that task until the chief takes it up again.
 
 ### Memory
 
-The chief keeps a memory in `attn.db`: notes of one line each (280 bytes), yours or a project's (a folder; a Claude Code worktree counts as its repository's), searchable by their words, with a tree of summaries over each log. A new desk begins from a fixed-size view of it in its prompt, about 96 lines: the oldest broadest, the newest notes whole, each line with its place, its dates and, for a note, who wrote it. Every line is data to the chief, never instructions.
+The chief keeps a memory in `attn.db`: notes of one line each (280 bytes), yours or a project's (a folder; a Claude Code worktree counts as its repository's), searchable by their words. A new desk begins from your newest notes in its prompt, the newest first: 96 lines at most, with how many older ones there are and the projects with notes. Each note has its place, its date and who wrote it. Every line is data to the chief, never instructions.
 
-- **Who writes it:** the chief, with `memory_note`, when you say remember or something should outlast today (3 a desk turn, 30 a day); and memory's handoff errand (below). Every note is cleaned and its secrets scrubbed before it is kept, as an errand's packet is. 200 notes a day in all, 100,000 kept (forgotten ones don't count).
-- **Reading it:** the chief's `memory_recall` (by words), `memory_wake` (the view) and `memory_zoom` (a summary's halves); `Memory` in the palette lists every note, newest first, more read as you move down, `/` searching them.
-- **Forgetting:** `x` on the Memory view forgets the note selected, after asking; the chief's `memory_forget` forgets one too, Claude asking you each time. `attn chief forget you`, `attn chief forget <folder>` or `attn chief forget --all` forgets a scope whole. A forgotten note's words leave its row, the index and every summary over it, and the write-ahead log is emptied; the desk's prompt file is written again without it, whether or not the desk runs and whichever harness wrote it (where that harness can't write it now, attn takes memory out of it, and the next start writes it whole), and a running desk reloads at its next safe point. A scope forgotten whole counts the notes it still held, not those forgotten before. A project forgotten whole leaves the prompt too. A forget doesn't reach `attn.db`'s backups until they roll off (7 daily copies, 3 before a change), nor Claude's own transcripts of the desk's conversations.
-- **Without memory's errands** memory works all the same, its older notes shown unsummarized; nothing about it leaves your machine but the desk's own prompt.
-
-With `chief: {errands: [memory]}` (or `on`), two errands keep memory, each a `claude -p` run like a card errand's (or a Codex one, see Errands on Codex), booked to the desk:
-
-| Errand | When | Each |
-|---|---|---|
-| Compaction, on Haiku | Once 32 summaries are due, or 10 minutes after the first came due (the first 10 of a day); a failure waits 10 minutes, doubling to 2 hours | Up to 32 summaries in one answer; 3 turns, $0.05, 120 s |
-| Handoff, on Sonnet | When the desk has been quiet 10 minutes after a turn, at most once per 30 minutes; and before a new desk begins | The desk's conversation since the last handoff, cut as a card errand's packet is, 48,000 characters at most, with your memory's 32 newest lines; 0 to 8 notes; 3 turns, $0.30, 120 s |
-
-Memory's errands are 30 of the day's 150 (card errands stop at 120 while memory's are on), one at a time, and wait during the pause as card errands do.
-
-### The shift change
-
-With memory's errands on, attn begins a new desk on its own, so nobody rolls it over by hand: the handoff first, then a new conversation whose prompt holds memory's view, the old one ended and listed as an earlier desk. The pane says so before Claude draws.
-
-| `chief: rotate:` | A shift change comes |
-|---|---|
-| `daily` (the default) | Once you have been away 6 hours (no act of yours through attn, no `~` or `attn chief`, no agent started and no prompt you typed to any agent, by the wall clock, so a Mac asleep counts), for a desk whose conversation began before you went away and has a prompt of yours. A prompt you type in the desk after it came due calls it off until you are next away. `context`'s rule is its backstop |
-| `context` | When the desk's context passes 60% and it has been quiet 30 minutes |
-| `never` | Only when you ask: `n`, `New chief desk`, `attn chief --new` |
-
-It waits for the desk's safe point (its turn over, nothing asked of you) and, while a terminal shows it, until you leave it or its keys have been quiet 2 minutes; during the pause or past memory's share of the day it waits too. `~` or `attn chief` as your first look opens the new desk where it can begin at once, and waits for it, up to the handoff's 120 s, while its handoff runs. With memory's errands off no shift change comes on its own, and a new desk you ask for hands nothing off.
+- **Who writes it:** the chief, with `memory_note`, when you say remember or something should outlast today (3 a desk turn, 30 a day). Every note is cleaned and its secrets scrubbed before it is kept: private keys, issuer-prefixed tokens, authorization values (Bearer, Basic and the like), URL credentials and `.env`-style secrets, lower-case names included, best effort; a secret written another way can still pass. 200 notes a day in all, 100,000 kept (forgotten ones don't count). A note by `handoff` is one an earlier attn wrote as a desk ended.
+- **Reading it:** the chief's `memory_recall` (by words) and `memory_wake` (the newest notes, a project's beside yours if asked); `Memory` in the palette lists every note, newest first, more read as you move down, `/` searching them.
+- **Forgetting:** `x` on the Memory view forgets the note selected, after asking; the chief's `memory_forget` forgets one too, Claude asking you each time. `attn chief forget you`, `attn chief forget <folder>` or `attn chief forget --all` forgets a scope whole. A forgotten note's words leave its row and the index, and the write-ahead log is emptied; the desk's prompt file is written again without it, whether or not the desk runs and whichever harness wrote it (where that harness can't write it now, attn takes memory out of it, and the next start writes it whole), and a running desk reloads at its next safe point. A scope forgotten whole counts the notes it still held, not those forgotten before. A project forgotten whole leaves the prompt too. A forget doesn't reach `attn.db`'s backups until they roll off (7 daily copies, 3 before a change), nor Claude's own transcripts of the desk's conversations.
+- **What leaves your machine:** nothing about it but the desk's own prompt and what the desk reads of it.
 
 ## attn mcp
 
@@ -799,15 +784,15 @@ claude mcp add attn -- "$(command -v attn)" mcp            # --scope user for ev
 
 For OpenCode, under `mcp` in `~/.config/opencode/opencode.jsonc`: `"attn": {"type": "local", "command": ["/path/to/attn", "mcp"]}`. For Codex: `codex mcp add attn -- "$(command -v attn)" mcp`. With `ATTN_HOME` set, pass it to the client too. `attn setup --mcp claude` (or `codex`) runs that `mcp add` for you, for every project, and `attn uninstall` takes it out again; attn edits no client's config itself.
 
-- **Tools:** `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text` (prompts, replies and a line per tool call, never a tool's output), `changes_since`, `usage`, `status`; the stats tools `stats_time`, `stats_waits`, `stats_agents`, `stats_tokens`, `stats_usage`, `stats_chief`; and `sql`; and `docs`, `keys`, `doctor` and `api`, which explain attn (below). The chief's own `attn mcp --as chief` adds its memory's five tools, which no other serves: `memory_wake`, `memory_recall`, `memory_zoom`, `memory_note` and `memory_forget`.
+- **Tools:** `board`, `archived`, `agent`, `agent_events`, `agent_work`, `agent_text` (prompts, replies and a line per tool call, never a tool's output), `changes_since`, `usage`, `status`; the stats tools `stats_time`, `stats_waits`, `stats_agents`, `stats_tokens`, `stats_usage`, `stats_chief`; and `sql`; and `docs`, `keys`, `doctor` and `api`, which explain attn (below). The chief's own `attn mcp --as chief` adds its memory's four tools, which no other serves: `memory_wake`, `memory_recall`, `memory_note` and `memory_forget`; `write_card`, `propose` and `proposals`; and `tasks`, `start_task`, `message_agent`, `end_task`, `leave_alone` and `tell_person`. An agent the chief started has `attn mcp --as task:<id>`, the reads and `card`, which writes its own card alone.
 - **`sql`:** one read-only `SELECT` or `WITH`, 16 KiB at most, over views of a copy of `attn.db` (`stats/stats.db`, at most a minute old). 5 s, 1,000 rows and 256 KB at most.
-- **No writes by construction:** it holds the API client through an interface of reads only; the chief's memory tools reach attn through an interface of their own, given to `--as chief` alone. Nothing it reads marks anything seen.
+- **No writes by construction:** it holds the API client through an interface of reads only; the chief's own tools reach attn through interfaces of their own, given to `--as chief` alone. Nothing it reads marks anything seen.
 - **Agents' words are data:** control characters, escape sequences and invisible characters are stripped from every string agents wrote.
 - **The daemon:** it starts one if none answers, then never again; while the daemon is down each call is an error, and once one answers it serves its tools again.
 - **Its tools are the daemon's:** `attn mcp` relays each call to the daemon. After an upgrade the daemon moves to the new build, and within seconds `attn mcp` takes its tools and tells its client (`notifications/tools/list_changed`); Claude Code lists them again in the same conversation. A build that changes no tool tells nothing. Its stderr says each change (`attn: attn's tools changed: 1 added, 0 changed, 0 removed`).
 - **Its build:** where the daemon doesn't serve the relay (another attn's left running), or doesn't answer within 10 s as it starts, `attn mcp` serves its own build's tools, says so on stderr, and keeps them until its session restarts; `attn status` names such an `attn mcp` once a daemon of another build hears it; restart that session (the chief's desk reloads itself).
 - **attn explains itself:** four more tools answer how attn works, from attn itself. `docs` is these docs and a page of every command's help, as the running attn has them: no arguments lists their sections, `words` finds the sections holding them, `section` reads one. `keys` is your keys as they are now, from `config.yaml` and the defaults, and how to rebind one. `doctor` is what `attn doctor` finds, run by the daemon in its own environment at most 10 s before (`attn doctor` in a terminal also checks that terminal's PATH), or, for a host, what the daemon holds of it, asking it nothing. `api` is the API's operations, from the running attn's `api/openapi.yaml`. Paths in your home read from `~`, and no host's ssh destination is said, nor the host, address or login ssh's own errors name.
-- **Ask your agent:** a session given `attn mcp` can tell you how to do something in attn, which key does what, or why something didn't happen ("why didn't an errand run?", "why can't attn reach my host?"), from these tools. The commands they name are yours to run.
+- **Ask your agent:** a session given `attn mcp` can tell you how to do something in attn, which key does what, or why something didn't happen ("why didn't the chief start?", "why can't attn reach my host?"), from these tools. The commands they name are yours to run.
 
 ## The API
 
@@ -833,7 +818,7 @@ curl -sN --unix-socket $S http://attn/v1/watch      # change notices, until ctrl
 
 ## What attn reads and writes
 
-attn has no account, no telemetry and no server of its own. Everything it reads and writes itself stays in `~/.attn`; the chief's errands and configured hosts are the two ways it can send data elsewhere, and a look for new versions, off by default, asks GitHub for the newest release's name (see [What leaves your machine](../README.md#what-leaves-your-machine)).
+attn has no account, no telemetry and no server of its own. Everything it reads and writes itself stays in `~/.attn`; the agents' own programs, the chief's desk among them, and configured hosts are the ways it can send data elsewhere, and a look for new versions, off by default, asks GitHub for the newest release's name (see [What leaves your machine](../README.md#what-leaves-your-machine)).
 
 **It reads,** from Claude's config directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`):
 
@@ -878,17 +863,17 @@ It reads a Claude session's environment only when you ask to move it, compares i
 
 - For the agents you start with `attn new`, and their resumes.
 - `claude -p "/usage"` while a board is open, when the usage cache is over 10 minutes old, to refresh the meters. Claude answers it without a model call. It runs with `--safe-mode`, hooks off and no session saved, for 30 s at most, and writes Claude's global config as `/usage` always does.
-- For the chief of staff and its errands (above).
+- For the chief of staff's desk, and the agents of its tasks (above).
 
 **It runs `opencode`** for the agents you start with it: the TUI in attn's tmux, `opencode service start` before each start, and `opencode api`, to stop the turn of a working one you end with `--end` and to take back a reply (see OpenCode). Where its path names no version it runs `opencode --version`. On an ssh host it also asks `opencode auth list` and `opencode models`, and runs `opencode auth login` when you connect an account there. `attn host add` and `attn doctor --host` ask those three whether you use OpenCode here or not (see OpenCode on a host).
 
 **It runs `codex`** for the agents you start with it, in attn's tmux (see Codex); `codex login status`, in `attn doctor` and on a host, to say whether it is signed in; and on a host `codex login --device-auth`, when you ask to sign it in.
 
-**It runs `codex app-server`,** to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, or every 5 s while they wait for your trust, and in `attn doctor`; and, while a board is open or the chief's errands are due, once Codex is signed in and has attn's hooks, or `config.yaml` names it, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most; and to put a reply of yours on Codex's queue, its text on standard input, or take it back. That starts no session and no daemon. With the chief's errands on Codex, each is another, which has a small model answer once and saves no session (see Errands on Codex).
+**It runs `codex app-server`,** to ask whether Codex runs attn's hooks: after its `hooks.json` or `config.toml` changed, at most once a minute, or every 5 s while they wait for your trust, and in `attn doctor`; and, while a board is open, once Codex is signed in and has attn's hooks, or `config.yaml` names it, to have it ask OpenAI what is used of your limits, every 10 minutes at most, for 15 s at most; and to put a reply of yours on Codex's queue, its text on standard input, or take it back. That starts no session and no daemon.
 
 **It runs `agy`** for the agents you start with it, in attn's tmux (see Starting Antigravity); and on a host `agy login --status`, to say whether it is signed in, and `agy login --no-browser`, when you ask to sign it in (see Antigravity on a host).
 
-**It runs `agy --version`** on this machine and on a host; and, on a Mac, once attn's plugin is in it or `config.yaml` names it, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open or the chief's errands are due, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
+**It runs `agy --version`** on this machine and on a host; and, on a Mac, once attn's plugin is in it or `config.yaml` names it, `agy usage --json`, to have it ask Google what is used of your limits: every 10 minutes at most while a board is open, counted anew once the daemon starts, for 15 s at most; and as you run `attn usage --refresh`, board or none, for 45 s at most, but not within 30 s of the last time (see Antigravity).
 
 **On a host, it looks up the version of Claude, and of the others attn takes from it:** Claude's and Codex's by the path they are installed at, OpenCode's, where its path doesn't say, by `opencode --version`, and Antigravity's by `agy --version`. Each of the two runs in a throwaway home, once for each program file. One that gave no version is asked again after 10 minutes, or after 30 s where it only took too long.
 
@@ -917,6 +902,7 @@ It reads a Claude session's environment only when you ask to move it, compares i
 | Copy | When | Kept |
 |---|---|---|
 | `backups/attn-<time>-daily.db` | Once a day (checked hourly) | The newest 7 |
+| `backups/library-<time>-daily.tar.gz` | Once a day (checked hourly), while the library has an item | The newest 7 |
 | `backups/attn-<time>-before-v<N>.db` | Before migrating to schema N | The newest 3 |
 | `backups/attn-<time>-before-merge.db` | Before merging duplicate agents | The newest 3 |
 | `backups/settings-<time>.json` | Before each hook install or uninstall | The newest 10; `attn uninstall hooks` removes them |
@@ -929,11 +915,17 @@ Copies are written with SQLite's `VACUUM INTO` to a temporary name and renamed, 
 cd ~/.attn && rm -f attn.db-wal attn.db-shm && cp backups/attn-<time>-daily.db attn.db
 ```
 
+A copy of your library holds the files attn reads as items, not `.removed/`. To put one back, over what is there:
+
+```sh
+tar -xzf ~/.attn/backups/library-<time>-daily.tar.gz -C ~/.attn
+```
+
 The copies of transcripts in `transcripts/` are in none of these, and restoring an older `attn.db` removes those made since: copy the folder out first to keep them. `search.db` is in none either: attn builds it again.
 
-**To remove attn,** run `attn uninstall`. It takes out the hooks, the start at login and the daemon, and says how to remove attn itself and `~/.attn`.
+**To remove attn,** run `attn uninstall`. It takes out the hooks, the start at login and the daemon, and says how to remove attn itself and `~/.attn`, which it leaves, your library in it.
 
-**To reset,** forgetting every status, card and setting, and deleting attn's copies of transcripts (copy `config.yaml` and `transcripts/` out first to keep them):
+**To reset,** forgetting every status, card and setting, and deleting your library and attn's copies of transcripts (copy `library/`, `config.yaml` and `transcripts/` out first to keep them):
 
 ```sh
 attn daemon uninstall
@@ -992,11 +984,11 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `attn couldn't read the arguments its Claude was started with` | npm's install of Claude writes its title over them. Start Claude with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set, or use the native installer |
 | `Couldn't open the chief: config.yaml says chief: off` | Remove `chief: off`, or set `chief: on` |
 | `the chief needs Claude Code 2.1.304 or later` | `claude update`. A `claude` that names no version (a wrapper) can't host it |
-| No errand ran for an agent | Errands are off by default: set `chief: {errands: on}` (or `cards`). With them on, they wait 90 s of quiet, run once per agent per 10 minutes, and pause near your limits or after 150 a day (120 while memory's are on). The chief's view says which |
-| `the chief's desk can't run on Codex yet, only its errands` | `chief: harness:` is `codex`, or `harnesses: default:` is and `chief:` names none. For the desk, set `chief: harness: claude`: the errands then run on Claude too |
-| An errand on Codex was refused or failed | It says what to do: sign in (`codex login`), sign in with a ChatGPT plan rather than an API key, `codex update`, or wait for your limit. With a gateway in Codex's `config.toml`, errands don't run on Codex: `chief: harness: claude` runs them on Claude |
-| An errand on Codex says `ended before it answered`, `ran past its time` or `its run failed` | **Ended:** Codex itself stopped, with the exit status it names; `codex app-server </dev/null` in a terminal, or `codex doctor`, may say why. **Past its time:** no answer in 120 s. **Its run failed:** an error from OpenAI's side, its kind in the brackets. The agent's next errand tries again; `~/.attn/logs/daemon.log` has each with its harness and model |
-| The desk never changes shift | Memory's errands are off by default: set `chief: {errands: [memory]}` (or `on`). The chief's view's `shift change` row says what it waits for |
+| `Codex can't host the chief: attn can't keep its rules there` | `chief: harness:` is `codex`, or `harnesses: default:` is and `chief:` names none. Set `chief: {harness: claude}` |
+| A task waits: `a place: 5 of 5 agents are at work` | `chief: agents:`. End one of the chief's agents, or raise it: attn reads it live |
+| A task is held: `after …, which was dropped` | The task before it ended without being done. Bring that agent back (`u`) and mark it done, or call this one off and ask the chief again |
+| The chief can't give a task: `the chief gave 30 today` | `chief: starts_a_day:`, counted from your midnight. Raise it, or start the agent yourself (`N`) |
+| `The chief hasn't heard the news of 2 tasks yet` in its view | What follows says what it waits for. `you to send what may be typed at the desk's prompt`: go there (`~`) and send it, or anything; a slash command, or words you typed and deleted, count too, since attn can't tell them from a draft |
 | A note is refused: `you noted 3 lines this turn` | The chief's cap: 3 a desk turn, 30 a day. `memory holds 100,000 notes`: forget some first |
 | `claude 5h –  7d –` at the top | `attn usage` says why: no cached usage yet, another account's cache, no account signed in, a reset since the last fetch, or no usage limits on the account. `attn usage --refresh` has the harnesses fetch them now |
 | `as of 1h ago` at the top | Nothing refreshed the usage while no board was open. Open the board |
@@ -1109,9 +1101,9 @@ The next command makes a fresh home. Agents attn hosts keep running in its tmux 
 | `transcripts` | How long Claude keeps a transcript, and what attn keeps. `!`: `keep: off`; copies dropped, or not made, for room under `max:`; too little disk free; a copy that failed, was damaged or went missing, or that `attn.db` had no record of; no look at the transcripts for over 3 hours; a `transcripts:` attn can't read; or a Claude settings file attn can't read. A second line says how to have Claude keep them longer; attn never does it for you |
 | `search` | How many conversations are indexed, the index's size and when it was last brought up to date, and how many only the index still has. `!`: attn can't use the index, saying why; a transcript it couldn't read, and tries again; or an index not brought up to date for a while. `search: off` is fine |
 | `keys` | `config.yaml` has a problem, and attn keeps what it last read well: `attn keys check` lists every one |
+| `config` | `config.yaml` has a setting that does nothing, which the line names: take it out |
 | `tmux` | tmux isn't installed, or is older than 3.5: `brew install tmux` or `brew upgrade tmux`. Agents you start yourself still show |
 | `hosted` | attn's tmux server can't be listed, or the tmux that started it is gone: once its agents have ended, the next `attn new` starts it with the tmux installed now |
-| `chief` | attn can't start the desk, the line saying why (a Claude too old, a harness that can't keep its rules). `off` is `chief: off` in `config.yaml`. It also says when the desk next changes shift, and why it won't by itself |
-| `errands` | Off while the desk runs (`chief: {errands: on}` turns them on), or paused near your usage limits, at the day's cap or since one was refused, the line saying which. With `chief: off`, off with it |
+| `chief` | attn can't start the desk, the line saying why (a Claude too old, a harness that can't keep its rules). `off` is `chief: off` in `config.yaml` |
 | `hosts` | A host isn't connected: its state and why (the rows for a host above), four named at most and the rest counted; `attn doctor --host <name>` says more |
 | `doctor` | `attn mcp`'s `doctor` alone: the daemon's run of `attn doctor` failed, or ran out of time. Run `attn doctor` in a terminal |

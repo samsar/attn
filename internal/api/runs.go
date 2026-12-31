@@ -84,7 +84,6 @@ func (s *Server) startRun(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
-	s.looked(r)
 	// The wait ends when its client leaves, or when the daemon begins to stop,
 	// which would otherwise wait it out.
 	ctx, cancel := context.WithTimeout(r.Context(), waitOn(host))

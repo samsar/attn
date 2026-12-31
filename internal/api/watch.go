@@ -25,13 +25,10 @@ type hub struct {
 	max       int
 	onWatched func(bool) // told when the node is first watched, and when no longer
 
-	mu    sync.Mutex
-	start uint64 // the sequence this daemon started at
-	seq   uint64
-	subs  map[*subscriber]struct{}
-	// held means the chief's errands are due, which counts as a watcher (hold),
-	// as an open board does.
-	held   bool
+	mu     sync.Mutex
+	start  uint64 // the sequence this daemon started at
+	seq    uint64
+	subs   map[*subscriber]struct{}
 	closed bool
 	done   chan struct{} // closed on shutdown
 	// watchMu serializes onWatched notifications outside mu so SetWatched
@@ -106,24 +103,14 @@ func (h *hub) unsubscribe(sub *subscriber) {
 	h.notifyWatched()
 }
 
-// hold sets whether the chief's errands are due: while they are, the node is
-// watched as for an open board, so it refreshes the account's usage, which
-// their pause reads.
-func (h *hub) hold(due bool) {
-	h.mu.Lock()
-	h.held = due
-	h.mu.Unlock()
-	h.notifyWatched()
-}
-
 // notifyWatched calls onWatched outside mu whenever whether the node is
-// watched (a stream is open, or errands are due) differs from the last value
+// watched (a stream is open) differs from the last value
 // notified. watchMu preserves notification order without holding mu.
 func (h *hub) notifyWatched() {
 	h.watchMu.Lock()
 	defer h.watchMu.Unlock()
 	h.mu.Lock()
-	now := len(h.subs) > 0 || h.held
+	now := len(h.subs) > 0
 	if now == h.notified {
 		h.mu.Unlock()
 		return

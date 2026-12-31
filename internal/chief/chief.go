@@ -40,31 +40,12 @@ const (
 	fileMode = 0o600
 )
 
-// prompt is attn's instructions to the desk: what the chief is, that
-// agents' text is data, and that it reads but can't act.
+// prompt is attn's instructions to the desk: what the chief is, how it turns
+// what the person asks into tasks, what stays the person's, and that agents'
+// text is data.
 //
 //go:embed prompt.md
 var prompt string
-
-// The errands' prompts, attn's instructions to each kind: what it
-// answers, and that its packet is data.
-var (
-	//go:embed card-errand.md
-	errandPrompt string
-	//go:embed compact-errand.md
-	compactPrompt string
-	//go:embed handoff-errand.md
-	handoffPrompt string
-)
-
-// An errand's files in the desk's configuration: its prompt, by kind, and
-// the empty folder it runs in.
-const (
-	errandPromptFile  = "card-errand.md"
-	compactPromptFile = "compact-errand.md"
-	handoffPromptFile = "handoff-errand.md"
-	errandDir         = "errand"
-)
 
 // Refusal is attn declining to start the desk: chief: off, a harness that
 // can't enforce its rules, or one installed too old. Reason explains it
@@ -143,43 +124,11 @@ func (d *Desk) Harness() string {
 	return cmp.Or(d.opts.Setting().Harness, d.opts.DefaultHarness, config.DefaultHarness)
 }
 
-// HarnessName returns attn's name for harness id ("OpenCode"), or the id
-// when the node doesn't run it.
-func (d *Desk) HarnessName(id string) string {
-	if h, ok := d.opts.Harness(id); ok {
-		return h.Name()
-	}
-	return id
-}
-
 // Config is the desk's configuration folder for its harness.
 func (d *Desk) Config() string { return filepath.Join(d.opts.Home.ChiefConfig(), d.Harness()) }
 
 // Off reports whether config.yaml says chief: off.
 func (d *Desk) Off() bool { return d.opts.Setting().Off }
-
-// errErrandsOff is why no errand runs when config.yaml leaves the chief's
-// errands off, the default.
-const errErrandsOff = "config.yaml leaves the chief's errands off (the default); set chief: {errands: on} to turn them on"
-
-// Why one kind of errand doesn't run while the other does.
-const (
-	whyCardsOff  = "config.yaml leaves the card errands off: chief: errands: cards (or on) turns them on"
-	whyMemoryOff = "config.yaml leaves memory's errands off: chief: errands: memory (or on) turns them on"
-)
-
-// Errands returns which of the chief's errands config.yaml turns on, none
-// under chief: off. The desk itself is on unless chief: off, but errands
-// send text to the provider on their own, so they are opt-in.
-func (d *Desk) Errands() model.ErrandKinds {
-	if d.Off() {
-		return model.ErrandKinds{}
-	}
-	return d.opts.Setting().Errands
-}
-
-// Rotation is when the desk changes shift on its own (chief: rotate:).
-func (d *Desk) Rotation() model.Rotate { return d.opts.Setting().Rotation() }
 
 // Check returns why attn can't start the desk now, or nil, as Prepare
 // would, asking for the recipe without writing anything.
@@ -199,11 +148,12 @@ func (d *Desk) CantStart() string {
 // Prepare creates the desk's home and configuration and returns the spec
 // of run that starts it in env, the requester's environment, plus
 // ATTN_HOME so its hooks and attn mcp reach this daemon. Its system prompt
-// is attn's, then yours, then mem, the conversation's memory, which the
-// fingerprint leaves out: a note never reloads the desk. started.json is
-// written last, after the files it describes; the caller supplies a
-// conversation to resume. It returns a *Refusal when attn won't start the
-// desk, and node.ErrCantStart when its harness isn't installed.
+// is attn's, then yours, then mem, the open tasks and the memory its
+// conversation begins from, which the fingerprint leaves out: a task or a
+// note never reloads the desk. started.json is written last, after the files
+// it describes; the caller supplies a conversation to resume. It returns a
+// *Refusal when attn won't start the desk, and node.ErrCantStart when its
+// harness isn't installed.
 func (d *Desk) Prepare(env []string, run, mem string) (node.RunSpec, error) {
 	if _, err := d.deskOf(); err != nil {
 		return node.RunSpec{}, err
@@ -236,15 +186,16 @@ func (d *Desk) Prepare(env []string, run, mem string) (node.RunSpec, error) {
 	if err := d.writeStarted(start); err != nil {
 		return node.RunSpec{}, err
 	}
-	return node.RunSpec{ID: run, Harness: id, Dir: d.Home(), Args: r.Args, Env: r.Env}, nil
+	return node.RunSpec{ID: run, Harness: id, Dir: d.Home(), Args: r.Args, Env: r.Env, Typing: true}, nil
 }
 
 // Build is the attn starting the desk: the daemon's.
 func (d *Desk) Build() model.Build { return d.opts.Build }
 
-// WriteMemory writes the desk's prompt again with mem as its memory, for
-// the running desk to take at its next reload: after a forget, whose words
-// must leave every file at once. The last desk's prompt outlives it, and
+// WriteMemory writes the desk's prompt again with mem as its open tasks and
+// memory, for the running desk to take at its next reload: after a forget,
+// whose words must leave every file at once. The last desk's prompt outlives
+// it, and
 // config.yaml may name another harness since, or one that can't host the
 // desk, so it writes each harness's configuration folder there is, chief:
 // off or not, with that harness's recipe. Where it can't (attn no longer
@@ -330,7 +281,7 @@ func dropMemory(folder string) (int, error) {
 			errs = append(errs, fmt.Errorf("read %s: %w", path, err))
 			continue
 		}
-		kept, _, held := bytes.CutLast(b, []byte(memoryHeading))
+		kept, _, held := bytes.CutLast(b, []byte(memoryOpening))
 		if !held {
 			continue
 		}
@@ -404,81 +355,10 @@ func (d *Desk) deskOf() (harness.Desk, error) {
 		return nil, refuse("attn has no harness %q (chief: harness: in config.yaml), so it starts no chief: take chief: harness: out, or %s", id, d.setTo())
 	}
 	desk, ok := h.(harness.Desk)
-	if _, errands := h.(harness.Errands); !ok && errands {
-		return nil, refuse("the chief's desk can't run on %s yet, only its errands: chief: harness: in config.yaml says where both run, so for the desk %s", h.Name(), d.setTo())
-	}
 	if !ok {
-		return nil, refuse("%s can't host the chief: attn can't keep its rules there (no commands, no network, nothing of yours)", h.Name())
+		return nil, refuse("%s can't host the chief: attn can't keep its rules there (no commands, no network, nothing of yours); chief: harness: in config.yaml says where it runs: %s", h.Name(), d.setTo())
 	}
 	return desk, nil
-}
-
-// errandsOf returns the chief's harness as an errand runner, or why attn
-// runs none: chief: off, no kind of errand on, a harness without errands,
-// or one too old or not installed.
-func (d *Desk) errandsOf() (harness.Errands, error) {
-	switch {
-	case d.Off():
-		return nil, refuse("config.yaml says chief: off, so attn runs no errands")
-	case d.Errands() == model.ErrandKinds{}:
-		return nil, refuse(errErrandsOff)
-	}
-	id := d.Harness()
-	h, ok := d.opts.Harness(id)
-	switch {
-	case !ok && model.HarnessFactsOf(id).Errands:
-		return nil, refuse("attn doesn't run %s, the harness the chief runs on, so it runs no errands: harnesses: %s: enabled: true in config.yaml turns it on, at the next attn daemon restart", model.HarnessWord(id), id)
-	case !ok && isKnown(id): // turned on, it would run none either
-		return nil, d.noErrandsOn(model.HarnessWord(id))
-	case !ok:
-		return nil, refuse("attn doesn't run %q here, the harness the chief runs on, so it runs no errands", id)
-	}
-	e, ok := h.(harness.Errands)
-	if !ok {
-		return nil, d.noErrandsOn(h.Name())
-	}
-	err := e.CanRunErrands()
-	if nd, ok := errors.AsType[*harness.NoDesk](err); ok {
-		return nil, &Refusal{Reason: nd.Reason}
-	}
-	if err != nil {
-		return nil, refuse("attn can't run %s for the chief's errands: %s", h.Name(), firstLine(err))
-	}
-	return e, nil
-}
-
-// noErrandsOn refuses the errands on harness name, which runs none, and says
-// which that attn runs do.
-func (d *Desk) noErrandsOn(name string) error {
-	var ids []string
-	for _, id := range d.runs() {
-		if h, _ := d.opts.Harness(id); h != nil {
-			if _, ok := h.(harness.Errands); ok {
-				ids = append(ids, id)
-			}
-		}
-	}
-	to := "a harness that runs them, which none attn runs does"
-	if len(ids) > 0 {
-		to = strings.Join(ids, " or ")
-	}
-	return refuse("attn runs no errands of the chief's on %s: chief: harness: in config.yaml says where they run, so for errands set it to %s", name, to)
-}
-
-// prepareErrand writes an errand's prompt (name, text) and creates its
-// run folder in the desk's private configuration, returning both.
-func (d *Desk) prepareErrand(name, text string) (dir, promptFile string, err error) {
-	dir = filepath.Join(d.Config(), errandDir)
-	for _, dir := range []string{d.opts.Home.ChiefConfig(), d.Config(), dir} {
-		if err := ensureDir(dir); err != nil {
-			return "", "", err
-		}
-	}
-	promptFile = filepath.Join(d.Config(), name)
-	if err := writeFile(promptFile, []byte(text)); err != nil {
-		return "", "", err
-	}
-	return dir, promptFile, nil
 }
 
 // isKnown reports whether attn knows harness id, so that where the node doesn't

@@ -72,8 +72,8 @@ CLI, its start at login, and attn's tools (attn mcp) where setup gave them;
 then stop the daemon. It asks first; --yes answers for you.
 
 The agents attn hosts go on running in its tmux, and attn's own folder stays,
-with your history and config.yaml. It ends by saying how to remove both, and
-attn itself.`,
+with your history, your library and config.yaml. It ends by saying how to
+remove both, and attn itself.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return uninstallAll(cmd.Context(), d, yes) },
 	}
@@ -300,7 +300,7 @@ func uninstallAll(ctx context.Context, d deps, yes bool) error {
 	if answers.Linger {
 		fmt.Fprintln(d.stdout, "Lingering, which setup turned on, stays on, as other services of yours may count on it: loginctl disable-linger turns it off.")
 	}
-	fmt.Fprintf(d.stdout, "Left: attn's own folder, %s, with your history and config.yaml; and attn itself: %s removes it.\n", h.Path, d.installedBy().remove)
+	fmt.Fprintf(d.stdout, "Left: attn's own folder, %s, with your history, your library and config.yaml; and attn itself: %s removes it.\n", h.Path, d.installedBy().remove)
 	return errors.Join(failed...)
 }
 

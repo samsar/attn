@@ -1,25 +1,30 @@
-move_down (Move down): j down; default j down; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-move_up (Move up): k up; default k up; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-first (First): g home; default g home; in board, agents, archived, transcript, conversations, events, background, chief, memory, hosts, search
-last (Last): G end; default G end; in board, agents, archived, transcript, conversations, events, background, chief, memory, hosts, search
-page_down (Page down): ctrl+f pgdown; default ctrl+f pgdown; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-page_up (Page up): ctrl+b pgup; default ctrl+b pgup; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-view_board (Board): 1; default 1; in board, agents, archived, chief, memory, hosts, search
-view_agents (Agents): 2; default 2; in board, agents, archived, chief, memory, hosts, search
-view_hosts (Hosts): 3; default 3; in board, agents, archived, chief, memory, hosts, search
-view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts, search
-view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts, search
-view_search (Search conversations): 6; default 6; in board, agents, archived, chief, memory, hosts, search
+move_down (Move down): j down; default j down; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+move_up (Move up): k up; default k up; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+last (Last): G end; default G end; in board, agents, archived, transcript, conversations, events, background, chief, memory, hosts, search, library
+page_down (Page down): ctrl+f pgdown; default ctrl+f pgdown; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+page_up (Page up): ctrl+b pgup; default ctrl+b pgup; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+details (Details): d; default d; in board, agents, archived, hosts, chief
+view_board (Board): 1; default 1; in board, agents, archived, chief, memory, hosts, search, library
+view_agents (Agents): 2; default 2; in board, agents, archived, chief, memory, hosts, search, library
+view_hosts (Hosts): 3; default 3; in board, agents, archived, chief, memory, hosts, search, library
+view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts, search, library
+view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts, search, library
+view_search (Search conversations): 6; default 6; in board, agents, archived, chief, memory, hosts, search, library
+view_library (Library): 7; default 7; in board, agents, archived, chief, memory, hosts, search, library
 chief (Chief of staff): ~ K, yours; default ~ `; in board, chief
-open_errand_agent (Open the errand's agent, or resume the desk): enter; default enter; in chief
+open_chief_item (Open what is selected in the chief's view): enter; default enter; in chief
+answer_chief (Answer the chief in your own words): r; default r; in chief
+open_task (The task's page): g; default g; in chief
+call_off_task (Call off the task, or drop its agent): X; default X; in chief
+first_in_chief (First in the chief's view): home; default home; in chief
 new_chief (New chief desk): n; default n; in chief
 accept_proposal (Accept the chief's proposal): y; default y; in agent, chief
 decline_proposal (Decline the chief's proposal): x; default x; in agent, chief
-back (Back): q; default q; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-help (Keys): ?; default ?; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-palette (Command palette): : ctrl+k; default : ctrl+k; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-zen (Show more or less): ctrl+z; default ctrl+z; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search
-free there: a b c d e f h i l m o p r s t u v w z A B C D E F H I J L M N O P Q R S T U V W X Y Z 0 7 8 9 ! " # $ % & ' ( ) * + , - . / ; < = > @ [ \ ] ^ _ ` { | } tab shift+tab backspace space delete insert left right f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl+a ctrl+d ctrl+e ctrl+g ctrl+h ctrl+j ctrl+l ctrl+n ctrl+o ctrl+p ctrl+q ctrl+r ctrl+s ctrl+t ctrl+u ctrl+v ctrl+w ctrl+x ctrl+y
+back (Back): q; default q; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+help (Keys): ?; default ?; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+palette (Command palette): : ctrl+k; default : ctrl+k; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+zen (Show more or less): z; default z; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
+free there: a b c e f h i l m o p s t u v w A B C D E F H I J L M N O P Q R S T U V W Y Z 0 8 9 ! " # $ % & ' ( ) * + , - . / ; < = > @ [ \ ] ^ _ ` { | } tab shift+tab backspace space delete insert left right f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl+a ctrl+d ctrl+e ctrl+g ctrl+h ctrl+j ctrl+l ctrl+n ctrl+o ctrl+p ctrl+q ctrl+r ctrl+s ctrl+t ctrl+u ctrl+v ctrl+w ctrl+x ctrl+y ctrl+z
 reserved: ctrl+c Quit, esc Back
 mouse wheel, theme auto, status_line on, view zen
 config.yaml: ~/.attn/config.yaml, which sets 1 binding
@@ -57,7 +62,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -84,32 +90,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
-      ]
-    },
-    {
-      "defaults": [
-        "g",
-        "home"
-      ],
-      "keys": [
-        "g",
-        "home"
-      ],
-      "label": "First",
-      "name": "first",
-      "views": [
-        "board",
-        "agents",
-        "archived",
-        "transcript",
-        "conversations",
-        "events",
-        "background",
-        "chief",
-        "memory",
-        "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -134,7 +116,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -160,7 +143,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -186,7 +170,25 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
+      ]
+    },
+    {
+      "defaults": [
+        "d"
+      ],
+      "keys": [
+        "d"
+      ],
+      "label": "Details",
+      "name": "details",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "hosts",
+        "chief"
       ]
     },
     {
@@ -205,7 +207,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -224,7 +227,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -243,7 +247,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -262,7 +267,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -281,7 +287,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -300,7 +307,28 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
+      ]
+    },
+    {
+      "defaults": [
+        "7"
+      ],
+      "keys": [
+        "7"
+      ],
+      "label": "Library",
+      "name": "view_library",
+      "views": [
+        "board",
+        "agents",
+        "archived",
+        "chief",
+        "memory",
+        "hosts",
+        "search",
+        "library"
       ]
     },
     {
@@ -327,8 +355,60 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       "keys": [
         "enter"
       ],
-      "label": "Open the errand's agent, or resume the desk",
-      "name": "open_errand_agent",
+      "label": "Open what is selected in the chief's view",
+      "name": "open_chief_item",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "r"
+      ],
+      "keys": [
+        "r"
+      ],
+      "label": "Answer the chief in your own words",
+      "name": "answer_chief",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "g"
+      ],
+      "keys": [
+        "g"
+      ],
+      "label": "The task's page",
+      "name": "open_task",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "X"
+      ],
+      "keys": [
+        "X"
+      ],
+      "label": "Call off the task, or drop its agent",
+      "name": "call_off_task",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "home"
+      ],
+      "keys": [
+        "home"
+      ],
+      "label": "First in the chief's view",
+      "name": "first_in_chief",
       "views": [
         "chief"
       ]
@@ -395,7 +475,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -420,7 +501,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -447,15 +529,16 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
       "defaults": [
-        "ctrl+z"
+        "z"
       ],
       "keys": [
-        "ctrl+z"
+        "z"
       ],
       "label": "Show more or less",
       "name": "zen",
@@ -472,7 +555,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     }
   ],
@@ -493,7 +577,6 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     "a",
     "b",
     "c",
-    "d",
     "e",
     "f",
     "h",
@@ -502,13 +585,11 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     "m",
     "o",
     "p",
-    "r",
     "s",
     "t",
     "u",
     "v",
     "w",
-    "z",
     "A",
     "B",
     "C",
@@ -530,11 +611,9 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     "U",
     "V",
     "W",
-    "X",
     "Y",
     "Z",
     "0",
-    "7",
     "8",
     "9",
     "!",
@@ -604,7 +683,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     "ctrl+v",
     "ctrl+w",
     "ctrl+x",
-    "ctrl+y"
+    "ctrl+y",
+    "ctrl+z"
   ],
   "mouse": "wheel",
   "rebind": "On the board, ? lists the keys: select the binding, press r, then the new key (a key another binding has there is offered as a swap); backspace puts it back to its default. Or in config.yaml, under keys:, the binding's name and its keys (chief: K, or a list, move_down: [j, down]); the board takes a save within a second. attn keys lists them, and attn keys check checks the file.",

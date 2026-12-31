@@ -1,0 +1,18 @@
+╭─ Keys ───────────────────────────────────────╮
+│   / a key, what it does, or where it acts    │
+│  ON THE BOARD                                │
+│  › h ←        column left                    │
+│    l →        column right                   │
+│    j ↓        move down                      │
+│    k ↑        move up                        │
+│    g home     first                          │
+│    G end      last                           │
+│    !          next that needs you            │
+│    d          details →                      │
+│    t          its transcript →               │
+│  ▼ 112 more lines                            │
+│  Column left · on the board · default        │
+│                                              │
+│                                              │
+│   r  rebind    j k  move         esc  close  │
+╰──────────────────────────────────────────────╯

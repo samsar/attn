@@ -27,13 +27,17 @@ import (
 )
 
 // lendsTerminal has this test binary stand in for the board: it lends its
-// terminal to the sign-in its next argument runs, then reads keys.
-const lendsTerminal = "lends-terminal"
+// terminal to the sign-in its next argument runs, then reads keys;
+// lendsToEditor to the editor.
+const (
+	lendsTerminal = "lends-terminal"
+	lendsToEditor = "lends-to-editor"
+)
 
 // lendTerminal is the board's part: SIGINT ends its context, as in attn's
-// main, the sign-in argv has its terminal, and once that is back it reads
+// main, the sign-in or editor argv has its terminal, and once that is back it reads
 // keys until q. Each thing it writes is one the test waits for.
-func lendTerminal(argv []string) int {
+func lendTerminal(argv []string, to func(context.Context, []string) *Handover) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fd := os.Stdin.Fd()
@@ -47,7 +51,7 @@ func lendTerminal(argv []string) int {
 		fmt.Println("stty tostop:", err)
 		return 1
 	}
-	h := NewSignIn(ctx, "sb6", model.HarnessClaude, argv)
+	h := to(ctx, argv)
 	h.SetStdin(os.Stdin)
 	h.SetStdout(os.Stdout)
 	h.SetStderr(os.Stderr)
@@ -88,13 +92,15 @@ type lent struct {
 	out bytes.Buffer
 }
 
-func lends(t *testing.T, argv ...string) *lent {
+func lends(t *testing.T, argv ...string) *lent { return lendsAs(t, lendsTerminal, argv...) }
+
+func lendsAs(t *testing.T, as string, argv ...string) *lent {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &lent{cmd: exec.Command("/bin/sh", append([]string{"-m", "-c", `"$0" "$@"; echo "<over: $?>"`, self, lendsTerminal}, argv...)...)}
+	l := &lent{cmd: exec.Command("/bin/sh", append([]string{"-m", "-c", `"$0" "$@"; echo "<over: $?>"`, self, as}, argv...)...)}
 	if l.ptm, err = pty.Start(l.cmd); err != nil {
 		t.Fatal(err)
 	}

@@ -124,11 +124,9 @@ func (s *State) Chief() (ChiefDesk, error) {
 	s.mu.RLock()
 	var out ChiefDesk
 	id := ""
-	for _, h := range s.liveHosted() {
-		if s.inChiefHome(h.Dir) && !h.Ending && !s.processEnded(h) {
-			out.Run = &model.HostedRun{ID: h.RunID, Runtime: model.RuntimeTmux, Dir: h.Dir}
-			id = h.AgentID
-		}
+	if h, ok := s.openDesk(); ok {
+		out.Run = &model.HostedRun{ID: h.RunID, Runtime: model.RuntimeTmux, Dir: h.Dir}
+		id = h.AgentID
 	}
 	if out.Run == nil {
 		id = s.lastChief()
@@ -156,6 +154,17 @@ func (s *State) Chief() (ChiefDesk, error) {
 	s.mu.RUnlock()
 	out.Desk = &v
 	return out, nil
+}
+
+// openDesk returns the desk's latest live run, its Claude listed or not yet; false
+// for none. Callers hold mu.
+func (s *State) openDesk() (desk store.Hosted, ok bool) {
+	for _, h := range s.liveHosted() {
+		if s.inChiefHome(h.Dir) && !h.Ending && !s.processEnded(h) {
+			desk, ok = h, true
+		}
+	}
+	return desk, ok
 }
 
 // processEnded reports whether h, a live hosted run, has outlived its
@@ -192,48 +201,17 @@ func (s *State) BeginChief(spec node.RunSpec, desk *store.ChiefDesk, now time.Ti
 	return s.beginHosted(spec, b, now)
 }
 
-// FirstDesks records, as begun before attn kept memory, the conversation of
-// every desk agent with none recorded among known (its first run in the
-// chief's home taken as its beginning), so each has its row.
-func (s *State) FirstDesks(known map[string]bool, now time.Time) error {
-	ctx, cancel := storeCtx()
-	defer cancel()
-	runs, err := s.store.HostedIn(ctx, s.opts.ChiefHome)
-	if err != nil {
-		return fmt.Errorf("load the runs of the chief's desk: %w", err)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	b := newBatch()
-	seen := map[string]bool{}
-	for _, h := range runs {
-		if h.AgentID == "" || known[h.AgentID] || seen[h.AgentID] || !s.inChiefHome(h.Dir) {
-			continue
-		}
-		seen[h.AgentID] = true
-		b.desks = append(b.desks, store.ChiefDesk{Run: h.RunID, Agent: h.AgentID, BeganAt: h.CreatedAt, BeganWhy: model.BeganFirst,
-			BeforeMemory: true})
-	}
-	if err := s.commit(b, stamp(now)); err != nil {
-		s.settle(false, stamp(now))
-		return fmt.Errorf("record the desks from before memory: %w", err)
-	}
-	return nil
-}
-
 // BeginChiefResume resumes agent id, the chief's desk, as BeginResume does for
 // other agents, in the home's own path whatever Claude named the folder.
 func (s *State) BeginChiefResume(id, key string, now time.Time) (Resume, bool, error) {
 	return s.beginResume(id, key, true, now)
 }
 
-// DeskFacts is the running desk as the shift change and memory read it: its
-// agent as clients see it, its run, and whether its conversation has a
-// prompt of yours (begun).
+// DeskFacts is the running desk as memory reads it: its agent as clients see
+// it, and its run.
 type DeskFacts struct {
 	Agent model.Agent
 	Run   string
-	Begun bool
 }
 
 // RunningDesk returns the running desk's facts, false while none runs.
@@ -244,7 +222,7 @@ func (s *State) RunningDesk() (DeskFacts, bool) {
 	if !ok {
 		return DeskFacts{}, false
 	}
-	return DeskFacts{Agent: s.view(a), Run: a.runID, Begun: a.rec.Begun}, true
+	return DeskFacts{Agent: s.view(a), Run: a.runID}, true
 }
 
 // Folders returns the folders of every agent attn keeps, on the board and

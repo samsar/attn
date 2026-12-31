@@ -3,32 +3,36 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/samsar/attn/internal/model"
 )
 
-// chief: configures the chief of staff: off stops attn starting its desk,
-// on is the default, or settings by name (harness:, the harness it runs
-// on; errands:, which of its errands run; rotate:, when its desk changes
-// shift). The errands are off unless errands: says otherwise, since each
-// sends a packet of text to the provider: on runs every kind, or name
-// them (cards, memory, or a list of both). Whether a harness can host the
-// desk is the daemon's call when it starts it, not the parser's, so a
-// newer attn's harness name still parses.
+// chief: configures the chief of staff: off stops attn starting its desk and
+// its agents, on is the default, or settings by name (harness:, the harness
+// it runs on; agents:, how many of its agents may be at work at once;
+// starts_a_day:, how many tasks it may give in a day). Whether a harness can
+// host the desk is the daemon's call when it starts it, not the parser's, so
+// a newer attn's harness name still parses.
 const (
-	chiefWords    = "off, on, or its settings by name (harness:, errands:, rotate:)"
-	chiefHarness  = "harness"
-	chiefErrands  = "errands"
-	chiefRotate   = "rotate"
-	chiefSettings = "harness:, errands:, rotate:"
-	errandsWords  = "give it off, on, cards, memory, or a list of them ([cards, memory])"
-	rotateWords   = "give it daily, context or never"
+	chiefWords      = "off, on, or its settings by name (" + chiefSettings + ")"
+	chiefHarness    = "harness"
+	chiefAgents     = "agents"
+	chiefStartsADay = "starts_a_day"
+	chiefSettings   = "harness:, agents: and starts_a_day:"
+	// chiefErrands and chiefRotate are read, whatever they hold, and do
+	// nothing: attn doctor says that they can go (Settings.Unused).
+	chiefErrands = "errands"
+	chiefRotate  = "rotate"
 )
 
 // harnessName is the shape of a harness name: claude, opencode.
 var harnessName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// chiefCount is a count of the chief's settings: 1 to 9999.
+var chiefCount = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
 
 // chief reads chief:'s value: off, on, settings by name, or nothing (the
 // default).
@@ -46,8 +50,8 @@ func (p *parser) chief(n *yaml.Node) {
 	}
 }
 
-// chiefSettings reads chief:'s settings: harness:, a harness name, and
-// errands:, on or off.
+// chiefSettings reads chief:'s settings: harness:, a harness name; agents:
+// and starts_a_day:, counts; and those that do nothing.
 func (p *parser) chiefSettings(n *yaml.Node) {
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(n.Content); i += 2 {
@@ -65,50 +69,24 @@ func (p *parser) chiefSettings(n *yaml.Node) {
 			default:
 				p.file.Chief.Harness = value.Value
 			}
-		case chiefErrands:
-			if kinds, ok := p.errandKinds(value); ok {
-				p.file.Chief.Errands = kinds
-			}
-		case chiefRotate:
-			switch r := model.Rotate(value.Value); {
-			case value.Kind != yaml.ScalarNode || isNull(value) || isTagged(value) ||
-				(r != model.RotateDaily && r != model.RotateContext && r != model.RotateNever):
-				p.problem(value, "chief: rotate: "+rotateWords)
-			default:
-				p.file.Chief.Rotate = r
-			}
+		case chiefAgents:
+			p.chiefCount(name.Value, value, model.ChiefAgents, &p.file.Chief.Agents)
+		case chiefStartsADay:
+			p.chiefCount(name.Value, value, model.ChiefStartsADay, &p.file.Chief.StartsADay)
+		case chiefErrands, chiefRotate:
+			p.file.Unused = append(p.file.Unused, "chief: "+name.Value+":")
 		default:
 			p.problem(name, fmt.Sprintf("chief: there is no setting %q: chief: has %s", name.Value, chiefSettings))
 		}
 	}
 }
 
-// errandKinds reads errands:: off, on, a kind, or a list of kinds. It
-// reports false, with a problem, for anything else.
-func (p *parser) errandKinds(n *yaml.Node) (model.ErrandKinds, bool) {
-	var kinds model.ErrandKinds
-	words := []*yaml.Node{n}
-	switch {
-	case n.Kind == yaml.ScalarNode && !isNull(n) && !isTagged(n) && n.Value == "off":
-		return kinds, true
-	case n.Kind == yaml.ScalarNode && !isNull(n) && !isTagged(n) && n.Value == "on":
-		return model.AllErrands, true
-	case n.Kind == yaml.SequenceNode && len(n.Content) > 0:
-		words = n.Content
-	case n.Kind != yaml.ScalarNode || isNull(n) || isTagged(n):
-		p.problem(n, "chief: errands: "+errandsWords)
-		return kinds, false
+// chiefCount reads value, a count of the chief's setting name, into n; usual
+// is its default.
+func (p *parser) chiefCount(name string, value *yaml.Node, usual int, n *int) {
+	if value.Kind != yaml.ScalarNode || isTagged(value) || !chiefCount.MatchString(value.Value) {
+		p.problem(value, fmt.Sprintf("chief: %s: give it a whole number, 1 or more, such as %d", name, usual))
+		return
 	}
-	for _, w := range words {
-		switch {
-		case w.Kind == yaml.ScalarNode && !isTagged(w) && w.Value == "cards":
-			kinds.Cards = true
-		case w.Kind == yaml.ScalarNode && !isTagged(w) && w.Value == "memory":
-			kinds.Memory = true
-		default:
-			p.problem(w, "chief: errands: "+errandsWords)
-			return model.ErrandKinds{}, false
-		}
-	}
-	return kinds, true
+	*n, _ = strconv.Atoi(value.Value) // the pattern matched digits
 }

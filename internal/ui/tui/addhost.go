@@ -388,7 +388,7 @@ func (m Model) hostFormBox(f hostForm) string {
 		goesOn = m.goesOn(f.name.value(), p.Name)
 	}
 	out := pop{width: popMid, title: "Add a host", leave: "cancel", note: m.hostNote(k, f, goesOn), noteRows: m.hostNoteRows(k, makers)}
-	out.body = append(k.field("name", f.name, nameRule, f.at.kind == nameField, 1), m.machineRow(k, f, makers, p, ssh))
+	out.body = append(k.field("name", f.name, nameRule, f.at.kind == nameField, 1), m.machineRow(k, f, p, ssh))
 	most := 1
 	for _, p := range makers {
 		most = max(most, len(flagsOf(p)))
@@ -431,7 +431,7 @@ func clause(words string) string {
 
 // machineRow is the machine asked for among those there are, or that the
 // providers aren't read yet.
-func (m Model) machineRow(k kit, f hostForm, makers []model.Provider, p model.Provider, ssh bool) string {
+func (m Model) machineRow(k kit, f hostForm, p model.Provider, ssh bool) string {
 	on := f.at.kind == machineField
 	switch {
 	case !ssh && p.Name == "" && m.providersErr != "":
@@ -439,15 +439,22 @@ func (m Model) machineRow(k kit, f hostForm, makers []model.Provider, p model.Pr
 	case !ssh && p.Name == "":
 		return k.name("machine", on) + " " + k.subtle("looking at the providers…")
 	}
-	options := make([]string, 0, len(makers)+1)
-	at := len(makers)
+	options, at := m.machineOptions(f)
+	return k.choice("machine", options, at, on)
+}
+
+// machineOptions are the machines f can add, in words, and the one it is on.
+func (m Model) machineOptions(f hostForm) (names []string, chosen int) {
+	makers := m.makers()
+	names, chosen = make([]string, 0, len(makers)+1), len(makers)
+	p, ssh := f.maker(makers), m.viaSSH(f)
 	for i, mk := range makers {
-		options = append(options, "new at "+mk.Name)
+		names = append(names, "new at "+mk.Name)
 		if !ssh && mk.Name == p.Name {
-			at = i
+			chosen = i
 		}
 	}
-	return k.choice("machine", append(options, bySSH), at, on)
+	return append(names, bySSH), chosen
 }
 
 // hostNote is what the form says under its rows: what is wrong, or about the

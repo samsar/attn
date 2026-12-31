@@ -55,7 +55,7 @@ func proposalExchanges(t *testing.T) []exchange {
 	keep(http.MethodPost, route, http.StatusForbidden, js, title)
 	made := decodeJSON[model.Proposed](t, keep(http.MethodPost, route, http.StatusCreated, chief, title))
 	keep(http.MethodPost, route, http.StatusOK, chief, title)
-	keep(http.MethodPost, route, http.StatusBadRequest, chief, jsonOf(model.ProposeRequest{Agent: id, Kind: model.ProposalField, Field: model.FieldHealth, Value: new("x"), Why: "y"}))
+	keep(http.MethodPost, route, http.StatusBadRequest, chief, jsonOf(model.ProposeRequest{Agent: id, Kind: model.ProposalField, Field: "health", Value: new("x"), Why: "y"}))
 	keep(http.MethodPost, route, http.StatusConflict, chief, jsonOf(model.ProposeRequest{Agent: id, Kind: model.ProposalField, Field: model.FieldNextStep, Value: new("x"), Why: "y"}))
 	keep(http.MethodPost, route, http.StatusNotFound, chief, jsonOf(model.ProposeRequest{Agent: "a-000000000000", Kind: model.ProposalField, Field: model.FieldTitle, Value: new("x"), Why: "y"}))
 	keep(http.MethodPost, route, http.StatusBadRequest, chief, `{"agent":`)

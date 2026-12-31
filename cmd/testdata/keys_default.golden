@@ -15,6 +15,7 @@ ON THE BOARD
   4         view_chief      Chief's view
   5         view_memory     Chief's memory
   6         view_search     Search conversations
+  7         view_library    Library
   /         search          Search
   enter     go_to_tab       Open it
   o         open_tab        Open it in a tab
@@ -24,7 +25,7 @@ ON THE BOARD
   ~ `       chief           Chief of staff
   ?         help            Keys
   : ctrl+k  palette         Command palette
-  ctrl+z    zen             Show more or less
+  z         zen             Show more or less
   S         setup           Set up attn
   q         quit            Quit
   p         park            Park
@@ -51,6 +52,7 @@ IN AGENTS
   4              view_chief    Chief's view
   5              view_memory   Chief's memory
   6              view_search   Search conversations
+  7              view_library  Library
   /              search        Search
   enter          go_to_tab     Open it
   o              open_tab      Open it in a tab
@@ -67,7 +69,7 @@ IN AGENTS
   q              back          Back
   ?              help          Keys
   : ctrl+k       palette       Command palette
-  ctrl+z         zen           Show more or less
+  z              zen           Show more or less
   p              park          Park
   w              wait          Waiting on…
   u              resume        Resume
@@ -78,37 +80,38 @@ IN AGENTS
   esc                          Back                      always
 
 IN ARCHIVED
-  j down         move_down    Move down
-  k up           move_up      Move up
-  g home         first        First
-  G end          last         Last
-  ctrl+f pgdown  page_down    Page down
-  ctrl+b pgup    page_up      Page up
-  d              details      Details
-  t              transcript   Transcript
-  1              view_board   Board
-  2              view_agents  Agents
-  3              view_hosts   Hosts
-  4              view_chief   Chief's view
-  5              view_memory  Chief's memory
-  6              view_search  Search conversations
-  /              search       Search
-  enter          go_to_tab    Open it
-  o              open_tab     Open it in a tab
-  b              split        Open it beside the board
-  s              shell        Shell beside the board
-  q              back         Back
-  ?              help         Keys
-  : ctrl+k       palette      Command palette
-  ctrl+z         zen          Show more or less
-  p              park         Park
-  w              wait         Waiting on…
-  u              resume       Resume
-  D ctrl+d       done         Done                      yours; D by default
-  X              drop         Drop
-  e              edit         Edit card
-  ctrl+c                      Quit                      always
-  esc                         Back                      always
+  j down         move_down     Move down
+  k up           move_up       Move up
+  g home         first         First
+  G end          last          Last
+  ctrl+f pgdown  page_down     Page down
+  ctrl+b pgup    page_up       Page up
+  d              details       Details
+  t              transcript    Transcript
+  1              view_board    Board
+  2              view_agents   Agents
+  3              view_hosts    Hosts
+  4              view_chief    Chief's view
+  5              view_memory   Chief's memory
+  6              view_search   Search conversations
+  7              view_library  Library
+  /              search        Search
+  enter          go_to_tab     Open it
+  o              open_tab      Open it in a tab
+  b              split         Open it beside the board
+  s              shell         Shell beside the board
+  q              back          Back
+  ?              help          Keys
+  : ctrl+k       palette       Command palette
+  z              zen           Show more or less
+  p              park          Park
+  w              wait          Waiting on…
+  u              resume        Resume
+  D ctrl+d       done          Done                      yours; D by default
+  X              drop          Drop
+  e              edit          Edit card
+  ctrl+c                       Quit                      always
+  esc                          Back                      always
 
 ON AN AGENT'S OVERVIEW
   j down         move_down          Move down
@@ -133,7 +136,7 @@ ON AN AGENT'S OVERVIEW
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
-  ctrl+z         zen                Show more or less
+  z              zen                Show more or less
   p              park               Park
   w              wait               Waiting on…
   u              resume             Resume
@@ -171,7 +174,7 @@ ON A TRANSCRIPT
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
-  ctrl+z         zen                Show more or less
+  z              zen                Show more or less
   p              park               Park
   w              wait               Waiting on…
   u              resume             Resume
@@ -204,7 +207,7 @@ ON AN AGENT'S CONVERSATIONS
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
-  ctrl+z         zen                Show more or less
+  z              zen                Show more or less
   p              park               Park
   w              wait               Waiting on…
   u              resume             Resume
@@ -237,7 +240,7 @@ ON AN AGENT'S EVENTS
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
-  ctrl+z         zen                Show more or less
+  z              zen                Show more or less
   p              park               Park
   w              wait               Waiting on…
   u              resume             Resume
@@ -270,7 +273,7 @@ ON AN AGENT'S BACKGROUND
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
-  ctrl+z         zen                Show more or less
+  z              zen                Show more or less
   p              park               Park
   w              wait               Waiting on…
   u              resume             Resume
@@ -288,58 +291,64 @@ IN THE KEYS
   q              back       Back
   ?              help       Keys
   : ctrl+k       palette    Command palette
-  ctrl+z         zen        Show more or less
+  z              zen        Show more or less
   r              rebind     Rebind
   backspace      reset      Reset to default
   ctrl+c                    Quit               always
   esc                       Back               always
 
 IN THE CHIEF'S VIEW
-  j down         move_down          Move down
-  k up           move_up            Move up
-  g home         first              First
-  G end          last               Last
-  ctrl+f pgdown  page_down          Page down
-  ctrl+b pgup    page_up            Page up
-  1              view_board         Board
-  2              view_agents        Agents
-  3              view_hosts         Hosts
-  4              view_chief         Chief's view
-  5              view_memory        Chief's memory
-  6              view_search        Search conversations
-  ~ `            chief              Chief of staff
-  enter          open_errand_agent  Open the errand's agent, or resume the desk
-  n              new_chief          New chief desk
-  y              accept_proposal    Accept the chief's proposal
-  x              decline_proposal   Decline the chief's proposal
-  q              back               Back
-  ?              help               Keys
-  : ctrl+k       palette            Command palette
-  ctrl+z         zen                Show more or less
-  ctrl+c                            Quit                                         always
-  esc                               Back                                         always
+  j down         move_down         Move down
+  k up           move_up           Move up
+  G end          last              Last
+  ctrl+f pgdown  page_down         Page down
+  ctrl+b pgup    page_up           Page up
+  d              details           Details
+  1              view_board        Board
+  2              view_agents       Agents
+  3              view_hosts        Hosts
+  4              view_chief        Chief's view
+  5              view_memory       Chief's memory
+  6              view_search       Search conversations
+  7              view_library      Library
+  ~ `            chief             Chief of staff
+  enter          open_chief_item   Open what is selected in the chief's view
+  r              answer_chief      Answer the chief in your own words
+  g              open_task         The task's page
+  X              call_off_task     Call off the task, or drop its agent
+  home           first_in_chief    First in the chief's view
+  n              new_chief         New chief desk
+  y              accept_proposal   Accept the chief's proposal
+  x              decline_proposal  Decline the chief's proposal
+  q              back              Back
+  ?              help              Keys
+  : ctrl+k       palette           Command palette
+  z              zen               Show more or less
+  ctrl+c                           Quit                                       always
+  esc                              Back                                       always
 
 IN THE CHIEF'S MEMORY
-  j down         move_down    Move down
-  k up           move_up      Move up
-  g home         first        First
-  G end          last         Last
-  ctrl+f pgdown  page_down    Page down
-  ctrl+b pgup    page_up      Page up
-  1              view_board   Board
-  2              view_agents  Agents
-  3              view_hosts   Hosts
-  4              view_chief   Chief's view
-  5              view_memory  Chief's memory
-  6              view_search  Search conversations
-  /              search       Search
-  x              forget_note  Forget the note
-  q              back         Back
-  ?              help         Keys
-  : ctrl+k       palette      Command palette
-  ctrl+z         zen          Show more or less
-  ctrl+c                      Quit                  always
-  esc                         Back                  always
+  j down         move_down     Move down
+  k up           move_up       Move up
+  g home         first         First
+  G end          last          Last
+  ctrl+f pgdown  page_down     Page down
+  ctrl+b pgup    page_up       Page up
+  1              view_board    Board
+  2              view_agents   Agents
+  3              view_hosts    Hosts
+  4              view_chief    Chief's view
+  5              view_memory   Chief's memory
+  6              view_search   Search conversations
+  7              view_library  Library
+  /              search        Search
+  x              forget_note   Forget the note
+  q              back          Back
+  ?              help          Keys
+  : ctrl+k       palette       Command palette
+  z              zen           Show more or less
+  ctrl+c                       Quit                  always
+  esc                          Back                  always
 
 IN HOSTS
   j down         move_down     Move down
@@ -355,6 +364,7 @@ IN HOSTS
   4              view_chief    Chief's view
   5              view_memory   Chief's memory
   6              view_search   Search conversations
+  7              view_library  Library
   N              new           New agent
   enter          host_agents   The host's agents
   A              add_host      Add a host
@@ -364,7 +374,7 @@ IN HOSTS
   q              back          Back
   ?              help          Keys
   : ctrl+k       palette       Command palette
-  ctrl+z         zen           Show more or less
+  z              zen           Show more or less
   ctrl+c                       Quit                                always
   esc                          Back                                always
 
@@ -381,14 +391,41 @@ IN SEARCH
   4              view_chief         Chief's view
   5              view_memory        Chief's memory
   6              view_search        Search conversations
+  7              view_library       Library
   /              search             Search
   enter          open_conversation  Open the conversation
   q              back               Back
   ?              help               Keys
   : ctrl+k       palette            Command palette
-  ctrl+z         zen                Show more or less
+  z              zen                Show more or less
   ctrl+c                            Quit                   always
   esc                               Back                   always
+
+IN THE LIBRARY
+  j down         move_down     Move down
+  k up           move_up       Move up
+  g home         first         First
+  G end          last          Last
+  ctrl+f pgdown  page_down     Page down
+  ctrl+b pgup    page_up       Page up
+  1              view_board    Board
+  2              view_agents   Agents
+  3              view_hosts    Hosts
+  4              view_chief    Chief's view
+  5              view_memory   Chief's memory
+  6              view_search   Search conversations
+  7              view_library  Library
+  /              search        Search
+  enter          open_item     Read the library's item
+  e              edit_item     Edit the library's item
+  n              new_item      Add to the library
+  X              remove_item   Remove from the library
+  q              back          Back
+  ?              help          Keys
+  : ctrl+k       palette       Command palette
+  z              zen           Show more or less
+  ctrl+c                       Quit                     always
+  esc                          Back                     always
 
 mouse: wheel
 theme: auto

@@ -2,19 +2,19 @@
   │   / a key, what it does, or where it acts                                │
   │                                                                          │
   │  ▲ 23 more lines                                                         │
-  │  › w       waiting on…                                                   │
-  │    u       resume                    ON CONVERSATIONS, IN SEARCH         │
-  │    D       done                        ⏎          its transcript →       │
-  │    X       drop (asks first)                                             │
-  │    e       edit card                 ON THE BACKGROUND TAB               │
-  │                                        ⏎          transcript or output…  │
-  │  IN AGENTS                                                               │
-  │    T       sort by title ↑↓          IN THE AGENT VIEW                   │
-  │    W       by folder ↑↓                q          back ←                 │
-  │    H       by host ↑↓                  [          previous agent         │
-  │    S       by time in state ↑↓         ]          next agent             │
-  │    A       by age ↑↓                   j ↓        scroll down            │
-  │  ▼ 25 more lines                                                         │
+  │  › w       waiting on…               IN THE AGENT VIEW                   │
+  │    u       resume                      q          back ←                 │
+  │    D       done                        [          previous agent         │
+  │    X       drop (asks first)           ]          next agent             │
+  │    e       edit card                   j ↓        scroll down            │
+  │                                        k ↑        scroll up              │
+  │  IN AGENTS                             ctrl+f ⇟   page down              │
+  │    T       sort by title ↑↓            ctrl+b ⇞   page up                │
+  │    W       by folder ↑↓                tab        next tab               │
+  │    H       by host ↑↓                  shift+tab  previous tab           │
+  │    S       by time in state ↑↓         1          Overview               │
+  │    A       by age ↑↓                   2 l        Transcript             │
+  │  ▼ 33 more lines                                                         │
   │                                                                          │
   │  Waiting on… · on the board, in Agents, in Archived and in an agent's    │
   │  view · default                                                          │

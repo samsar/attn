@@ -26,7 +26,7 @@ func (f fakeTokens) Status() model.TokensStatus { return f.status }
 
 // statsDB is a store of what the stats count, every value made up: an agent
 // of yours that waited on you, the chief's desk, their tokens and Claude's
-// totals, sampled usage windows, and a card errand.
+// totals, and sampled usage windows.
 func statsDB(t *testing.T) *sqlite.DB {
 	t.Helper()
 	db := sqlitetest.Open(t)
@@ -66,14 +66,6 @@ func statsDB(t *testing.T) *sqlite.DB {
 			}
 		}
 		if err := tx.PutClaudeTotal(store.ClaudeTotal{SessionID: "s-a-api", Process: 1, CostUSD: 1.25, Input: 50, Output: 60, LinesAdded: 3, ReadAt: testNow}); err != nil {
-			return err
-		}
-		if err := tx.PutErrand(model.Errand{
-			ID: "e-000000000001", Agent: "a-api", Why: model.ErrandAfterTurn, Model: "sonnet", State: model.ErrandDone, TokensIn: 900,
-			TokensOut: 80, TokensCached: 300, CostUSD: 0.02, Wrote: []string{model.FieldStands, model.FieldNextStep},
-			Yours: []string{model.FieldGoal}, Verdict: model.VerdictFine, StartedAt: testNow.Add(-23 * time.Hour),
-			EndedAt: testNow.Add(-23*time.Hour + 30*time.Second),
-		}); err != nil {
 			return err
 		}
 		for _, s := range []store.UsageSample{

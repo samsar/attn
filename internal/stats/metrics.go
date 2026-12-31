@@ -42,34 +42,6 @@ const (
 	MetricResumes         = "resumes"
 	MetricRestarts        = "restarts"
 	MetricMoves           = "moves"
-
-	// The chief's card errands begun that day: how many, how each ended and why
-	// it ran, their tokens, Claude's cost estimate in millionths of a dollar,
-	// and the fields they wrote and left to you.
-	MetricErrands             = "errands"
-	MetricErrandsDone         = "errands_done"
-	MetricErrandsFailed       = "errands_failed"
-	MetricErrandsStale        = "errands_stale"
-	MetricErrandsSkipped      = "errands_skipped"
-	MetricErrandsTurn         = "errands_turn"
-	MetricErrandsOpened       = "errands_opened"
-	MetricErrandsTripwire     = "errands_tripwire"
-	MetricErrandTokensIn      = "errand_tokens_in"
-	MetricErrandTokensOut     = "errand_tokens_out" //nolint:gosec // G101: a metric's name, not a credential
-	MetricErrandTokensCached  = "errand_tokens_cached"
-	MetricErrandCostMicroUSD  = "errand_cost_micro_usd"
-	MetricErrandFieldsWritten = "errand_fields_written"
-	MetricErrandFieldsYours   = "errand_fields_yours"
-
-	// Memory's errands begun that day, booked to the desk's agent: its
-	// compactions and handoffs, with their tokens and what they made.
-	MetricErrandsCompact   = "errands_compact"
-	MetricErrandsHandoff   = "errands_handoff"
-	MetricCompactTokensIn  = "compact_tokens_in"
-	MetricCompactTokensOut = "compact_tokens_out"
-	MetricHandoffTokensIn  = "handoff_tokens_in"
-	MetricHandoffTokensOut = "handoff_tokens_out"
-	MetricMemoryMade       = "memory_made"
 )
 
 // whys are the reasons an agent needs you, each with its time and count
@@ -99,9 +71,6 @@ func Metrics() []string {
 		MetricWaits5To15m, MetricWaits15To60m, MetricWaits1To4h, MetricWaitsOver4h,
 		MetricBegun, MetricLeftDone, MetricLeftDropped, MetricLeftEnded, MetricResumeFailed, MetricSeen, MetricIntents,
 		MetricCardWritesYou, MetricCardWritesChief, MetricReplies, MetricResumes, MetricRestarts, MetricMoves,
-		MetricErrands, MetricErrandsDone, MetricErrandsFailed, MetricErrandsStale, MetricErrandsSkipped, MetricErrandsTurn,
-		MetricErrandsOpened, MetricErrandsTripwire, MetricErrandTokensIn, MetricErrandTokensOut, MetricErrandTokensCached,
-		MetricErrandCostMicroUSD, MetricErrandFieldsWritten, MetricErrandFieldsYours,
 	)
 }
 

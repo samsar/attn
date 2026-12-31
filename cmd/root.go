@@ -145,7 +145,7 @@ says how the rest works.`,
 	root.Flags().Lookup("snapshot-agent").Hidden = true
 	root.Flags().Lookup("snapshot-archived").Hidden = true
 	root.Flags().Lookup("snapshot-tab").Hidden = true
-	root.AddCommand(newDaemonCmd(d), newAgentsCmd(d), newAgentCmd(d), newSearchCmd(d), newNewCmd(d), newAttachCmd(d), newShellCmd(d), newReplyCmd(d), newStatusCmd(d), newUsageCmd(d),
+	root.AddCommand(newDaemonCmd(d), newAgentsCmd(d), newAgentCmd(d), newSearchCmd(d), newLibraryCmd(d), newNewCmd(d), newAttachCmd(d), newShellCmd(d), newReplyCmd(d), newStatusCmd(d), newUsageCmd(d),
 		newHookCmd(d), newExecRunCmd(d), newSetupCmd(d), newInstallCmd(d), newUninstallCmd(d), newUpgradeCmd(d), newDoctorCmd(d), newDocsCmd(d), newKeysCmd(d), newMCPCmd(d), newChiefCmd(d),
 		newNodeCmd(d), newHostCmd(d))
 	return root

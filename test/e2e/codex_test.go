@@ -49,15 +49,15 @@ func readCodexHooks(dir string) (hooks codexHooks, trusted bool, err error) {
 
 // fakeCodex is Codex: its app-server on stdin, which says how its hooks stand,
 // what is used of its account's limits (codexLimits), and keeps each thread's
-// queue (answerQueue), or answers an errand of the chief's (answerCodexErrand);
-// otherwise a TUI or its shared server, which does what the lines on hooksEnv's
-// FIFO say, or on its own where attn runs it (openHosted): open <thread> and close <thread>, whose lock
-// file it holds between, hook <event> <json>, which runs what hooks.json has for
-// the event, where you trust it, as Codex does, begin <thread> <command> and end
-// <thread> <command>, the process of a command it runs, take <thread>, the first
-// message on its queue as a prompt of yours, work <command>, which its turn goes
-// on with (codexTUI), and quit. As it begins the first command, it begins its
-// helper that runs scripts, which stays.
+// queue (answerQueue); otherwise a TUI or its shared server, which does what the
+// lines on hooksEnv's FIFO say, or on its own where attn runs it (openHosted):
+// open <thread> and close <thread>, whose lock file it holds between, hook
+// <event> <json>, which runs what hooks.json has for the event, where you trust
+// it, as Codex does, begin <thread> <command> and end <thread> <command>, the
+// process of a command it runs, take <thread>, the first message on its queue as
+// a prompt of yours, work <command>, which its turn goes on with (codexTUI), and
+// quit. As it begins the first command, it begins its helper that runs scripts,
+// which stays.
 func fakeCodex(args []string) int {
 	dir := os.Getenv("CODEX_HOME")
 	if dir == "" {
@@ -67,14 +67,11 @@ func fakeCodex(args []string) int {
 		fmt.Fprintln(os.Stderr, "fake codex:", err)
 		return 1
 	}
+	if err := noteRun(args...); err != nil {
+		return fail(err)
+	}
 	if slices.Equal(args, []string{"app-server"}) {
 		if err := answerAppServer(dir); err != nil {
-			return fail(err)
-		}
-		return 0
-	}
-	if len(args) > 1 && args[0] == "app-server" && args[1] == "-c" {
-		if err := answerCodexErrand(dir, args); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -219,6 +216,9 @@ func answerAppServer(dir string) error {
 			Params json.RawMessage `json:"params"`
 		}
 		if err := json.Unmarshal(requests.Bytes(), &asked); err != nil {
+			return err
+		}
+		if err := noteRun("app-server", asked.Method); err != nil {
 			return err
 		}
 		var result any

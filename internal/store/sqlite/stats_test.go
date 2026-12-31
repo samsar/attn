@@ -456,32 +456,6 @@ func TestPruneKeepsStats400Days(t *testing.T) {
 	}
 }
 
-// The errands the stats count are those begun in [from, to), oldest first,
-// with the fields each wrote and left as the user's.
-func TestErrandsBegun(t *testing.T) {
-	db := openTest(t, upTo(t, latest(t))).DB
-	ctx := t.Context()
-	putAgent(t, db, agent("a-000000000001"))
-	if _, err := db.db.ExecContext(ctx, `INSERT INTO errands (id, agent_id, why, tripwire, card_version, through, model, state,
-		tokens_in, tokens_out, tokens_cached, cost_usd, wrote, yours, verdict, started_at) VALUES
-		('e-1', 'a-000000000001', 'tripwire', 'repeated_failure', 1, 5, 'sonnet', 'done', 900, 80, 4000, 0.0125, '["stands","next_step"]', '["goal"]', 'watch', ?),
-		('e-0', 'a-000000000001', 'turn', '', 1, 3, 'sonnet', 'stale', 0, 0, 0, 0, '[]', '[]', '', ?),
-		('e-2', 'a-000000000001', 'turn', '', 2, 9, 'sonnet', 'failed', 0, 0, 0, 0, '[]', '[]', '', ?)`,
-		ms(t0.Add(time.Minute)), ms(t0), ms(t0.Add(time.Hour))); err != nil {
-		t.Fatal(err)
-	}
-	got, err := db.ErrandsBegun(ctx, t0, t0.Add(time.Hour))
-	if err != nil || len(got) != 2 || got[0].ID != "e-0" || got[1].ID != "e-1" {
-		t.Fatalf("errands %+v, %v; want e-0 and e-1, the oldest first", got, err)
-	}
-	e := got[1]
-	if e.Agent != "a-000000000001" || e.Why != model.ErrandTripwire || e.State != model.ErrandDone || e.TokensIn != 900 ||
-		e.TokensOut != 80 || e.TokensCached != 4000 || e.CostUSD != 0.0125 || !slices.Equal(e.Wrote, []string{model.FieldStands, model.FieldNextStep}) ||
-		!slices.Equal(e.Yours, []string{model.FieldGoal}) || e.Verdict != model.VerdictWatch || !e.StartedAt.Equal(t0.Add(time.Minute)) {
-		t.Errorf("errand %+v", e)
-	}
-}
-
 // The token reader reads the conversations of agents on the host asked
 // for, with their agents' harnesses and folders; every conversation's
 // agent is found by its session.

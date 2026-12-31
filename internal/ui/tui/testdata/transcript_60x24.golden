@@ -21,4 +21,4 @@
  ▌ ⏺ Bash(go test ./internal/widget/...)                    
  ▌   ⎿  running…                                            
  ────────────────────────────────────────────────────────── 
-  esc  board ←   /  search                ctrl+z  show less 
+  esc  board ←   /  search   t  timestamps     z  show less 

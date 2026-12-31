@@ -1,0 +1,24 @@
+ showing the board as of 12:00:00               
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Needs you 5   Running 3   Waiting 2   Parked 2 
+ ━━━━━━━━━━━─────────────────────────────────── 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ M5 weekly digest                     14m ▏ 
+ ▕   curio                                    ▏ 
+ ▕   input needed                ctx ━━━━ 63% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ fix token refresh race               32m ▏ 
+ ▕   atlas                                    ▏ 
+ ▕   permission prompt           ctx ━━━━ 41% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ✖ nightly import                        3h ▏ 
+ ▕   curio                                    ▏ 
+ ▕   failed                       ctx ━━━━ 3% ▏ 
+  ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔  
+                    ▼ 2 more                    
+                                                
+                                                
+                                                
+  ←→  column          ⚠ disconnected · retrying 

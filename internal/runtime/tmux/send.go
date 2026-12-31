@@ -264,11 +264,17 @@ const (
 	enterHeld    = "held"
 )
 
-// enter presses Enter in run id's pane if that is still as was. tmux itself compares
-// and presses, so nothing the program shows comes between.
+// enter presses Enter in run id's pane if that is still as was.
 func (s *Server) enter(ctx context.Context, bin, id string, was view) error {
+	return s.enterIf(ctx, bin, id, "#{==:"+viewFormat+","+was.shown+"}")
+}
+
+// enterIf presses Enter in run id's pane where tmux's format still says so. tmux
+// itself looks and presses, so nothing the program shows, and no key of yours,
+// comes between.
+func (s *Server) enterIf(ctx context.Context, bin, id, still string) error {
 	pane := paneTarget(id)
-	out, err := s.tmux(ctx, bin, "if-shell", "-F", "-t", pane, "#{==:"+viewFormat+","+was.shown+"}",
+	out, err := s.tmux(ctx, bin, "if-shell", "-F", "-t", pane, still,
 		"send-keys -t '"+pane+"' Enter ; display-message -p "+enterPressed,
 		"display-message -p "+enterHeld)
 	switch said := strings.TrimSpace(string(out)); {

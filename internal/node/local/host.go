@@ -55,6 +55,10 @@ type Runtime interface {
 	SetStatusLines(ctx context.Context, setting model.StatusLine, view model.View) error
 	LastKey(ctx context.Context, id string) (time.Time, error)
 	SetNote(ctx context.Context, id, note string) error
+	AtRest(ctx context.Context, id string, rest tmux.Rest) error
+	SendAtRest(ctx context.Context, id, text string, rest tmux.Rest) error
+	Empty(ctx context.Context, id string, prompted, since time.Time) (bool, error)
+	Answered(ctx context.Context, id string, since time.Time) error
 }
 
 // Start launches spec's harness in the runtime and waits for its process
@@ -154,7 +158,7 @@ func (n *Node) runSpec(spec node.RunSpec) (_ tmux.Spec, says string, _ error) {
 		return tmux.Spec{}, "", err
 	}
 	_, quits := h.(harness.Quits)
-	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: n.completed(spec.Harness, cmd.Env), Quits: quits, Note: spec.Note}, cmd.Says, nil
+	return tmux.Spec{ID: spec.ID, Harness: spec.Harness, Dir: spec.Dir, Argv: cmd.Argv, Env: n.completed(spec.Harness, cmd.Env), Quits: quits, Typing: spec.Typing, Note: spec.Note}, cmd.Says, nil
 }
 
 // Restart replaces the process spec.Replace names with a new one in the
@@ -301,6 +305,8 @@ func sendError(err error) error {
 		return fmt.Errorf("%w: %w", node.ErrNoRun, err)
 	case errors.Is(err, tmux.ErrAttached):
 		return fmt.Errorf("%w: %w", node.ErrAttached, err)
+	case errors.Is(err, tmux.ErrTyped):
+		return fmt.Errorf("%w: %w", node.ErrTyped, err)
 	case errors.Is(err, tmux.ErrLeft):
 		return fmt.Errorf("%w: %w", node.ErrLeft, err)
 	case errors.Is(err, tmux.ErrNotReady):
@@ -479,6 +485,43 @@ func (n *Node) Note(ctx context.Context, run, note string) error {
 		return err
 	}
 	return nil
+}
+
+// AtRest says why what attn types at run's prompt could go with words of yours
+// (tmux.Server.AtRest).
+func (n *Node) AtRest(ctx context.Context, run string, rest node.Rest) error {
+	if n.runtime == nil {
+		return fmt.Errorf("%w: this node has no runtime", node.ErrNoRun)
+	}
+	return sendError(n.runtime.AtRest(ctx, run, tmux.Rest(rest)))
+}
+
+// SendAtRest types text at run's prompt while it is at rest
+// (tmux.Server.SendAtRest).
+func (n *Node) SendAtRest(ctx context.Context, run, text string, rest node.Rest) error {
+	if n.runtime == nil {
+		return fmt.Errorf("%w: this node has no runtime", node.ErrNoRun)
+	}
+	return sendError(n.runtime.SendAtRest(ctx, run, text, tmux.Rest(rest)))
+}
+
+// Empty reports whether surely nothing is typed at run's prompt
+// (tmux.Server.Empty).
+func (n *Node) Empty(ctx context.Context, run string, prompted, since time.Time) (bool, error) {
+	if n.runtime == nil {
+		return false, nil
+	}
+	empty, err := n.runtime.Empty(ctx, run, prompted, since)
+	return empty, sendError(err)
+}
+
+// Answered takes in that what run asked was answered by since
+// (tmux.Server.Answered).
+func (n *Node) Answered(ctx context.Context, run string, since time.Time) error {
+	if n.runtime == nil {
+		return nil
+	}
+	return sendError(n.runtime.Answered(ctx, run, since))
 }
 
 // EndIdle ends the runtime's server when it hosts nothing, and reports

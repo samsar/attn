@@ -1,0 +1,20 @@
+ ┌┐┼┼┌┐                                  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└   claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+  library                                                   
+ ╭─ library (0) ──────────────────────────────────────────╮ 
+ │  KIND   TITLE                  ABOUT                   │ 
+ │  no rules, workflows or notes yet                      │ 
+ │                                                        │ 
+ │  The library is one place for how you want work done:  │ 
+ │  rules for every task, workflows for one kind of task, │ 
+ │  and notes on why.                                     │ 
+ │  Each is a markdown file in ~/.attn/library. n adds    │ 
+ │  one, or put a file in rules, workflows or notes       │ 
+ │  there.                                                │ 
+ │  They are plain text: keep passwords, keys and tokens  │ 
+ │  out of them.                                          │ 
+ │                                                        │ 
+ │                                                        │ 
+ │                                                        │ 
+ ╰────────────────────────────────────────────────────────╯ 
+  n  new   esc  board ←             ?  keys    z  show less 

@@ -197,7 +197,7 @@ func (t recordingTx) Append(e store.Event) (int64, error) {
 // fixture is a State over a recorder over a fresh database, which restart
 // reopens. hosts says its node starts runs, harnesses which it runs (Claude
 // when nil), and running names the servers still alive whether listed or not.
-// chiefHome is the chief's home, if any.
+// chiefHome is the chief's home, if any, and chief config.yaml's chief: setting.
 type fixture struct {
 	t         *testing.T
 	rec       *recorder
@@ -206,6 +206,7 @@ type fixture struct {
 	harnesses []node.HarnessInfo
 	running   map[string]bool
 	chiefHome string
+	chief     model.ChiefSetting
 	// began is when restart starts the next daemon: an hour before t0 for zero.
 	began time.Time
 	*State
@@ -267,6 +268,7 @@ func (f *fixture) restartAt(start time.Time) {
 		Harnesses:       harnesses,
 		DefaultHarness:  harnesses[0].ID,
 		ChiefHome:       f.chiefHome,
+		ChiefSetting:    func() model.ChiefSetting { return f.chief },
 		Scrub:           scrubSecret,
 		Store:           f.rec,
 		Log:             slog.New(slog.NewJSONHandler(&f.logs, nil)),

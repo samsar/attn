@@ -15,6 +15,17 @@ type Release struct {
 // Releases are the releases there is something to say of, newest first.
 var Releases = []Release{
 	{
+		Version:  "v0.6.1",
+		Headline: "a chief that runs your tasks, and a board that fits a phone",
+		Lines: []string{
+			"Tell the chief (~) what you want done: it starts an agent for each task, hears from them, and brings you what only you can settle.",
+			"Its view (4) shows one card at a time. Answer a decision there with 1 to 4, or r in your own words.",
+			"Your library (7) keeps your rules, workflows and notes, as files you edit in your own editor.",
+			"Under 60 columns every view fits a phone, and takes taps.",
+			"z shows more or less, in place of ctrl+z. The chief's errands and shift change are gone.",
+		},
+	},
+	{
 		Version:  "v0.6.0",
 		Headline: "search on every agent and host, and a new look",
 		Lines: []string{

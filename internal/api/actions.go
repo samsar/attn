@@ -95,10 +95,6 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	if r.PathValue("action") == model.ActionSeen && s.errands != nil {
-		// You looked at it: bring its card up to date if it is behind its events.
-		s.errands.Opened(res.Agent.ID)
-	}
 	s.writeJSON(w, r, res)
 }
 

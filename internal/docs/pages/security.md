@@ -22,8 +22,7 @@ attn is a local tool. Its security boundary is your user account, and it does no
 
 attn has no account, no telemetry and no server. It can send data elsewhere only through:
 
-- the agent CLIs themselves, as they would without attn, and when attn has one ask its own provider how much of your usage limits is used;
-- the chief of staff's errands, card errands and memory's (its compactor and the desk's handoff), which run only when `chief: errands:` turns them on (`on`, `cards`, `memory`, or both; `chief: off` disables the desk and them), to Anthropic, or to OpenAI where the chief's harness is Codex; and
+- the agent CLIs themselves, as they would without attn, the chief of staff's desk and the agents it starts among them (`chief: off` turns it off), and when attn has one ask its own provider how much of your usage limits is used; and
 - a `hosts:` command you configure.
 
 The README's "What leaves your machine" and the operations guide describe what each one carries.

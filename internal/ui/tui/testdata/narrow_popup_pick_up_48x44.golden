@@ -1,0 +1,44 @@
+ board › archived            ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ archived (5) ─────────────────────────────╮ 
+ │  ✓ fix token refresh race          14m ago │ 
+ │  ✓ meters: each card's context      2h ago │ 
+ │  · bump protos in every downstream… 3d ago │ 
+ │  · nightly import of the bookmark … 6d ago │ 
+╭─ Pick up  why does the token refresh flake… ─╮
+│                                              │
+│  Its process ended 12d ago. attn can't       │
+│  start Claude here: run this in a terminal,  │
+│  and it comes back to the board as its       │
+│  conversation resumes.                       │
+│                                              │
+│                                              │
+│    cd /Users/you/projects/atlas-platform…    │
+│    claude --resume 00000000-0000-4000-80…    │
+│                                              │
+│                                              │
+│  Cut short to fit:                           │
+│  attn agent show a-00000000000e has its      │
+│  folder and session whole.                   │
+│                                              │
+├──────────────────────────────────────────────┤
+│                                  esc  close  │
+╰──────────────────────────────────────────────╯
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ why does the token refresh flake on CI     │ 
+ │                                            │ 
+ │ how it left  · its process ended           │ 
+ │ folder       atlas-platform-services       │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  u  how to pick it up   esc  board ←           

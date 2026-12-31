@@ -126,6 +126,9 @@ type testCLI struct {
 	// each does.
 	shown     []string
 	runsShown func(stdin []byte) error
+	// edited are the commands of editors run, and edits what each does.
+	edited [][]string
+	edits  func(file string) error
 	// outdated is the check the board was handed, and here the terminal it
 	// opens hosted agents in.
 	outdated func(model.DaemonInfo) bool
@@ -366,6 +369,13 @@ func (c *testCLI) deps() deps {
 				return nil
 			}
 			return c.runsShown(stdin)
+		},
+		runEditor: func(_ context.Context, argv []string) error {
+			c.edited = append(c.edited, argv)
+			if c.edits == nil {
+				return nil
+			}
+			return c.edits(argv[len(argv)-1])
 		},
 		lingering: func(home.Home) (bool, string) { return !c.noLinger, "you" },
 		linger:    func(context.Context, home.Home) error { c.lingered = true; return c.lingerErr },
@@ -719,7 +729,7 @@ func TestSnapshot(t *testing.T) {
 	if lines := strings.Split(out, "\n"); len(lines) != 30 {
 		t.Errorf("%d lines, want 30", len(lines))
 	}
-	for _, want := range []string{"NEEDS YOU", "RUNNING", "WAITING", "PARKED", "fix token refresh", "design attn", "ctrl+z  show more"} {
+	for _, want := range []string{"NEEDS YOU", "RUNNING", "WAITING", "PARKED", "fix token refresh", "design attn", "z  show more"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in the frame:\n%s", want, out)
 		}

@@ -5,6 +5,7 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -172,6 +173,14 @@ func (c *Client) Acting(actor string) *Client {
 	named := *c
 	named.actor = actor
 	return &named
+}
+
+type actorKey struct{}
+
+// ActingIn returns ctx under which each request says it acts for actor, whomever
+// its client acts for: one client's requests for many.
+func ActingIn(ctx context.Context, actor string) context.Context {
+	return context.WithValue(ctx, actorKey{}, actor)
 }
 
 type requestIDKey struct{}
@@ -684,27 +693,6 @@ func (c *Client) Chief(ctx context.Context) (model.Chief, error) {
 	return ch, err
 }
 
-// ChiefErrands is a page of the chief's card errands, newest first: up to
-// limit (0 for the daemon's default) older than errand before ("" for the
-// newest), with the day's count and spend, pause reasons, and the agents
-// judged stuck.
-func (c *Client) ChiefErrands(ctx context.Context, before string, limit int) (model.Errands, error) {
-	v := url.Values{}
-	if before != "" {
-		v.Set("before", before)
-	}
-	if limit > 0 {
-		v.Set("limit", strconv.Itoa(limit))
-	}
-	path := "/v1/chief/errands"
-	if len(v) > 0 {
-		path += "?" + v.Encode()
-	}
-	var e model.Errands
-	err := c.get(ctx, requestTimeout, path, &e)
-	return e, err
-}
-
 // StartChief has the daemon start the chief's desk as req says, under an
 // idempotency key made once per start, or returns the running one. The
 // daemon answers once the harness lists it, or after a few seconds. A lost
@@ -903,8 +891,9 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method, path string, b
 		return nil, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
-	if c.actor != "" {
-		req.Header.Set("X-Attn-Actor", c.actor)
+	actor, _ := ctx.Value(actorKey{}).(string)
+	if actor = cmp.Or(actor, c.actor); actor != "" {
+		req.Header.Set("X-Attn-Actor", actor)
 	}
 	if c.build != "" {
 		req.Header.Set(model.BuildHeader, c.build)
@@ -967,15 +956,14 @@ func closeBody(resp *http.Response) {
 	resp.Body.Close()
 }
 
-// Memory is the chief's memory at a glance: each scope's notes, the
-// summaries due, and why its compactor waits.
+// Memory is the chief's memory at a glance: each scope's notes.
 func (c *Client) Memory(ctx context.Context) (model.Memory, error) {
 	var m model.Memory
 	err := c.get(ctx, requestTimeout, "/v1/memory", &m)
 	return m, err
 }
 
-// MemoryWake is the view of memory a desk begins from, with project's
+// MemoryWake is the notes a desk begins from, newest first, with project's
 // beside yours where named ("" for none), in lines lines (0 for 96).
 func (c *Client) MemoryWake(ctx context.Context, project string, lines int) (model.MemoryWake, error) {
 	v := url.Values{}
@@ -1005,14 +993,6 @@ func (c *Client) MemoryNotes(ctx context.Context, q model.NotesQuery) (model.Mem
 	var n model.MemoryNotes
 	err := c.get(ctx, requestTimeout, withQuery("/v1/memory/notes", v), &n)
 	return n, err
-}
-
-// MemoryZoom is a summary's two halves.
-func (c *Client) MemoryZoom(ctx context.Context, scope string, level, idx int) (model.MemoryZoom, error) {
-	v := url.Values{"scope": {scope}, "level": {strconv.Itoa(level)}, "idx": {strconv.Itoa(idx)}}
-	var z model.MemoryZoom
-	err := c.get(ctx, requestTimeout, withQuery("/v1/memory/zoom", v), &z)
-	return z, err
 }
 
 // AddNote keeps a note, as the chief where the client acts for it, else as

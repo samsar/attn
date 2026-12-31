@@ -69,11 +69,17 @@ const (
 	problemProposalEnded    = model.ProblemProposalEnded
 	problemProposalStale    = model.ProblemProposalStale
 	problemAnswerIsYours    = model.ProblemAnswerIsYours
+	problemTaskCap          = model.ProblemTaskCap
+	problemChiefOff         = model.ProblemChiefOff
+	problemTaskBegun        = model.ProblemTaskBegun
 	problemNoReach          = model.ProblemNoReach
 	problemNotAMachine      = model.ProblemNotAMachine
 	problemNotMissing       = model.ProblemNotMissing
 	problemSearchOff        = model.ProblemSearchOff
 	problemNoIndex          = model.ProblemNoIndex
+	problemLibraryChanged   = model.ProblemLibraryChanged
+	problemLibraryExists    = model.ProblemLibraryExists
+	problemLibraryRefused   = model.ProblemLibraryRefused
 	problemInternal         = "urn:attn:problem:internal"
 )
 
@@ -119,19 +125,25 @@ var problemTitles = map[string]string{
 	problemNoTool:           "attn mcp's tools have no such tool",
 	problemNoActor:          "the daemon serves that actor no tools",
 	problemRelayVersion:     "the daemon doesn't serve that relay",
-	problemChiefOnly:        "only the chief proposes",
+	problemChiefOnly:        "only the chief does that",
 	problemBadProposal:      "attn won't keep that proposal",
 	problemDeclinedRecently: "the person declined that lately",
 	problemNotYours:         "the person didn't write that field",
-	problemProposalCap:      "past a cap on the chief's proposals or writes",
+	problemProposalCap:      "past a cap on what the chief writes, proposes or says",
 	problemProposalEnded:    "the proposal has ended",
 	problemProposalStale:    "what the proposal was made against moved on",
 	problemAnswerIsYours:    "the person answers proposals",
+	problemTaskCap:          "past the tasks the chief may give in a day",
+	problemChiefOff:         "the chief is off",
+	problemTaskBegun:        "the task doesn't take that as it stands",
 	problemNoReach:          "attn has no way into its machine now",
 	problemNotAMachine:      "not a provider's machine",
 	problemNotMissing:       "its machine isn't missing",
 	problemSearchOff:        "conversations aren't searched",
 	problemNoIndex:          "conversations can't be searched now",
+	problemLibraryChanged:   "the item changed since it was read",
+	problemLibraryExists:    "the library has that item already",
+	problemLibraryRefused:   "attn doesn't take that file",
 	problemInternal:         "internal error",
 }
 

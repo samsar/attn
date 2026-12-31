@@ -94,6 +94,9 @@ var (
 	// ErrNoEnter means the text may be in the prompt, and wasn't submitted: the
 	// node saw something change as it typed, or couldn't tell.
 	ErrNoEnter = errors.New("it may be at the prompt, with no Enter pressed")
+	// ErrTyped means something may be typed at the prompt that wasn't sent, which
+	// what attn types would go with; nothing was typed.
+	ErrTyped = errors.New("something may be typed at its prompt")
 	// ErrLeft means an earlier text may be at the prompt so, which this one would
 	// have been submitted with; nothing was typed.
 	ErrLeft = errors.New("an earlier text may be at its prompt")
@@ -146,6 +149,23 @@ type RunSpec struct {
 	// there (ErrNoFolder where it can't). On this Mac Dir is made before the
 	// node is asked.
 	Create bool `json:",omitempty"`
+	// Prompt is the first message of a run that begins a conversation, for its
+	// harness to take as typed. It is no part of Args, which a resume carries:
+	// a resume gives none. A harness attn gives no first message refuses the
+	// run (NoPrompt).
+	Prompt string `json:",omitempty"`
+	// Typing has the runtime note whether something is typed at its prompt that
+	// wasn't sent (Terminals.AtRest), as the chief's desk's is.
+	Typing bool `json:",omitempty"`
+}
+
+// NoPrompt refuses a run with a Prompt, wrapping ErrCantStart, for a harness,
+// called name, that attn gives no first message; nil for any other run.
+func (r RunSpec) NoPrompt(name string) error {
+	if r.Prompt == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: attn doesn't give %s a first message yet", ErrCantStart, name)
 }
 
 // RestartSpec starts a run again in its own place, usually resuming its
@@ -160,9 +180,28 @@ type RestartSpec struct {
 // (only this Mac's node): when a terminal showing the run last had a key
 // pressed (zero while none shows it), and a note on the run's status line
 // wherever it shows ("" for none).
+//
+// The rest is for typing there with nobody asking, which must never go with
+// words of yours. AtRest says why it could now (ErrAttached for a terminal in
+// use, ErrTyped, ErrNotReady, ErrNoRun), nil where nothing does; SendAtRest
+// types text between two such looks, its errors else those of Node.Send. Empty
+// reports whether surely nothing is typed at the prompt of a run that last took
+// one at prompted, with no key since; Answered takes in that what such a run
+// asked was answered by since, so that the answer's keys count as no words.
 type Terminals interface {
 	LastKey(ctx context.Context, run string) (time.Time, error)
 	Note(ctx context.Context, run, note string) error
+	AtRest(ctx context.Context, run string, rest Rest) error
+	SendAtRest(ctx context.Context, run, text string, rest Rest) error
+	Empty(ctx context.Context, run string, prompted, since time.Time) (bool, error)
+	Answered(ctx context.Context, run string, since time.Time) error
+}
+
+// Rest is what a run is at rest by: when its harness last took a prompt, as its
+// hooks said (zero for never), and how long a terminal showing it has had no key.
+type Rest struct {
+	Prompted time.Time
+	Quiet    time.Duration
 }
 
 // Carrier is an extra interface of a node that knows which of a harness's
@@ -477,8 +516,8 @@ func (i Info) having(capability string) []string {
 // HarnessInfo is a harness a node runs: its id, its display name ("Claude
 // Code"), and the parts of the harness interface its adapter implements
 // ("hooks", "transcripts", "end", "quit", "arguments", "usage", "versions",
-// "desk", "errands", "tokens", "served", "hosts_alone", "begin", "interrupt",
-// "restart", "move", "reply", "queue"; see internal/harness).
+// "desk", "tokens", "served", "hosts_alone", "begin", "interrupt", "restart",
+// "move", "reply", "queue"; see internal/harness).
 type HarnessInfo struct {
 	ID           string
 	Name         string

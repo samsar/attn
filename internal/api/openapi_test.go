@@ -482,8 +482,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	f.post(t, "pid:3:3", "seen", "k-seen-card", "")
 	yours := `{"title":"mine too","stands":"tests pass","next_step":"open the PR"}`
 	recordRec(http.MethodPatch, card, f.send(t, http.MethodPatch, card, http.Header{"Content-Type": {"application/json"}, "If-Match": {`"1"`}}, yours))
-	chiefs := model.CardPatch{Needs: new("a review"), Decisions: &[]string{"a mutex, not a queue"}, Links: &[]model.Link{{URL: "https://github.com/o/r/pull/12", Label: "the PR"}},
-		Health: &model.HealthLine{Verdict: model.VerdictWatch, Why: "the tests run slower each time"}}
+	chiefs := model.CardPatch{Needs: new("a review"), Decisions: &[]string{"a mutex, not a queue"}, Links: &[]model.Link{{URL: "https://github.com/o/r/pull/12", Label: "the PR"}}}
 	if _, err := f.srv.opts.State.WriteCard(state.AgentID("local", "pid:3:3"), model.AuthorChief, 2, chiefs, testNow); err != nil {
 		t.Fatal(err)
 	}
@@ -637,45 +636,6 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	lf.srv.keepDesk(t.Context())
 	recordRec(http.MethodGet, "/v1/chief", lf.do(t, http.MethodGet, "/v1/chief", nil))
 
-	// The chief's errands: one run by an agent's opening, which wrote its card
-	// and judged the agent stuck; one that failed; one started by a tripwire and
-	// still running; a page and the rest; refusals (unknown before, malformed
-	// since, limit out of range); none from a daemon hosting no chief. The chief
-	// pauses past 80% of the 5h window.
-	ef := newChiefFixture(t, testRun("pid:61:61", model.ActivityNeedsYou, model.BecauseTurnDone))
-	ef.runErrands(t)
-	ef.post(t, "pid:61:61", model.ActionSeen, "k-errand-look", "")
-	waitFor(t, func() bool { e := ef.errandsOf(t, "").Errands; return len(e) == 1 && e[0].State == model.ErrandDone })
-	errandsAgent := state.AgentID("local", "pid:61:61")
-	for _, e := range []model.Errand{
-		{ID: "e-0000000000f1", Agent: errandsAgent, Why: model.ErrandAfterTurn, Model: "sonnet", State: model.ErrandFailed, Turns: 3,
-			Detail: "its turns ran out before it answered", StartedAt: testNow.Add(-time.Hour), EndedAt: testNow.Add(-time.Hour + time.Minute)},
-		{ID: "e-0000000000f2", Agent: errandsAgent, Why: model.ErrandTripwire, Tripwire: model.TripRepeatedFailure, Model: "sonnet",
-			State: model.ErrandRunning, StartedAt: testNow.Add(-2 * time.Hour)},
-	} {
-		if err := ef.srv.opts.State.RecordErrand(e, testNow); err != nil {
-			t.Fatal(err)
-		}
-	}
-	errands := "/v1/chief/errands"
-	for _, path := range []string{errands, errands + "?limit=1", errands + "?limit=1&before=e-0000000000f1",
-		errands + "?since=" + testNow.Add(-90*time.Minute).Format(time.RFC3339),
-		errands + "?before=e-ffffffffffff", errands + "?since=yesterday", errands + "?limit=0"} {
-		recordRec(http.MethodGet, errands, ef.do(t, http.MethodGet, path, nil))
-	}
-	recordRec(http.MethodGet, errands, f.do(t, http.MethodGet, errands, nil)) // 404
-	ef.node.mu.Lock()
-	ef.node.snap.Usage = []model.AccountUsage{claudeUsage(83)}
-	ef.node.mu.Unlock()
-	ef.srv.Sync()
-	waitFor(t, func() bool { return ef.chiefNowOf(t).Paused != "" })
-	recordRec(http.MethodGet, "/v1/chief", ef.do(t, http.MethodGet, "/v1/chief", nil))
-	recordRec(http.MethodGet, errands, ef.do(t, http.MethodGet, errands, nil))
-	ef.setting(model.ChiefSetting{Off: true})
-	ef.srv.Notify()
-	waitFor(t, func() bool { return ef.errandsOf(t, "").Off != "" })
-	recordRec(http.MethodGet, errands, ef.do(t, http.MethodGet, errands, nil))
-
 	// The hosts: just this Mac's node, then a fleet's with one host not
 	// answering.
 	record(http.MethodGet, "/v1/hosts")
@@ -734,10 +694,15 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	exchanges = append(exchanges, searchExchanges(t)...)
 	// An agent whose process attn ended, which hasn't exited.
 	exchanges = append(exchanges, unexitedExchanges(t)...)
-	// The chief's memory, and a shift change.
+	// The chief's memory.
 	exchanges = append(exchanges, memoryExchanges(t)...)
+	// Your library.
+	exchanges = append(exchanges, libraryExchanges(t)...)
 	// The chief's proposals.
 	exchanges = append(exchanges, proposalExchanges(t)...)
+	// The chief's tasks.
+	exchanges = append(exchanges, taskExchanges(t)...)
+	exchanges = append(exchanges, hearingExchanges(t)...)
 	// attn mcp's tools, as a relay is served them.
 	exchanges = append(exchanges, mcpExchanges(t)...)
 
@@ -992,6 +957,12 @@ func responseSchema(t *testing.T, doc *openapi3.T, ex exchange) *openapi3.Schema
 		path = "/v1/conversations/{session}/" + tab
 	case strings.HasPrefix(path, "/v1/proposals/"):
 		path = "/v1/proposals/{id}/" + path[strings.LastIndexByte(path, '/')+1:]
+	case strings.HasPrefix(path, "/v1/chief/lines/"):
+		path = "/v1/chief/lines/{id}/answer"
+	case strings.HasPrefix(path, "/v1/tasks/") && strings.Count(path, "/") == 4:
+		path = "/v1/tasks/{id}/" + path[strings.LastIndexByte(path, '/')+1:]
+	case strings.HasPrefix(path, "/v1/tasks/"):
+		path = "/v1/tasks/{id}"
 	case strings.HasPrefix(path, "/v1/hosts/"):
 		path = "/v1/hosts/{name}/" + path[strings.LastIndexByte(path, '/')+1:]
 	}

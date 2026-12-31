@@ -253,27 +253,6 @@ func TestChief(t *testing.T) {
 	}
 }
 
-// The chief's errands page from the newest back.
-func TestChiefErrands(t *testing.T) {
-	var asked []string
-	c := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, r.URL.RequestURI())
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"seq":7,"today":{"count":3,"cap":150,"tokens_in":27000,"tokens_out":1800,"tokens_cached":9000,"cost_usd":0.09},` +
-			`"paused":"5h at 83%","stuck":[],"errands":[{"id":"e-0123456789ab","agent":"a-1","why":"turn","state":"done"}],"before":"e-0123456789ab"}`))
-	}))
-	e, err := c.ChiefErrands(t.Context(), "", 0)
-	if err != nil || e.Today.Count != 3 || e.Paused != "5h at 83%" || len(e.Errands) != 1 || e.Before != "e-0123456789ab" {
-		t.Fatalf("ChiefErrands = %+v, %v", e, err)
-	}
-	if _, err := c.ChiefErrands(t.Context(), "e-0123456789ab", 20); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"/v1/chief/errands", "/v1/chief/errands?before=e-0123456789ab&limit=20"}; !slices.Equal(asked, want) {
-		t.Errorf("asked %q, want %q", asked, want)
-	}
-}
-
 func TestMissingSocketIsUnreachable(t *testing.T) {
 	c := client.New(filepath.Join(t.TempDir(), "attn.sock"))
 	if _, err := c.Healthz(t.Context()); !errors.Is(err, client.ErrDaemonUnreachable) {

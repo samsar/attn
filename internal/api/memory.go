@@ -15,13 +15,14 @@ import (
 	"github.com/samsar/attn/internal/chief"
 	"github.com/samsar/attn/internal/memory"
 	"github.com/samsar/attn/internal/model"
+	"github.com/samsar/attn/internal/state"
 	"github.com/samsar/attn/internal/stats"
 	"github.com/samsar/attn/internal/store"
 )
 
 // The chief's memory over the API: what it holds, the view a desk begins
-// from, its notes (recalled by words, or newest first), a summary's halves,
-// a note kept, and forgets. A note's words never reach the request's log
+// from, its notes (recalled by words, or newest first), a note kept, and
+// forgets. A note's words never reach the request's log
 // line, which names its method, route, client and actor alone. The chief's
 // attn mcp (X-Attn-Actor: chief) writes notes as the chief; the socket stays
 // the boundary for every client, so the actor is for the record.
@@ -60,7 +61,7 @@ func (s *Server) memoryView(w http.ResponseWriter, r *http.Request) {
 	if s.noMemory(w, r) {
 		return
 	}
-	st, err := s.memory.Stats(r.Context())
+	scopes, err := s.memory.Scopes(r.Context())
 	if err != nil {
 		s.serverError(w, r, fmt.Errorf("read memory: %w", err))
 		return
@@ -70,17 +71,9 @@ func (s *Server) memoryView(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, fmt.Errorf("read memory: %w", err))
 		return
 	}
-	out := model.Memory{Seq: s.opts.State.Seq(), Scopes: []model.MemoryScope{}, Due: st.Due, MergedAt: st.MergedAt, Full: full,
-		Unreached: chief.Unreached}
-	for _, c := range st.Scopes {
-		out.Scopes = append(out.Scopes, model.MemoryScope{Scope: string(c.Scope), Notes: c.Notes, Forgotten: c.Forgotten})
+	out := model.Memory{Seq: s.opts.State.Seq(), Scopes: scopesOf(scopes), Full: full, Unreached: chief.Unreached}
+	for _, c := range scopes {
 		out.Notes += c.Notes
-	}
-	if s.errands != nil {
-		out.Waits = s.errands.MemoryWaits()
-		if !s.opts.Chief.Errands().Memory {
-			out.Off, out.Waits = out.Waits, ""
-		}
 	}
 	s.writeJSON(w, r, out)
 }
@@ -104,22 +97,14 @@ func (s *Server) memoryWake(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, fmt.Errorf("read memory's view: %w", err))
 		return
 	}
-	out := model.MemoryWake{Lines: memoryLines(memory.You, wake.Lines), Projects: []model.MemoryScope{}}
-	out.Lines = append(out.Lines, memoryLines(project, wake.PLines)...)
-	for _, p := range wake.Projects {
-		out.Projects = append(out.Projects, model.MemoryScope{Scope: string(p.Scope), Notes: p.Notes, Forgotten: p.Forgotten})
-	}
-	s.writeJSON(w, r, out)
+	s.writeJSON(w, r, model.MemoryWake{Notes: notesOf(wake.Notes), Older: wake.Older, Projects: scopesOf(wake.Projects)})
 }
 
-// memoryLines is lines of scope as the API serves them.
-func memoryLines(scope memory.Scope, lines []memory.Line) []model.MemoryLine {
-	out := make([]model.MemoryLine, 0, len(lines))
-	for _, l := range lines {
-		out = append(out, model.MemoryLine{
-			Scope: string(scope), Kind: string(l.Kind), Level: l.Node.Level, Idx: l.Node.Idx, FromPos: l.Lo, ToPos: l.Hi - 1,
-			From: l.From, To: l.To, Source: string(l.Source), Text: l.Text, Line: l.Render(scope),
-		})
+// scopesOf is counts as the API serves them.
+func scopesOf(counts []store.ScopeCount) []model.MemoryScope {
+	out := make([]model.MemoryScope, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, model.MemoryScope{Scope: string(c.Scope), Notes: c.Notes, Forgotten: c.Forgotten})
 	}
 	return out
 }
@@ -149,47 +134,24 @@ func (s *Server) memoryNotes(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, fmt.Errorf("read memory's notes: %w", err))
 		return
 	}
-	out := model.MemoryNotes{Notes: make([]model.MemoryNote, 0, len(notes))}
+	out := model.MemoryNotes{Notes: notesOf(notes)}
 	if older > 0 {
 		out.Before = strconv.FormatInt(older, 10)
-	}
-	for _, n := range notes {
-		out.Notes = append(out.Notes, noteOf(n))
 	}
 	s.writeJSON(w, r, out)
 }
 
-func noteOf(n store.MemoryNote) model.MemoryNote {
-	return model.MemoryNote{Scope: string(n.Scope), Pos: n.Pos, At: n.At, Source: string(n.Source), Text: n.Text, Forgotten: n.Forgotten}
+// notesOf is notes as the API serves them.
+func notesOf(notes []store.MemoryNote) []model.MemoryNote {
+	out := make([]model.MemoryNote, 0, len(notes))
+	for _, n := range notes {
+		out = append(out, noteOf(n))
+	}
+	return out
 }
 
-func (s *Server) memoryZoom(w http.ResponseWriter, r *http.Request) {
-	if s.noMemory(w, r) {
-		return
-	}
-	q := r.URL.Query()
-	scope, err := memory.ParseScope(q.Get("scope"))
-	var level, idx int
-	if err == nil {
-		level, err = intIn(q.Get("level"), "level", 1, 62, 0)
-	}
-	if err == nil {
-		idx, err = intIn(q.Get("idx"), "idx", 0, 1<<40, -1)
-	}
-	if err != nil {
-		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
-		return
-	}
-	lines, err := s.memory.Zoom(r.Context(), scope, memory.Node{Level: level, Idx: idx})
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeProblem(w, r, http.StatusNotFound, problemNotFound, fmt.Sprintf("%s holds no summary %d:%d", scope, level, idx))
-		return
-	case err != nil:
-		s.serverError(w, r, fmt.Errorf("read a summary's halves: %w", err))
-		return
-	}
-	s.writeJSON(w, r, model.MemoryZoom{Children: memoryLines(scope, lines)})
+func noteOf(n store.MemoryNote) model.MemoryNote {
+	return model.MemoryNote{Scope: string(n.Scope), Pos: n.Pos, At: n.At, Source: string(n.Source), Text: n.Text, Forgotten: n.Forgotten}
 }
 
 func (s *Server) addNote(w http.ResponseWriter, r *http.Request) {
@@ -246,31 +208,38 @@ func (s *Server) addNote(w http.ResponseWriter, r *http.Request) {
 // and when its turn began, which its caps count from: that prompt, or when
 // it began running where that is earlier.
 func (s *Server) deskRef(ctx context.Context) (string, time.Time) {
+	from, _ := s.deskTurn(ctx)
+	return from.Ref, from.Turn
+}
+
+// deskTurn is deskRef, with when that prompt was written and its words, ""
+// where it is out of reach.
+func (s *Server) deskTurn(ctx context.Context) (state.FromDesk, string) {
 	desk, ok := s.opts.State.RunningDesk()
 	if !ok {
-		return "", time.Time{}
+		return state.FromDesk{}, ""
 	}
-	ref := desk.Agent.SessionID
-	turn := time.Time{}
+	from := state.FromDesk{Ref: desk.Agent.SessionID}
 	if desk.Agent.Activity == model.ActivityRunning {
-		turn = desk.Agent.Since
+		from.Turn = desk.Agent.Since
 	}
 	reading, cancel := context.WithTimeout(ctx, deskWait)
 	defer cancel()
-	tr, err := errandAgents{s}.Transcript(reading, desk.Agent.ID, model.TranscriptQuery{Limit: noteRefRecords})
+	tr, err := s.lastRecords(reading, desk.Agent.ID, noteRefRecords)
 	if err != nil {
-		return ref, turn
+		return from, ""
 	}
 	for _, rec := range slices.Backward(tr.Records) {
 		if rec.Kind == model.RecordPrompt {
 			// A dialog mid-turn starts its running again, never its prompt.
-			if !turn.IsZero() && !rec.At.IsZero() && rec.At.Before(turn) {
-				turn = rec.At
+			if !from.Turn.IsZero() && !rec.At.IsZero() && rec.At.Before(from.Turn) {
+				from.Turn = rec.At
 			}
-			return ref + "#" + rec.ID, turn
+			from.Ref, from.Prompt = from.Ref+"#"+rec.ID, rec.At
+			return from, rec.Text
 		}
 	}
-	return ref, turn
+	return from, ""
 }
 
 // noteRefRecords is how many of the desk's newest records a note's
@@ -396,7 +365,7 @@ func (s *Server) forgot(scope memory.Scope, pos int) {
 		if !held && yours {
 			return
 		}
-		mem = s.deskMemory(ctx, row)
+		mem = s.deskBegins(ctx, row)
 	}
 	s.writeMemory(mem)
 	if desk, running := s.opts.State.RunningDesk(); running && held {
@@ -405,8 +374,8 @@ func (s *Server) forgot(scope memory.Scope, pos int) {
 	}
 }
 
-// writeMemory writes the desk's prompt again with mem as its memory after a
-// forget, logging where it couldn't.
+// writeMemory writes the desk's prompt again with mem as its open tasks and
+// memory after a forget, logging where it couldn't.
 func (s *Server) writeMemory(mem string) {
 	if err := s.opts.Chief.WriteMemory(mem); err != nil {
 		s.log.Warn("after a forget, attn couldn't write the desk's prompt again everywhere; a running desk that held the note reloads all the same", "err", err)

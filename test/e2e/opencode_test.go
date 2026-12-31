@@ -431,23 +431,21 @@ func ocTool(id, name, input, output, metadata string, at time.Time) string {
 		id, name, input, output, metadata, at.UnixMilli())
 }
 
-// OpenCode's agent view, beside the chief on the fake Claude: a fake
-// session whose server writes messages and totals as its turn runs (a
+// OpenCode's agent view: a fake session whose server writes messages and totals as its turn runs (a
 // failing shell test, an edit, a commit, subagents, a compaction) reads as
 // Claude's do: transcript, followed; subagents as work; facts since you
-// looked; spend and context; its TUI and server as processes; attn mcp's
-// agent_text and agent; and an errand writing its card from a packet with
-// no tool output and the planted token removed. The log names none of it.
+// looked; spend and context; its TUI and server as processes; and attn mcp's
+// agent_text and agent. The log names none of it.
 func TestOpenCodeAgentView(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "attn")
-	build(t, bin, "-X github.com/samsar/attn/internal/chief.errandTimeoutAt="+errandTimeout.String())
+	build(t, bin, "")
 	h := shortHome(t)
 	stopDaemonAtEnd(t, h)
-	claudeDir, configDir, notes := t.TempDir(), t.TempDir(), t.TempDir()
+	claudeDir, configDir := t.TempDir(), t.TempDir()
 	installVersion(t, self, claudeDir, "2.1.304")
 	ocConfig := filepath.Join(t.TempDir(), "opencode")
 	if err := os.MkdirAll(ocConfig, 0o700); err != nil {
@@ -465,14 +463,13 @@ func TestOpenCodeAgentView(t *testing.T) {
 		"OPENCODE_DB="+dbPath,
 		modeEnv+"=claude",
 		agentsEnv+"="+writeAgents(t, nil),
-		errandsEnv+"="+notes,
 		refreshesEnv+"="+filepath.Join(t.TempDir(), "refreshes"),
 		"GORACE=atexit_sleep_ms=0",
 	)
 	if out, code := attn(t, bin, env, "agents", "--plain"); code != 0 {
 		t.Fatalf("attn agents --plain: exit %d\n%s", code, out)
 	}
-	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  opencode:\n    enabled: true\n"+fullView+"chief:\n  errands: on\n"), 0o600); err != nil {
+	if err := os.WriteFile(h.Config(), []byte("harnesses:\n  opencode:\n    enabled: true\n"+fullView), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out, code := attn(t, bin, env, "install", "hooks"); code != 0 {
@@ -481,9 +478,11 @@ func TestOpenCodeAgentView(t *testing.T) {
 	restart(t, bin, env)
 	awaitObserved(t, h)
 
-	// A turn: your prompt with a planted token; a failing shell test, an edit,
-	// a commit and a foreground subagent; the session's totals.
+	// A turn: your prompt; a failing shell test, an edit, a commit and a
+	// foreground subagent; the session's totals.
 	const (
+		promptWords      = "e2e prompt: make the sync safe"
+		toolOutputMark   = "SECRET-TOOL-OUTPUT"
 		root, kid1, kid2 = "ses_e2e_view", "ses_e2e_kid1", "ses_e2e_kid2"
 		folder           = "/tmp/e2e/view"
 		model1           = `{"id":"fake-model","providerID":"opencode"}`
@@ -491,11 +490,11 @@ func TestOpenCodeAgentView(t *testing.T) {
 	now := time.Now()
 	at := func(s int) time.Time { return now.Add(time.Duration(s-600) * time.Second) }
 	write(t, db,
-		insertSession(root, "", folder, "errand-write", at(0)),
+		insertSession(root, "", folder, "e2e view title", at(0)),
 		insertSession(kid1, root, folder, "e2e foreground task", at(30)),
 		fmt.Sprintf("UPDATE session_v2 SET agent = 'general', time_idle = %d, idle_outcome = 'succeeded', tokens_input = 2000, cost = 0.02 WHERE id = '%s'", at(60).UnixMilli(), kid1),
 		fmt.Sprintf("UPDATE session_v2 SET time_suspended = %d, tokens_input = 10000, tokens_output = 800, tokens_cache_read = 40000, cost = 0.40 WHERE id = '%s'", at(10).UnixMilli(), root),
-		insertMessage("msg_e2e01", root, "user", 4, at(10), `{"text":"`+promptWords+`, the token is `+plantedToken+`","files":[],"agents":[],"skills":[],"time":{"created":1}}`),
+		insertMessage("msg_e2e01", root, "user", 4, at(10), `{"text":"`+promptWords+`","files":[],"agents":[],"skills":[],"time":{"created":1}}`),
 		insertMessage("msg_e2e02", root, "assistant", 6, at(11), `{"agent":"build","model":`+model1+`,"content":[`+
 			`{"type":"text","text":"e2e: testing the lexer first"},`+
 			ocTool("call_e1", "shell", `{"command":"go test ./lexer"}`, toolOutputMark+" --- FAIL: TestLex", `{"exit":1}`, at(12))+`,`+
@@ -536,7 +535,7 @@ func TestOpenCodeAgentView(t *testing.T) {
 		}
 		return out
 	}
-	want := []string{"prompt: " + promptWords + ", the token is " + plantedToken, "text: e2e: testing the lexer first", "tool: shell go test ./lexer · failed",
+	want := []string{"prompt: " + promptWords, "text: e2e: testing the lexer first", "tool: shell go test ./lexer · failed",
 		"tool: edit lexer.go", `tool: shell git commit -m "e2e: the lexer fix"`, "tool: subagent e2e foreground task"}
 	if got := brief(tr.Records); !slices.Equal(got, want) || tr.End == "" {
 		t.Errorf("the transcript %q, end %q; want %q", got, tr.End, want)
@@ -613,46 +612,8 @@ func TestOpenCodeAgentView(t *testing.T) {
 	}
 	cs.Close()
 
-	// An errand on the fake Claude writes the card; its packet names the
-	// harness and holds no tool output and no planted token.
-	if _, err := c.Act(t.Context(), id, model.ActionSeen, model.ActionRequest{}, client.NewIdempotencyKey()); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(time.Minute)
-	for {
-		card, err := c.Card(t.Context(), id, nil)
-		if err == nil && card.Stands.By == model.AuthorChief {
-			if card.Stands.Value != "tests pass; waiting on review" || card.Health.Value.Verdict != model.VerdictFine {
-				t.Errorf("the card the chief wrote: %+v", card)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no card written a minute after it was opened: %+v, %v", card, err)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	runs, err := filepath.Glob(filepath.Join(notes, "*.json"))
-	if err != nil || len(runs) == 0 {
-		t.Fatalf("no errand run noted: %v", err)
-	}
-	for _, f := range runs {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var run errandNote
-		if err := json.Unmarshal(b, &run); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(run.Stdin, "- harness: OpenCode 2.1.0") || !strings.Contains(run.Stdin, promptWords) || !strings.Contains(run.Stdin, "[removed]") ||
-			strings.Contains(run.Stdin, plantedToken) || strings.Contains(run.Stdin, toolOutputMark) || strings.Contains(run.Stdin, "pull requests") {
-			t.Errorf("the packet:\n%s", run.Stdin)
-		}
-	}
-
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
-	checkLog(t, h, []string{root, kid1, kid2, `"errand-write"`, folder, promptWords, plantedToken, toolOutputMark, "go test ./lexer",
+	checkLog(t, h, []string{root, kid1, kid2, "e2e view title", folder, promptWords, toolOutputMark, "go test ./lexer",
 		"e2e: the lexer fix", "e2e foreground task", "e2e background task", "E2E-SUMMARY", "E2E-SUBAGENT-PROMPT"})
 }
 

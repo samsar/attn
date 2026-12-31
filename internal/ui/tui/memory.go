@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -20,14 +19,12 @@ import (
 // opened by its key (5 by default) or the palette (Memory): every note,
 // newest first, in a table in a box titled memory with how many notes it
 // holds, its date, scope, writer and line, a page read as the selection
-// nears the end of those read; the rest of what it holds at a glance is in
-// the location bar. /
-// searches them through recall, x forgets the one selected after asking,
-// and its foot says what a forget can't reach. It shows in the chief's
-// frame (chiefOpen), so the app and location bars are the chief's; Esc goes
-// to the board. Switching away keeps its search, notes and selection for
-// the next switch to it. It reads memory again only as memory at a glance
-// changes, not at every update, and as you switch to it.
+// nears the end of those read. / searches them through recall, x forgets the
+// one selected after asking, and its foot says what a forget can't reach. It
+// shows in the chief's frame (chiefOpen), so the app and location bars are
+// the chief's; Esc goes to the board. Switching away keeps its search, notes
+// and selection for the next switch to it. It reads memory again only as
+// memory at a glance changes, not at every update, and as you switch to it.
 
 // memoryRow is the palette's row that opens the chief's memory.
 const memoryRow = "memory"
@@ -212,7 +209,7 @@ func memoryMoved(was, now *model.ChiefMemory) bool {
 	if was == nil || now == nil {
 		return was != now
 	}
-	return was.Notes != now.Notes || was.Due != now.Due || !was.MergedAt.Equal(now.MergedAt) || was.Waits != now.Waits
+	return *was != *now
 }
 
 // onMemory takes in a fetch, unless it was for words since changed;
@@ -227,7 +224,7 @@ func (m Model) onMemory(msg memoryMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	info := msg.info
-	info.Waits, info.Off, info.Full, info.Unreached = clean(info.Waits), clean(info.Off), clean(info.Full), clean(info.Unreached)
+	info.Full, info.Unreached = clean(info.Full), clean(info.Unreached)
 	notes := cleanNotes(msg.notes)
 	m.mem.info, m.mem.notes, m.mem.before, m.mem.paging, m.mem.err = &info, notes, msg.before, false, ""
 	m.mem.list.row = max(min(m.mem.list.row, len(notes)-1), 0)
@@ -282,6 +279,29 @@ func (m Model) onMemoryKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.onSharedKey(name)
 	}
 	return m, nil
+}
+
+// clickMemory selects the note at line y of memory's box, and wheelMemory moves the
+// selection, on a narrow screen; not while it asks whether to forget one.
+func (m Model) clickMemory(y int) (tea.Model, tea.Cmd) {
+	if !m.narrow() || m.mem.forgets != nil {
+		return m, nil
+	}
+	t, s := m.notesTable(), &m.mem.list
+	_, h := m.bodySize()
+	if i, ok := t.rowAt(*s, y, h); ok {
+		t.pick(s, i)
+	}
+	return m, m.moreNotes()
+}
+
+func (m Model) wheelMemory(name string) (tea.Model, tea.Cmd) {
+	if !m.narrow() || m.mem.forgets != nil {
+		return m, nil
+	}
+	_, h := m.bodySize()
+	m.notesTable().move(&m.mem.list, name, h)
+	return m, m.moreNotes()
 }
 
 func (m Model) noteSelected() (model.MemoryNote, bool) {
@@ -339,16 +359,16 @@ func (m Model) memoryBody(w, h int) string {
 // and NOTE, a forgotten one faint; selected by its place, as the memory
 // keeps it. The count is the notes memory holds, of which a search matched
 // those read (and more, while more are left to read). Under the rows: why
-// memory is off or full, and what a forget can't reach, or the question of
+// memory is full, and what a forget can't reach, or the question of
 // a forget.
 func (m Model) notesTable() table[model.MemoryNote] {
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
-	t := table[model.MemoryNote]{title: memoryRow, rows: m.mem.notes, pal: m.pal, cols: []column[model.MemoryNote]{
-		{header: "DATE", width: fitUpTo(0), zen: true, cell: func(n model.MemoryNote) string { return subtle.Render(n.At.Local().Format(time.DateOnly)) }},
+	t := table[model.MemoryNote]{title: memoryRow, rows: m.mem.notes, slim: m.narrow(), pal: m.pal, cols: []column[model.MemoryNote]{
+		{header: "DATE", width: fitUpTo(0), zen: true, slim: slimEnd, brief: func(n model.MemoryNote) string { return subtle.Render(n.At.Local().Format("Jan 2")) }, cell: func(n model.MemoryNote) string { return subtle.Render(n.At.Local().Format(time.DateOnly)) }},
 		{header: "SCOPE", width: fitUpTo(maxScopeWidth), zen: true, drop: 2, cell: func(n model.MemoryNote) string { return subtle.Render(scopeWords(n.Scope)) }},
 		{header: "BY", width: fitUpTo(0), zen: true, drop: 1, cell: func(n model.MemoryNote) string { return subtle.Render(n.Source) }},
-		{header: "NOTE", width: flexFrom(minNoteWidth), zen: true, name: true, cell: func(n model.MemoryNote) string {
+		{header: "NOTE", width: flexFrom(minNoteWidth), zen: true, name: true, slim: slimText, most: 5, cell: func(n model.MemoryNote) string {
 			if n.Forgotten {
 				return "(forgotten)"
 			}
@@ -366,8 +386,8 @@ func (m Model) notesTable() table[model.MemoryNote] {
 	var held int
 	if i := m.mem.info; i != nil {
 		held = heldNotes(*i)
-		if why := cmp.Or(i.Off, i.Full); why != "" {
-			t.foot = append(t.foot, wrapped(faint, why, w)...)
+		if i.Full != "" {
+			t.foot = append(t.foot, wrapped(faint, i.Full, w)...)
 		}
 	}
 	t.counted = fmt.Sprintf("(%d)", held)
@@ -379,7 +399,7 @@ func (m Model) notesTable() table[model.MemoryNote] {
 		t.counted = fmt.Sprintf("(%s of %d)", found, held)
 	}
 	if len(m.mem.notes) == 0 && !m.mem.search.on() {
-		t.foot = append(t.foot, wrapped(faint, "the chief keeps a line when you say remember, and its handoffs keep what should outlast a desk", w)...)
+		t.foot = append(t.foot, wrapped(faint, "the chief keeps a line when you say remember, and what should outlast a desk", w)...)
 	}
 	switch n := m.mem.forgets; {
 	case n != nil:
@@ -400,22 +420,6 @@ func heldNotes(i model.Memory) int {
 	return i.Notes - forgotten
 }
 
-// mergeWords is what memory holds besides its notes: how many wait to be
-// merged, when they last were, or why the compactor waits.
-func mergeWords(i model.Memory, now time.Time) []string {
-	var parts []string
-	if i.Due > 0 {
-		parts = append(parts, fmt.Sprintf("%d to merge", i.Due))
-	}
-	if !i.MergedAt.IsZero() {
-		parts = append(parts, "merged "+clockOrDay(i.MergedAt, now))
-	}
-	if i.Waits != "" {
-		parts = append(parts, i.Waits)
-	}
-	return parts
-}
-
 // scopeWords names a note's scope on its row: you, or the project's
 // folder's last name.
 func scopeWords(scope string) string {
@@ -427,22 +431,14 @@ func scopeWords(scope string) string {
 }
 
 // memoryLocation is the memory's location bar, over its box: a search
-// kept, then what memory holds besides its notes (how many wait to be
-// merged, when they last were, or why the compactor waits); on the right,
-// how old the board is, when that matters. The box's top edge has the
-// count, and the status bar names ? here.
+// kept; on the right, how old the board is, when that matters. The box's top
+// edge has the count, and the status bar names ? here.
 func (m Model) memoryLocation() string {
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	var rest []string
+	kept := ""
 	if m.mem.search.on() && !m.mem.search.typing {
-		rest = append(rest, m.kept(m.mem.search))
+		kept = m.kept(m.mem.search)
 	}
-	if i := m.mem.info; i != nil {
-		if words := mergeWords(*i, m.now); len(words) > 0 {
-			rest = append(rest, subtle.Render(strings.Join(words, " · ")))
-		}
-	}
-	fixed := m.barLeft(strings.Join(rest, subtle.Render(" · ")), memoryRow)
+	fixed := m.barLeft(kept, memoryRow)
 	return spread(" "+fixed, m.noticeAfter(fixed)+" ", m.w)
 }
 
@@ -475,14 +471,6 @@ func (m Model) memoryMatches() string {
 // countOf is n and noun, made plural unless n is 1: "1 note", "3 notes".
 func countOf(n int, noun string) string {
 	return fmt.Sprintf("%d %s", n, plural(n, noun, noun+"s"))
-}
-
-// clockOrDay is t as a clock where it is today, else its day.
-func clockOrDay(t, now time.Time) string {
-	if t.Local().Format(time.DateOnly) == now.Local().Format(time.DateOnly) {
-		return t.Local().Format("15:04")
-	}
-	return t.Local().Format("Jan 2")
 }
 
 // upper is s with its first letter upper case.

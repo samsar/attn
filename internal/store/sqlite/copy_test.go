@@ -28,8 +28,7 @@ var update = flag.Bool("update", false, "rewrite the golden files in testdata")
 // statsDB returns a database holding what the copy's views show and what
 // they omit, with a secret planted everywhere no view reads: run and
 // hosted-run arguments, an idempotency answer, an operation's hashes, and
-// a transcript path. Its agent's card has the chief's health line, and
-// the chief ran an errand on it.
+// a transcript path.
 func statsDB(t *testing.T, fsys fs.FS) *DB {
 	t.Helper()
 	db := openTest(t, fsys).DB
@@ -45,15 +44,6 @@ func statsDB(t *testing.T, fsys fs.FS) *DB {
 			}
 		}
 		if err := tx.PutCardField(a.ID, yours(model.FieldTitle, "fix the refresh", 1)); err != nil {
-			return err
-		}
-		if err := tx.PutCardField(a.ID, store.CardField{Name: model.FieldHealth, Value: `{"verdict":"watch","why":"the same test failing"}`,
-			By: model.AuthorChief, At: t0, Version: 2}); err != nil {
-			return err
-		}
-		if err := tx.PutErrand(model.Errand{ID: "e-000000000001", Agent: a.ID, Why: model.ErrandTripwire, Tripwire: model.TripRepeatedFailure,
-			Version: 1, Through: 1, Model: "sonnet", State: model.ErrandDone, TokensIn: 900, TokensOut: 80, CostUSD: 0.0125,
-			Wrote: []string{model.FieldHealth}, Verdict: model.VerdictWatch, StartedAt: t0, EndedAt: t0.Add(30 * time.Second)}); err != nil {
 			return err
 		}
 		if err := tx.PutRun(store.Run{Key: "pid:1:1", AgentID: a.ID, PID: 1, StartedAt: t0}); err != nil {
@@ -268,14 +258,6 @@ func TestCopyViews(t *testing.T) {
 	res = query(t, s, `SELECT payload FROM events ORDER BY seq`)
 	if want := [][]any{{`{"run":"pid:1:1"}`}, {`{"from":{"intent":"active"},"to":{"intent":"done"},"claude":"ended"}`}}; fmt.Sprint(res.Rows) != fmt.Sprint(want) {
 		t.Errorf("events %v, want %v", res.Rows, want)
-	}
-	res = query(t, s, `SELECT field, author, json_extract(value, '$.verdict') FROM cards WHERE field = 'health'`)
-	if fmt.Sprint(res.Rows) != fmt.Sprint([][]any{{"health", "chief", "watch"}}) {
-		t.Errorf("the health line %v", res.Rows)
-	}
-	res = query(t, s, `SELECT agent_id, why, tripwire, state, verdict, wrote, started_at, ended_at - started_at FROM errands`)
-	if want := [][]any{{"a-000000000001", "tripwire", "repeated_failure", "done", "watch", `["health"]`, t0.UnixMilli(), int64(30000)}}; fmt.Sprint(res.Rows) != fmt.Sprint(want) {
-		t.Errorf("errands %v, want %v", res.Rows, want)
 	}
 	// Another harness's sample, without a length or a reset time, reads null.
 	res = query(t, s, `SELECT host, harness, limit_id, window, minutes, used_percent, resets_at FROM usage_samples ORDER BY harness`)

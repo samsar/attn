@@ -76,6 +76,8 @@ type File struct {
 	Transcripts model.TranscriptsSetting
 	Search      model.SearchSetting
 	Providers   Providers
+	// Unused names the settings it gives that do nothing ("chief: rotate:").
+	Unused []string
 }
 
 // setting returns the file's value of setting name, one of wordSettings.

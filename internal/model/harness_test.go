@@ -113,7 +113,7 @@ func TestHarnessWords(t *testing.T) {
 			"the transcript was replaced or cut short (a /clear?): its end", "the transcript was cut short (a revert?), or more changed than attn reads at once: its end",
 			"the transcript was replaced or cut short (a /rewind?): its end", "the transcript was replaced or cut short: its end"},
 		{"of its usage samples", of(func(w model.HarnessWords, _ string) string { return strings.Join(w.UsageNotes, " ") }),
-			"attn keeps a sample each time Claude fetches the numbers (every 10 minutes while a board is open or errands are due, and when the user runs /usage): " +
+			"attn keeps a sample each time Claude fetches the numbers (every 10 minutes while a board is open, and when the user runs /usage): " +
 				"none from before attn kept them, and none while nothing fetched them. One account: the Claude config directory attn follows.", "",
 			"Meridian writes its usage down as each turn ends. One account: Meridian's own.", ""},
 		{"how long it may take to exit", of(func(w model.HarnessWords, _ string) string { return w.ExitWait(nil).String() }),
@@ -143,7 +143,7 @@ func TestCodexsWords(t *testing.T) {
 		{"how long it may take to exit", w.ExitWait(nil).String(), (5 * time.Second).String()},
 		{"what to do of one its daemon runs", w.InDaemon(), "Codex's daemon runs it: quit it there, and once it has ended here, u resumes it in attn's tmux"},
 		{"of its usage samples", strings.Join(w.UsageNotes, " "),
-			"attn keeps a sample each time it has new numbers: as a turn's answer brings Codex some, a minute apart at least while they barely move, and every 10 minutes while a board is open or errands are due. " +
+			"attn keeps a sample each time it has new numbers: as a turn's answer brings Codex some, a minute apart at least while they barely move, and every 10 minutes while a board is open. " +
 				"None from before attn kept them, and none while nothing brought any. One account: the Codex home attn follows, whoever is signed in there."},
 	} {
 		if tt.got != tt.want {
@@ -175,7 +175,7 @@ func TestAntigravitysWords(t *testing.T) {
 		{"what signs it in", w.Facts.SignIn, "agy login --no-browser"},
 		{"how a sign-in goes on", w.Facts.SignInHow, "Open the link in your browser, then paste the code it gives you here."},
 		{"of its usage samples", strings.Join(w.UsageNotes, " "),
-			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open or errands are due: none from before attn kept them, and none while nothing asked. " +
+			"attn keeps a sample each time it has agy ask for the numbers, every 10 minutes while a board is open: none from before attn kept them, and none while nothing asked. " +
 				"One account: the Antigravity home attn follows, whoever is signed in there."},
 		{"how long it may take to exit", w.ExitWait(nil).String(), (5 * time.Second).String()},
 	} {
@@ -221,17 +221,17 @@ func TestAnUnknownHarnessBorrowsNothing(t *testing.T) {
 // they say is only ever of Claude. Everything else gets a harness's words from
 // the table.
 var claudesAlone = map[string]string{
-	"model/harness.go":  "the table",
-	"model/chief.go":    "the chief's desk runs Claude",
-	"model/kept.go":     "Claude alone deletes its transcripts, which attn keeps",
-	"state/desk.go":     "the chief's desk runs Claude",
-	"api/chief.go":      "the chief's desk runs Claude",
-	"api/desk.go":       "the chief's desk runs Claude",
-	"ui/tui/chief.go":   "the chief's desk runs Claude",
-	"ui/tui/addhost.go": "it puts attn's hooks in Claude's settings",
-	"ui/tui/agents.go":  "it signs Claude in",
-	"ui/tui/hosts.go":   "a host's Claude and its hooks",
-	"ui/tui/signin.go":  "it signs Claude in",
+	"model/harness.go":   "the table",
+	"model/chief.go":     "the chief's desk runs Claude",
+	"model/kept.go":      "Claude alone deletes its transcripts, which attn keeps",
+	"state/desk.go":      "the chief's desk runs Claude",
+	"api/chief.go":       "the chief's desk runs Claude",
+	"api/desk.go":        "the chief's desk runs Claude",
+	"ui/tui/deskview.go": "the chief's desk runs Claude",
+	"ui/tui/addhost.go":  "it puts attn's hooks in Claude's settings",
+	"ui/tui/agents.go":   "it signs Claude in",
+	"ui/tui/hosts.go":    "a host's Claude and its hooks",
+	"ui/tui/signin.go":   "it signs Claude in",
 }
 
 // harnessFact matches what is one harness's alone: its name, or a command of

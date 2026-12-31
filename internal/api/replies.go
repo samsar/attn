@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/model"
-	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
 )
 
@@ -64,20 +63,11 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 	}
 	// Typing outlives the request: its end is recorded, and a client that left
 	// finds it under its key.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), typeTimeout)
-	defer cancel()
-	op, err := s.opts.State.ReplyTyped(begun.Op.ID, s.opts.Node.Send(ctx, begun.Op.Run, node.Reply{ID: begun.Op.ID, Text: begun.Text}), s.opts.Now())
+	op, err := s.typeReply(context.WithoutCancel(r.Context()), begun, s.opts.Node.Send)
 	if err != nil {
 		s.serverError(w, r, fmt.Errorf("record typing reply %s: %w", begun.Op.ID, err))
 		return
 	}
-	// Claude may have taken it as it was typed: what the node heard since says
-	// so, and is news to the watch streams either way.
-	s.Sync()
-	if now, err := s.opts.State.Operation(op.ID); err == nil {
-		op = now
-	}
-	s.hub.publish(s.opts.State.Seq())
 	s.writeJSONStatus(w, r, http.StatusCreated, op)
 }
 

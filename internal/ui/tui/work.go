@@ -44,7 +44,7 @@ type workView struct {
 	selID string
 }
 
-func (wv *workView) move(name string, h int) { wv.listView.move(name, len(wv.work.Items), h) }
+func (wv *workView) move(name string, room int) { wv.listView.move(name, len(wv.work.Items), room) }
 
 // Background tab messages, tagged with the view's opening gen.
 type (
@@ -121,7 +121,7 @@ func (m Model) workShown() bool {
 func (m *Model) trackWork() {
 	wv := &m.open.work
 	_, h := m.tabContentSize()
-	wv.track(len(wv.work.Items), h)
+	wv.track(len(wv.work.Items), m.workTable().room(h))
 	wv.selID = ""
 	if wv.row < len(wv.work.Items) {
 		wv.selID = wv.work.Items[wv.row].ID
@@ -195,8 +195,8 @@ func (m Model) workTable() table[model.WorkItem] {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	return table[model.WorkItem]{bare: true, rows: m.open.work.work.Items, pal: m.pal, cols: []column[model.WorkItem]{
-		{header: "WHAT", width: flexFrom(minWorkWhat), name: true, cell: func(it model.WorkItem) string {
+	return table[model.WorkItem]{bare: true, slim: m.narrow(), rows: m.open.work.work.Items, pal: m.pal, cols: []column[model.WorkItem]{
+		{header: "WHAT", width: flexFrom(minWorkWhat), name: true, slim: slimText, most: 3, cell: func(it model.WorkItem) string {
 			what := text.Render(it.Label)
 			if !it.Readable {
 				what = subtle.Render(it.Label)
@@ -209,9 +209,12 @@ func (m Model) workTable() table[model.WorkItem] {
 			}
 			return ansi.Truncate(what, maxWorkWhat, "…")
 		}},
-		{header: "STATUS", width: fitUpTo(0), cell: func(it model.WorkItem) string {
+		{header: "STATUS", width: fitUpTo(0), slim: slimLead, cell: func(it model.WorkItem) string {
 			d := it.Status.Display()
 			return lipgloss.NewStyle().Foreground(m.pal.token(d.Token)).Render(d.Glyph + " " + d.Label)
+		}, brief: func(it model.WorkItem) string {
+			d := it.Status.Display()
+			return fg(m.pal.token(d.Token)).Render(d.Glyph)
 		}},
 		{header: "KIND", width: fitUpTo(0), drop: 3, cell: func(it model.WorkItem) string { return subtle.Render(it.Kind.Words()) }},
 		{header: "TYPE", width: fitUpTo(workTypeWidth), drop: 2, cell: func(it model.WorkItem) string { return subtle.Render(it.Type) }},
@@ -221,7 +224,7 @@ func (m Model) workTable() table[model.WorkItem] {
 			}
 			return subtle.Render(when(it.StartedAt, m.now))
 		}},
-		{header: "RAN", width: fitUpTo(0), right: true, cell: func(it model.WorkItem) string { return subtle.Render(it.RanWords(m.now)) }},
+		{header: "RAN", width: fitUpTo(0), right: true, slim: slimEnd, cell: func(it model.WorkItem) string { return subtle.Render(it.RanWords(m.now)) }},
 	}}
 }
 

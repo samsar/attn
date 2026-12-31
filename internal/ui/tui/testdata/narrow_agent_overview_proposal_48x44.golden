@@ -1,0 +1,44 @@
+ board › token refresh, safely         ◇ 3  ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Overview   Transcript   Chats   Events   Work  
+ ━━━━━━━━────────────────────────────────────── 
+ ◆ needs you · approval · 32m                   
+                                                
+ approve                                        
+ ▌ Bash: git push origin feat/auth              
+ ▌ o goes to its Ghostty tab ↗                  
+                                                
+ goal                                           
+ ▌ Refresh tokens without the race between two  
+ ▌ tabs that both see an expired one.           
+                                                
+ proposed                                       
+ ▌ status                                       
+ ▌ waiting on the design review                 
+ ▌ it asked for a design review and stopped     
+ ▌ made 2h ago · y accept · x decline           
+ ▌                                              
+ ▌ goal                                         
+ ▌ yours “Refresh tokens without the race.”     
+ ▌ → “Refresh tokens without the race between   
+ ▌ two tabs that both see an expired one, and   
+ ▌ keep the old token valid for thirty seconds  
+ ▌ so a request in flight never fails.”         
+ ▌ the soak test failed twice since             
+ ▌ made 40m ago                                 
+ ▌                                              
+ ▌ where it stands                              
+ ▌ yours “pushed; the soak test runs”           
+ ▌ → “the soak test fails the same way twice”   
+ ▌ the soak test failed twice since             
+ ▌ · its process ended: it exited               
+ ▌ · a new process: its conversation resumed    
+ ▌ made 5m ago                                  
+                                                
+ you                                    40m ago 
+ ▌ the race test still flakes: run it 100 times 
+ ▌ and fix what fails                           
+                                                
+ claude                                 15m ago 
+ ▼ 16 more lines                                
+  ⏎  transcript →   ←→  tabs   esc  board ←     

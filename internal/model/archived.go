@@ -17,6 +17,10 @@ const (
 	LeftEndedSession LeftHow = "ended_session"
 	// LeftDropped: you dropped it.
 	LeftDropped LeftHow = "dropped"
+	// LeftChiefDone and LeftChiefDropped: the chief of staff ended it, as one it
+	// started, done or dropped.
+	LeftChiefDone    LeftHow = "chief_done"
+	LeftChiefDropped LeftHow = "chief_dropped"
 	// LeftProcessEnded: its process ended, and nothing told attn that you
 	// ended it.
 	LeftProcessEnded LeftHow = "process_ended"
@@ -31,6 +35,10 @@ func (h LeftHow) Words() string {
 		return "you ended its session"
 	case LeftDropped:
 		return "you dropped it"
+	case LeftChiefDone:
+		return "the chief marked it done"
+	case LeftChiefDropped:
+		return "the chief dropped it"
 	case LeftProcessEnded:
 	}
 	return "its process ended"

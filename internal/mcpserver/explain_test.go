@@ -188,7 +188,7 @@ func TestKeysNarrows(t *testing.T) {
 	if p := all.Config.Problems; len(p) != maxProblems || strings.ContainsRune(p[0], 0x1b) || !strings.Contains(p[1], "~/x") || all.Config.MoreProblems != 5 {
 		t.Errorf("problems %q, %d more", p, all.Config.MoreProblems)
 	}
-	if got := names(get(map[string]any{"words": "chief"})); !slices.Equal(got, []string{"view_chief", "view_memory", "chief", "new_chief", "accept_proposal", "decline_proposal"}) {
+	if got := names(get(map[string]any{"words": "chief"})); !slices.Equal(got, []string{"view_chief", "view_memory", "chief", "open_chief_item", "answer_chief", "first_in_chief", "new_chief", "accept_proposal", "decline_proposal"}) {
 		t.Errorf("chief: %q", got)
 	}
 	chief := get(map[string]any{"words": "chief staff"})
@@ -310,7 +310,7 @@ func TestAPIOperationSchemas(t *testing.T) {
 
 func TestNameWords(t *testing.T) {
 	for name, want := range map[string][]string{
-		"changeKeys": {"change", "keys"}, "act": {"act"}, "chief_errands": {"chief", "errands"}, "KeyMap": {"key", "map"}, "callTool2": {"call", "tool2"},
+		"changeKeys": {"change", "keys"}, "act": {"act"}, "stats_chief": {"stats", "chief"}, "KeyMap": {"key", "map"}, "callTool2": {"call", "tool2"},
 	} {
 		if got := nameWords(name); !slices.Equal(got, want) {
 			t.Errorf("nameWords(%q) = %q, want %q", name, got, want)

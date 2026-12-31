@@ -54,33 +54,42 @@ const (
 // sees it. Archiving ends any resume in progress and, for a hosted agent, its
 // Claude as req.Process says (claudeFor).
 func (s *State) Act(id, action string, req model.ActionRequest, key string, now time.Time) (model.ActionResult, error) {
-	return s.ActAs(store.SourceYou, id, action, req, key, now)
-}
-
-// ActAs is Act on source's behalf: you, or attn on its own (store.SourceAttn),
-// whose acts are no look of yours, no news and no action of yours in the
-// stats.
-func (s *State) ActAs(source store.Source, id, action string, req model.ActionRequest, key string, now time.Time) (model.ActionResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.act(source, id, action, req, key, stamp(now), nil)
+	return s.act(id, action, req, key, stamp(now), acting{source: store.SourceYou})
 }
 
-// act is ActAs under mu. With accepting, it is that proposal's effect: its
+// acting is whose an action is: you, or the chief, whose end of a task's agent
+// gives the task its outcome. With accepting, it is that proposal's effect: its
 // intent event names the proposal, and the proposal is accepted in the same
 // write.
-func (s *State) act(source store.Source, id, action string, req model.ActionRequest, key string, now time.Time, accepting *store.Proposal) (model.ActionResult, error) {
+type acting struct {
+	source    store.Source
+	accepting *store.Proposal
+	ending    *taskEnding
+}
+
+// whyChiefs is on the event of an agent the chief ended.
+const whyChiefs = "by the chief of staff"
+
+// act is Act under mu, as by.
+func (s *State) act(id, action string, req model.ActionRequest, key string, now time.Time, by acting) (model.ActionResult, error) {
+	accepting := by.accepting
 	in, replayed, err := s.admit(id, action, req, key)
 	if replayed || err != nil {
 		return in.answer, err
 	}
 	a, fate := in.a, in.fate
 	b := newBatch()
+	b.ending = by.ending
 	var proposal string
 	if accepting != nil {
 		proposal = accepting.ID
 	}
 	said := intentPayload{Claude: fate.claude, Proposal: proposal}
+	if by.source == store.SourceChief {
+		said.Why = whyChiefs
+	}
 	if fate.claude != "" {
 		said.Turn = in.turn
 		if a.rec.Harness != model.HarnessClaude {
@@ -95,7 +104,7 @@ func (s *State) act(source store.Source, id, action string, req model.ActionRequ
 		// so writes no event to name it.
 		said.Process = s.ownProcess(a, a.runID)
 	}
-	rec, err := s.apply(b, a.rec, action, in.req, said, source, now)
+	rec, err := s.apply(b, a.rec, action, in.req, said, by.source, now)
 	if err != nil {
 		return model.ActionResult{}, err
 	}
@@ -104,22 +113,16 @@ func (s *State) act(source store.Source, id, action string, req model.ActionRequ
 	changed := len(b.events)
 	resumeEnded, restartEnded, moveEnded := func(bool) {}, func(bool) {}, func(bool) {}
 	if archives(action) {
-		if resumeEnded, err = s.archiveResume(b, a.rec, source, now); err != nil {
+		if resumeEnded, err = s.archiveResume(b, a.rec, by.source, now); err != nil {
 			return model.ActionResult{}, err
 		}
-		if restartEnded, err = s.archiveRestart(b, a.rec, source, now); err != nil {
+		if restartEnded, err = s.archiveRestart(b, a.rec, by.source, now); err != nil {
 			resumeEnded(false)
 			return model.ActionResult{}, err
 		}
-		if moveEnded, err = s.archiveMove(b, a.rec, source, now); err != nil {
-			resumeEnded(false)
-			restartEnded(false)
-			return model.ActionResult{}, err
-		}
-		if a.rec, err = s.clearHealth(b, a.rec, now); err != nil {
+		if moveEnded, err = s.archiveMove(b, a.rec, by.source, now); err != nil {
 			resumeEnded(false)
 			restartEnded(false)
-			moveEnded(false)
 			return model.ActionResult{}, err
 		}
 	}
@@ -301,26 +304,6 @@ func (s *State) readAgent(id string) (agent, error) {
 	return endedAgent(rec, ended), nil
 }
 
-// SessionID returns agent id's current conversation session id, or "" when
-// attn doesn't know the agent or it has none. Unlike Agent, it reads no
-// conversation history and never holds mu across store I/O.
-func (s *State) SessionID(id string) string {
-	s.mu.RLock()
-	if a, ok := s.agents[id]; ok {
-		sid := a.rec.SessionID
-		s.mu.RUnlock()
-		return sid
-	}
-	s.mu.RUnlock()
-	ctx, cancel := storeCtx()
-	defer cancel()
-	rec, err := s.store.Agent(ctx, id)
-	if err != nil {
-		return ""
-	}
-	return rec.SessionID
-}
-
 // endedAgent builds an agent the state doesn't follow, whose last run ended
 // at runEnded. An archived one has been in its state since you archived it;
 // an active one since its process ended, or since you last set it if later.
@@ -455,11 +438,6 @@ func changeIntent(b *batch, rec store.Agent, to store.Intent, now time.Time, sou
 		return rec, nil
 	}
 	to.By = source
-	if source == store.SourceAttn {
-		// intent_by names you, a hook, the poll or a timer (its CHECK);
-		// attn's own change leaves it unsaid, its event saying whose it was.
-		to.By = ""
-	}
 	p.From, p.To = rec.Intent, to
 	rec.Intent, rec.Due, rec.Exit, rec.ResumeFailed = to, false, "", ""
 	b.intents = append(b.intents, rec.ID)

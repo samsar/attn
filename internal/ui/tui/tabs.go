@@ -43,12 +43,13 @@ var tabs = []tabSpec{
 	{"Background", keys.BackgroundTab, model.KeyViewBackground},
 }
 
-// tabRows is the rows above a tab's content: the tabs' line and a blank one.
+// tabRows is the rows above a tab's content, but on a narrow screen (agentTop): the
+// tabs' line and a blank one.
 const tabRows = 2
 
 func (m Model) tabContentSize() (w, h int) {
 	w, h = m.bodySize()
-	return w, max(h-tabRows, 1)
+	return w, max(h-m.agentTop(), 1)
 }
 
 // agentKeyView is the key view for the open agent: its tab's, or the
@@ -242,6 +243,11 @@ func (m Model) onAgentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.agentBack()
 	}
 	name := m.keys.in(m.agentKeyView(), k)
+	if name == "" {
+		if next, cmd, ok := m.arrowTab(k); ok {
+			return next, cmd
+		}
+	}
 	if t, ok := tabFor(name); ok {
 		return m.showTab(t)
 	}
@@ -336,14 +342,14 @@ func (m Model) moveInTab(name string) (tea.Model, tea.Cmd) {
 		// page leaving the last line shown at the top.
 		m.open.scroll = movedRow(name, m.open.scroll, m.maxScroll()+1, rowStack.page(m.overviewRoom()))
 	case tabConversations:
-		m.open.conversations.move(name, h)
+		m.open.conversations.move(name, m.conversationsTable().room(h))
 		m.trackConversations()
 	case tabEvents:
-		m.open.events.move(name, h)
+		m.open.events.move(name, m.eventsTable().room(h))
 		m.trackEvents()
 		return m, m.fetchEvents(true)
 	case tabBackground:
-		m.open.work.move(name, h)
+		m.open.work.move(name, m.workTable().room(h))
 		m.trackWork()
 	case tabTranscript:
 	}

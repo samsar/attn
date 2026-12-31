@@ -2,8 +2,7 @@
 // an agent's work: prompts, replies, and one line per tool call (marked
 // when it failed), read from the end a page at a time within a character
 // budget. Tool results, thinking, attachments, notices and subagents'
-// records are never included. attn mcp's agent_text and the chief's errand
-// packets both use it.
+// records are never included. attn mcp's agent_text is made of it.
 package agenttext
 
 import (
@@ -61,7 +60,7 @@ type Record struct {
 
 // Text is the result of one read: the conversation's records, newest last,
 // and Before, a cursor to read on from, or "" when the read reached the
-// conversation's start or the since time. Missing means attn can't find
+// conversation's start. Missing means attn can't find
 // the conversation's transcript.
 type Text struct {
 	Session string
@@ -105,11 +104,10 @@ func ParseCursor(s string) (Cursor, error) {
 type Pager func(ctx context.Context, session, before string) (model.Transcript, error)
 
 // Read returns the newest records before from that fit in budget
-// characters, newest last, stopping at records written before since (zero
-// for no bound). If the newest record alone exceeds the budget it is cut
-// from its start, so a read always shows what was said last. A page after
-// the first that takes too long ends the read there.
-func Read(ctx context.Context, fetch Pager, from Cursor, budget int, since time.Time) (Text, error) {
+// characters, newest last. If the newest record alone exceeds the budget it
+// is cut from its start, so a read always shows what was said last. A page
+// after the first that takes too long ends the read there.
+func Read(ctx context.Context, fetch Pager, from Cursor, budget int) (Text, error) {
 	var taken []Record // newest first
 	session, page, below := from.Session, from.Page, from.Below
 	left := budget
@@ -140,9 +138,6 @@ func Read(ctx context.Context, fetch Pager, from Cursor, budget int, since time.
 			}
 		}
 		for i := end - 1; i >= 0; i-- {
-			if at := tr.Records[i].At; !since.IsZero() && !at.IsZero() && at.Before(since) {
-				return finish(session, taken, ""), nil
-			}
 			r, ok := Of(tr.Records[i])
 			if !ok {
 				continue

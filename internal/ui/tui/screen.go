@@ -134,10 +134,12 @@ func (s *screen) Write(p []byte) (int, error) {
 }
 
 // Read, Close and Fd pass through to the terminal: Bubble Tea uses them for
-// its size and settings.
+// its size and settings. File is the terminal itself, which your editor draws
+// on.
 func (s *screen) Read(p []byte) (int, error) { return s.f.Read(p) }
 func (s *screen) Close() error               { return s.f.Close() }
 func (s *screen) Fd() uintptr                { return s.f.Fd() }
+func (s *screen) File() *os.File             { return s.f }
 
 // drawing is how Bubble Tea draws on the board's terminal, as it reported:
 // the environment (TERM), the color profile, character widths, and graphemes

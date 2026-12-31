@@ -21,4 +21,4 @@
  ▌ ⏺ shell(go test ./lexer)                                                     
  ▌   ⎿  running…                                                                
  ────────────────────────────────────────────────────────────────────────────── 
-  esc  board ←   /  search   t  timestamps   e  edit card     ctrl+z  show less 
+  esc  board ←   /  search   t  timestamps   e  edit card          z  show less 

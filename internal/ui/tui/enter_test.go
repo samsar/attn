@@ -302,7 +302,7 @@ func TestFallbackToastsOnSmallBoards(t *testing.T) {
 		for _, err := range []error{terminal.ErrNotPermitted, terminal.ErrNotFound, terminal.ErrAmbiguous} {
 			m, _, term := enterModel(t, loadFixture(t, "mixed"), size[0], size[1])
 			term.err = err
-			m = run(t, m, cmdOf(t, m, "enter"))
+			m = run(t, m, cmdOf(t, m, "o"))
 			frame := ansi.Strip(m.View().Content)
 			if !strings.Contains(frame, "ttys001") || !strings.Contains(frame, "curio") {
 				t.Errorf("%dx%d, %v: the frame doesn't say where the agent is:\n%s", size[0], size[1], err, frame)

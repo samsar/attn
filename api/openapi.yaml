@@ -715,7 +715,7 @@ paths:
         What the agent is working on: its title, goal,
         done-when, where it stands, next step, what it needs from you,
         decisions and links, each with who wrote it (`you`; `chief`, the
-        chief of staff; `claude` for Claude's own title,
+        chief of staff; `agent`, the agent itself; `claude` for Claude's own title,
         which stands in the card's until you write one, and has no time
         or version), when, and at which version of the card. Every write
         raises the card's `version`, which a write names; `ETag` is it.
@@ -793,7 +793,7 @@ paths:
         where it stands, next step, what it needs from you (only while the
         agent needs you), decisions and the goal, scrubbed of the secrets
         attn knows, its event marked the desk's (`desk`). A title,
-        done-when, links or how it's going is refused (400). Each field you
+        done-when or links is refused (400). Each field you
         wrote that it would change becomes a proposal instead, with the
         body's `why`, in the same write, listed in the answer's
         `proposals`. Its writes stop at 40 a desk turn and 300 a day, and
@@ -1702,59 +1702,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
-  /v1/chief/errands:
-    get:
-      operationId: chiefErrands
-      summary: The chief's card errands
-      description: |
-        The chief of staff's card errands, the newest first,
-        a page of them: each its agent, why it ran, when, how long, its
-        tokens and Claude's estimate of its cost, what it wrote and what it
-        left as yours, or why it failed; with the day's count against the
-        cap and their spend, the pause and why, why none run where they
-        don't, and the agents judged stuck. Errands are kept 30 days. The
-        watch stream says when one begins or ends.
-      parameters:
-        - name: before
-          in: query
-          description: The `before` an earlier page gave, to read the errands older than it.
-          schema:
-            type: string
-        - name: since
-          in: query
-          description: Only the errands that began at this time or later.
-          schema:
-            type: string
-            format: date-time
-        - name: limit
-          in: query
-          description: The most errands a page holds.
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 200
-            default: 50
-      responses:
-        "200":
-          description: The errands.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Errands"
-        "400":
-          description: A `before` that names no errand attn keeps, a `since` that isn't RFC 3339, or a `limit` out of range.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-        "404":
-          description: The daemon hosts no chief.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-        default:
-          $ref: "#/components/responses/Problem"
   /v1/chief:
     get:
       operationId: chief
@@ -1771,9 +1718,9 @@ paths:
         can't; what memory holds, whether or not it runs; and, while it
         runs, its lifecycle: when attn last started it and the build that
         did, the Claude it runs and the one installed, its context, a
-        reload waiting and the last, its shift change, and a new desk asked
-        for while it runs. The watch stream says when any of it changes, as
-        for any agent.
+        reload waiting and the last, and a new desk asked for while it
+        runs. The watch stream says when any of it changes, as for any
+        agent.
       responses:
         "200":
           description: The desk.
@@ -1890,10 +1837,9 @@ paths:
       summary: The chief's memory at a glance
       description: |
         What the chief of staff's memory holds: each scope's notes (`you`,
-        or `project:<folder>`) and those forgotten among them, the
-        summaries due a merge, when the compactor last merged and why it
-        waits, why memory's errands are off (`off`), and why a note would be
-        refused now (`full`); and what a forget doesn't reach.
+        or `project:<folder>`) and those forgotten among them, and why a
+        note would be refused now (`full`); and what a forget doesn't
+        reach.
       responses:
         "200":
           description: Memory.
@@ -1912,14 +1858,13 @@ paths:
   /v1/memory/wake:
     get:
       operationId: memoryWake
-      summary: The view of memory a desk begins from
+      summary: The notes a desk begins from
       description: |
-        Your notes as a desk begins from them, in `lines` lines (96 unless
-        asked): the canonical cover of your log, oldest broadest, split
-        newest first, summaries not merged yet first, until the lines run
-        out, so the newest notes are whole. With `project`, its notes
-        beside yours, half each, a scope with fewer leaving the rest to the
-        other. Then the projects with notes.
+        Your newest notes, as a desk begins from them, newest first, as
+        many as fit in `lines` lines (96 unless asked), and how many older
+        ones there are, which `GET /v1/memory/notes` finds. With `project`,
+        its notes beside yours, half the lines each, a scope with fewer
+        leaving the rest to the other. Then the projects with notes.
       parameters:
         - name: project
           in: query
@@ -1934,7 +1879,7 @@ paths:
             maximum: 96
       responses:
         "200":
-          description: The view.
+          description: The notes.
           content:
             application/json:
               schema:
@@ -2054,57 +1999,13 @@ paths:
                 $ref: "#/components/schemas/Problem"
         default:
           $ref: "#/components/responses/Problem"
-  /v1/memory/zoom:
-    get:
-      operationId: memoryZoom
-      summary: A summary's two halves
-      parameters:
-        - name: scope
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: level
-          in: query
-          required: true
-          schema:
-            type: integer
-            minimum: 1
-        - name: idx
-          in: query
-          required: true
-          schema:
-            type: integer
-            minimum: 0
-      responses:
-        "200":
-          description: Its halves, older first.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MemoryZoom"
-        "400":
-          description: A scope, level or index it doesn't take.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-        "404":
-          description: No such summary, or the daemon keeps no chief's memory.
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Problem"
-        default:
-          $ref: "#/components/responses/Problem"
   /v1/memory/forget:
     post:
       operationId: forget
       summary: Forget a note, a scope, or every note
       description: |
-        Forgets one note (`scope` and `pos`): its words leave its row, the
-        index and every summary over it (merged again, or `(forgotten)`
-        where both halves are), the index is optimized and attn.db's
+        Forgets one note (`scope` and `pos`): its words leave its row and
+        the index, the index is optimized and attn.db's
         write-ahead log emptied, tried again each minute while a reader
         holds it; the last desk's prompt is written again without it, in
         each harness's configuration that holds one (memory taken out of it
@@ -2141,6 +2042,224 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "404":
           description: No such note, or the daemon keeps no chief's memory.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/library:
+    get:
+      operationId: library
+      summary: Your rules, workflows and notes
+      description: |
+        Your library: the markdown files in `library/rules`, `library/workflows`
+        and `library/notes` of attn's home, read as they are at each request.
+        The rules come first, then the workflows, then the notes, each kind
+        by title: a file's first heading, else its name. attn gives none of
+        them to an agent.
+
+        attn reads plain files named `<name>.md` (letters, digits, `-` and
+        `_`, 64 at most), of 64 KiB at most, 500 of a kind. Another file is
+        listed with why (`problem`) and no `version`; past 500, `problems`
+        says how many there are. Hidden files, and those an editor leaves
+        beside the one it has open (`x~`, `#x#`), aren't listed.
+      parameters:
+        - name: search
+          in: query
+          description: Only the items whose kind, name or text holds each of these words, in any case; cut to 200 characters.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The library, empty before its first item.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Library"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/library/{kind}/{name}:
+    get:
+      operationId: libraryItem
+      summary: One item, with its text
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [rule, workflow, note]
+        - name: name
+          in: path
+          required: true
+          description: The item's name, its file's without `.md`.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+      responses:
+        "200":
+          description: The item.
+          headers:
+            ETag:
+              description: The item's version, quoted, which If-Match takes.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryText"
+        "400":
+          description: Not a kind, or a name no item can have.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such item.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: A file attn doesn't read (`library-refused`), the detail saying why.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      operationId: writeLibraryItem
+      summary: Add an item, or write one over the version you read
+      description: |
+        Keeps the text as the item's file, whole or not at all. With
+        `If-Match`, the version read (its ETag), it replaces that version,
+        and is refused (412 `library-changed`) once the item was changed or
+        removed since: read it again. Without, it adds a new item, and is
+        refused (409 `library-exists`) where there is one.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [rule, workflow, note]
+        - name: name
+          in: path
+          required: true
+          description: The item's name, its file's without `.md`.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+        - name: If-Match
+          in: header
+          description: The version read, quoted as its ETag is; absent for a new item.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryWrite"
+      responses:
+        "200":
+          description: The item as it is now.
+          headers:
+            ETag:
+              description: Its version, quoted.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryItem"
+        "201":
+          description: The new item.
+          headers:
+            ETag:
+              description: Its version, quoted.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryItem"
+        "400":
+          description: Not a kind, a name no item can have, a body that isn't a write, or an If-Match that isn't an ETag.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: There is such an item already (`library-exists`), or attn doesn't take the text or the file there, or the kind is full (`library-refused`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "412":
+          description: The item changed since the version If-Match names (`library-changed`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: removeLibraryItem
+      summary: Remove an item, keeping its file
+      description: |
+        Moves the item's file to `library/.removed`, under a name of its own,
+        so it can be put back by hand. With `If-Match`, only while it is the
+        version read; without, whatever is there, a file attn doesn't read
+        or a link (never what it leads to) among them.
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [rule, workflow, note]
+        - name: name
+          in: path
+          required: true
+          description: The item's name, its file's without `.md`.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+        - name: If-Match
+          in: header
+          description: The version read, quoted as its ETag is.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Where the file is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryRemoved"
+        "400":
+          description: Not a kind, a name no item can have, or an If-Match that isn't an ETag.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such item.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: A folder of that name (`library-refused`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "412":
+          description: The item changed since the version If-Match names (`library-changed`).
           content:
             application/problem+json:
               schema:
@@ -2238,7 +2357,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Proposed"
         "400":
-          description: "One attn won't keep (`bad-proposal`): the desk, an agent off the board, the health line or links, a status its action refuses, no why, events not the agent's; the detail says why."
+          description: "One attn won't keep (`bad-proposal`): the desk, an agent off the board, links, a status its action refuses, no why, events not the agent's; the detail says why."
           content:
             application/problem+json:
               schema:
@@ -2361,6 +2480,500 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "409":
           description: "Accepted, expired or superseded (`proposal-ended`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/chief/say:
+    post:
+      operationId: tellPerson
+      summary: Have a line for you, the chief's alone
+      description: |
+        The line shows in `lines` of `GET /v1/chief`, in place of the open one
+        about the same `task`, or, about none, of the open one about none. One
+        with `choices` stays until you answer it or its task is settled; any
+        other until you go to the desk. Control characters and secrets are
+        taken out.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TellPerson"
+      responses:
+        "200":
+          description: The line as you see it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChiefSays"
+        "400":
+          description: "No line, one too long, or `choices` that aren't 2 to 4."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From anyone but the chief (`chief-only`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          description: "Past the 30 of a day (`proposal-cap`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/chief/lines/{id}/answer:
+    post:
+      operationId: answerChief
+      summary: Answer a line of the chief's
+      description: |
+        One of the answers it offers, or your own words. attn types it at the
+        desk's prompt as soon as it can (`news` of `GET /v1/chief` says what it
+        waits for), and it counts as your word to the line's task. The same
+        answer twice is one.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnswerChief"
+      responses:
+        "200":
+          description: The chief, with the line gone.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Chief"
+        "400":
+          description: "No answer, or one past 1000 characters."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From the chief, or an agent of its (`answer-is-yours`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: No such line.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "The line is over: answered, replaced or settled."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/card:
+    patch:
+      operationId: writeOwnCard
+      summary: Write an agent's own card, for an agent of the chief's
+      description: |
+        The attn mcp of an agent the chief started (`X-Attn-Actor:
+        task:<id>`, its task's id) writes that agent's card, as `agent`:
+        where it stands, its next step, what it needs and its decisions, and
+        no other field; and its task's `steps`. It names no agent and no version: the task says whose
+        card, and what you wrote stays, its fields named in `yours`.
+        Everything else is as with `PATCH /v1/agents/{id}/card`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OwnCardPatch"
+      responses:
+        "200":
+          description: The card as it is now, and the fields you wrote, which stayed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnCard"
+        "400":
+          description: "A field that isn't its own to write, or nothing to write."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From anyone but an agent of the chief's (`chief-only`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "attn doesn't see that agent yet."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/tasks:
+    get:
+      operationId: tasks
+      summary: The chief's tasks
+      description: |
+        What you asked the chief of staff for, the newest first, and the
+        tasks each became, in the order the chief gave them: every request
+        with an open task, and the latest of the rest, 20 in all unless more
+        are open. Each task has the agent that owns it, as the board shows
+        it, with its card's lines, or says what it waits for or why it
+        failed. `limits` is how many of the chief's agents are at work and
+        how many tasks it gave today, each with the most config.yaml lets it
+        (`chief: agents:` and `starts_a_day:`).
+      responses:
+        "200":
+          description: The requests and their tasks.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tasks"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: startTask
+      summary: Give a task, the chief's alone
+      description: |
+        The chief's attn mcp (`X-Attn-Actor: chief`) gives a task: attn
+        records it, with your words that the desk's turn answers, and starts
+        one agent for it in `folder`, on this machine, its first message
+        attn's words around the chief's `brief`, `done_when` and
+        `elsewhere`, which is quoted as data under its source. The agent's
+        card has the title, goal and done-when as the chief's, until you
+        write your own. A task past `chief: agents:` waits for a place, and
+        one with `after` until that task is done. Words are cleaned of
+        control characters and secrets, and refused past their length.
+        Answers once the agent is on the board, the task waits or its start
+        failed (`ended: failed`, with `why`), and after 7 seconds as it is.
+        The same key again, or the same task again in the same turn of the
+        desk while it is open, is answered with the first (200).
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9._:-]{1,128}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartTask"
+      responses:
+        "200":
+          description: The one given already.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "201":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          description: "No key, a word attn can't take, a folder that isn't there, or an `after` that names no task; the detail says which."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From anyone but the chief (`chief-only`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "`chief: off` (`chief-off`), a harness this machine's attn doesn't run (`no-harness`), or the chief's own folder (`chief-home`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "The key was used for another task (`idempotency-key-reused`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "429":
+          description: "Past `chief: starts_a_day:` (`task-cap`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/tasks/{id}:
+    get:
+      operationId: task
+      summary: One task, with what its agent was told
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDetail"
+        "404":
+          description: "No such task."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: leaveTaskAlone
+      summary: Leave a task alone, the chief's alone
+      description: |
+        Whether attn tells the chief nothing more of the task's agent, or
+        tells it again (`quiet`), as its desk asks. You see all of it either
+        way.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskChange"
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          description: "A body without `quiet`."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From anyone but the chief (`chief-only`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such task."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "It has ended (`task-begun`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/tasks/{id}/messages:
+    post:
+      operationId: messageAgent
+      summary: Write to a task's agent, the chief's alone
+      description: |
+        attn types `text` at the prompt of the task's agent, after "From
+        your chief of staff: ", as it types a reply of yours (`POST
+        /v1/agents/{id}/replies`), and keeps it with how that went
+        (`messages` of `GET /v1/tasks/{id}`). Control characters and secrets
+        are taken out; 6000 characters at most. Answers once the agent took
+        it, and after 7 seconds as it is. It is refused while the agent
+        works, asks for an approval or an answer, has a dialog open, or a
+        terminal shows it: those are yours.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9._:-]{1,128}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MessageAgent"
+      responses:
+        "200":
+          description: The message sent under that key already.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "201":
+          description: The message, typed; `state` says whether the agent took it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+        "400":
+          description: "No Idempotency-Key, a body that isn't one, or words attn can't take."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From anyone but the chief (`chief-only`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such task."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "The agent can't be written to now; the detail says why (`cant-reply`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "The key was used for another message (`idempotency-key-reused`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/tasks/{id}/end:
+    post:
+      operationId: endTask
+      summary: End a task, the chief's alone
+      description: |
+        Ends the task as `done` or `dropped`, with `outcome`, what came of
+        it. Its agent leaves the board and its Claude ends, as with `POST
+        /v1/agents/{id}/actions/{action}`, the event's source `chief`; `undo`
+        there brings both back. A queued task is called off; one that ended
+        already takes the outcome alone.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9._:-]{1,128}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EndTask"
+      responses:
+        "200":
+          description: The task as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          description: "No Idempotency-Key, a body that isn't one, or words attn can't take."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From anyone but the chief (`chief-only`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: "No such task."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "Its agent is starting, or a terminal shows it; or, for `done`, it works or waits on you (`task-begun`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          description: "The key was used for another request (`idempotency-key-reused`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/tasks/{id}/cancel:
+    post:
+      operationId: cancelTask
+      summary: Call off a task that has no agent yet
+      description: |
+        Ends a queued task as canceled; one that comes after it is held. One
+        called off already is answered as it is. A task with an agent ends
+        as its agent is marked done or dropped.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The task, called off.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "404":
+          description: "No such task."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "It has an agent, one is starting, or it has ended (`task-begun`)."
           content:
             application/problem+json:
               schema:
@@ -2937,8 +3550,7 @@ paths:
         where enabled, Codex, its sign-in (`codex login status`, likewise)
         and attn's hooks in it where enabled, the daemon and the hook
         events reaching it, clients of another build, config.yaml, tmux and
-        attn's tmux server, the chief of staff and its errands, and each
-        host. The child writes nothing
+        attn's tmux server, the chief of staff, and each host. The child writes nothing
         and starts nothing; its reads of the daemon come back through this
         socket. It runs 12 s at most, its process group killed past that,
         and one at a time: a request while one runs waits for it, and one
@@ -3263,16 +3875,14 @@ paths:
       operationId: statsChief
       summary: The chief of staff's work
       description: |
-        What the chief of staff did and cost: its card errands by how each
-        ended and why it ran, their tokens and Claude's cost estimate, the
-        fields they wrote and those left as yours; and the desk's own
-        tokens. By `day` unless asked.
+        The desk's own tokens, its conversations', by day; and the
+        proposals the chief made in the range, by kind, and how each was
+        answered. It takes `from` and `to` alone.
 
         One of `GET /v1/stats/{name}`, which attn mcp's
         `stats_chief` reads: numbers the daemon computes, a closed day
         from the numbers it rolled up before the day's events were
-        pruned, any other from the event log; the chief of staff's desk
-        left out, as on the board.
+        pruned, any other from the event log.
       parameters:
         - name: from
           in: query
@@ -3286,25 +3896,6 @@ paths:
           schema:
             type: string
             format: date
-        - name: by
-          in: query
-          description: What each row is by, up to two of `day`, `project`, `agent` and `harness`, repeated or comma separated.
-          schema:
-            type: array
-            items:
-              type: string
-          style: form
-          explode: true
-        - name: project
-          in: query
-          description: A project's folder (`~/…` taken as your home's), to count its agents alone; a worktree's folder is its repository's.
-          schema:
-            type: string
-        - name: agent
-          in: query
-          description: An agent's id, to count it alone. Not with `project`.
-          schema:
-            type: string
       responses:
         "200":
           description: The answer.
@@ -3376,8 +3967,9 @@ paths:
         The daemon defines and runs attn mcp's tools, and each `attn mcp`
         relays them to its client: this is its actor's list, the tools as
         MCP's `tools/list` gives them. `X-Attn-Actor` chooses whose: yours
-        (none), or the chief's (`chief`), which adds memory's tools; while a
-        desk runs, the chief's leaves out a tool marked destructive that the
+        (none); the chief's (`chief`), which adds memory's, its change and
+        its task tools; or that of an agent the chief started
+        (`task:<id>`, its task's id), which adds `card`. While a desk runs, the chief's leaves out a tool marked destructive that the
         desk's settings don't ask you about yet. The socket stays the
         boundary, as for every route.
 
@@ -3603,11 +4195,17 @@ components:
             - urn:attn:problem:proposal-ended
             - urn:attn:problem:proposal-stale
             - urn:attn:problem:answer-is-yours
+            - urn:attn:problem:task-cap
+            - urn:attn:problem:chief-off
+            - urn:attn:problem:task-begun
             - urn:attn:problem:no-reach
             - urn:attn:problem:not-a-machine
             - urn:attn:problem:not-missing
             - urn:attn:problem:search-off
             - urn:attn:problem:no-index
+            - urn:attn:problem:library-changed
+            - urn:attn:problem:library-exists
+            - urn:attn:problem:library-refused
             - urn:attn:problem:internal
         title:
           type: string
@@ -3732,20 +4330,23 @@ components:
           pattern: "^a-[0-9a-f]{12}$"
         title:
           type: string
-          description: What the board calls it. Yours when you gave it one (`edit`), in place of Claude's.
+          description: What the board calls it. Yours when you gave it one (`edit`), or the chief's when it gave it the task, in place of Claude's.
         title_source:
           $ref: "#/components/schemas/TitleSource"
         session_title:
           type: string
-          description: Claude's title for its session, while yours replaces it as `title`; absent otherwise.
+          description: Claude's title for its session, while yours or the chief's replaces it as `title`; absent otherwise.
         session_title_source:
           $ref: "#/components/schemas/TitleSource"
         goal:
           type: string
-          description: Yours, from its card; what it is for.
+          description: From its card, yours, or the chief's when it gave it the task; what it is for.
         done_when:
           type: string
-          description: Yours, from its card; how you'll know it's done.
+          description: From its card, yours, or the chief's when it gave it the task; how you'll know it's done.
+        task:
+          type: string
+          description: The id of the chief's task it was started for (`GET /v1/tasks/{id}`); absent for every other agent.
         created_at:
           type: string
           format: date-time
@@ -4198,9 +4799,6 @@ components:
           $ref: "#/components/schemas/HostedRun"
         desk:
           $ref: "#/components/schemas/Agent"
-        paused:
-          type: string
-          description: "Why the chief's errands wait, while they do: its account past 80% of its 5h window (`5h at 83%`) or 90% of its 7d, or at a usage limit that one ran into (`Codex's usage limit is reached, until 15:04`), or the day's errands spent (`150 errands today`). The chief's view says it, under its errands, and attn doctor."
         lifecycle:
           $ref: "#/components/schemas/ChiefLifecycle"
         memory:
@@ -4212,6 +4810,13 @@ components:
             $ref: "#/components/schemas/ChiefDeskPast"
         proposals:
           $ref: "#/components/schemas/ChiefProposals"
+        lines:
+          type: array
+          description: What the chief has for you, the oldest first, one for a task at most and one of none; absent for nothing.
+          items:
+            $ref: "#/components/schemas/ChiefSays"
+        news:
+          $ref: "#/components/schemas/ChiefNews"
     Proposals:
       type: object
       required: [seq, proposals]
@@ -4394,9 +4999,442 @@ components:
             why:
               type: string
               description: attn's words for the cap.
+    Tasks:
+      type: object
+      required: [seq, requests, limits]
+      properties:
+        seq:
+          type: integer
+          description: The change sequence as of these tasks.
+        requests:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskRequest"
+        limits:
+          $ref: "#/components/schemas/TaskLimits"
+    TaskLimits:
+      type: object
+      required: [agents, max_agents, today, max_a_day]
+      properties:
+        agents:
+          type: integer
+          description: The chief's agents at work, a task that is starting and each agent of a task whose process runs.
+        max_agents:
+          type: integer
+        today:
+          type: integer
+          description: The tasks it gave since midnight here.
+        max_a_day:
+          type: integer
+    TaskRequest:
+      type: object
+      required: [id, text, at, tasks]
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+          description: "What you asked, in your words, cut to 2000 characters; empty where attn couldn't read the message."
+        at:
+          type: string
+          format: date-time
+        tasks:
+          type: array
+          description: The tasks it became, in the order given; none in a task's own detail.
+          items:
+            $ref: "#/components/schemas/Task"
+    Task:
+      type: object
+      description: One thing you asked the chief for and the one agent that owns it. `agent` is that agent as the board shows it, off the board too; absent before it started, and once attn no longer knows it. `stands`, `next_step` and `needs` are its card's lines.
+      required: [id, title, done_when, folder, harness, phase, created_at]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        done_when:
+          type: string
+        folder:
+          type: string
+        harness:
+          type: string
+        model:
+          type: string
+          description: The one the task names; absent for the harness's default.
+        after:
+          type: string
+          description: The task that must be done before this one starts.
+        phase:
+          type: string
+          enum: [queued, starting, started, ended]
+          description: How far it has come. Once `started`, where it stands is its agent's state.
+        waits:
+          type: string
+          description: "What a queued task waits for, in words that follow its title: `after rotate the keys`, `a place: 5 of 5 agents are at work`."
+        held:
+          type: boolean
+          description: It is queued and won't start by itself, as the task before it ended without being done.
+        ended:
+          type: string
+          enum: [done, dropped, canceled, failed]
+          description: "How it ended: its agent marked done or dropped, called off while queued, or its agent didn't start. A task whose agent is brought back is `started` again."
+        why:
+          type: string
+          description: Why it failed.
+        outcome:
+          type: string
+          description: What came of it, a line of the chief's.
+        quiet:
+          type: boolean
+          description: The chief leaves it alone, so attn tells it nothing of its agent.
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          description: When its agent started, or, while it is `starting`, its run.
+        ended_at:
+          type: string
+          format: date-time
+        run_id:
+          type: string
+          description: The run attn's tmux hosts for a `starting` task, which `attn attach` opens before its agent is on the board.
+        agent:
+          $ref: "#/components/schemas/Agent"
+        stands:
+          type: string
+        next_step:
+          type: string
+        needs:
+          type: string
+        steps:
+          type: array
+          description: The parts of the work, as its agent keeps them.
+          items:
+            $ref: "#/components/schemas/TaskStep"
+        wrote_at:
+          type: string
+          format: date-time
+          description: When its agent last wrote its lines or its steps.
+        checked:
+          type: string
+          description: What the chief checked before it ended it.
+        unchecked:
+          type: string
+          description: What of it nobody checked.
+    TaskStep:
+      type: object
+      additionalProperties: false
+      required: [text, state]
+      properties:
+        text:
+          type: string
+          description: A few words, 80 characters at most.
+        state:
+          type: string
+          enum: [todo, doing, done]
+    TaskDetail:
+      type: object
+      required: [task, request, brief, prompt, messages]
+      properties:
+        task:
+          $ref: "#/components/schemas/Task"
+        request:
+          $ref: "#/components/schemas/TaskRequest"
+        brief:
+          type: string
+          description: The chief's text.
+        prompt:
+          type: string
+          description: The agent's whole first message, attn's words around the brief.
+        messages:
+          type: array
+          description: What the chief sent the agent since, the oldest first.
+          items:
+            $ref: "#/components/schemas/TaskMessage"
+    TaskMessage:
+      type: object
+      required: [at, text]
+      properties:
+        at:
+          type: string
+          format: date-time
+        text:
+          type: string
+        failed:
+          type: string
+          description: Why the agent didn't take it; absent where it did.
+    MessageAgent:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: What to tell the agent.
+    EndTask:
+      type: object
+      additionalProperties: false
+      required: [how, outcome]
+      properties:
+        how:
+          type: string
+          enum: [done, dropped]
+        outcome:
+          type: string
+          description: What came of it, in a line of 1000 characters at most.
+        checked:
+          type: string
+          description: What the chief checked, in 300 characters at most.
+        unchecked:
+          type: string
+          description: What nobody checked, in 300 characters at most.
+    TaskChange:
+      type: object
+      additionalProperties: false
+      required: [quiet]
+      properties:
+        quiet:
+          type: boolean
+    TellPerson:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: The line, 200 characters at most.
+        task:
+          type: string
+          description: The task it is about.
+        why:
+          type: string
+          description: What you need to know to decide, 400 characters at most.
+        choices:
+          type: array
+          description: 2 to 4 answers to pick from, 60 characters each at most.
+          items:
+            type: string
+        suggest:
+          type: integer
+          description: The one it would take, from 1; 0 or absent for none.
+    ChiefSays:
+      type: object
+      description: A line the chief has for you, as it sent it (`TellPerson`).
+      required: [id, at, text]
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        text:
+          type: string
+        task:
+          type: string
+        why:
+          type: string
+        choices:
+          type: array
+          items:
+            type: string
+        suggest:
+          type: integer
+    AnswerChief:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: Your answer, 1000 characters at most.
+    ChiefNews:
+      type: object
+      description: News of the chief's agents that its desk wasn't told yet.
+      required: [tasks]
+      properties:
+        tasks:
+          type: integer
+          description: Of how many tasks.
+        answers:
+          type: integer
+          description: How many answers of yours to its lines are among it; absent for none.
+        waits:
+          type: string
+          description: "What it waits for, in words that follow `waits for`: `you to leave the desk, or 2 minutes without a key there`. Absent for its moment."
+        typed_since:
+          type: string
+          format: date-time
+          description: Since when it waits for you to send what may be typed at the desk's prompt; absent where it doesn't.
+    OwnCardPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        stands:
+          type: string
+        next_step:
+          type: string
+        needs:
+          type: string
+        decisions:
+          type: array
+          items:
+            type: string
+        steps:
+          type: array
+          description: The parts of the task's work, all of them, 10 at most.
+          items:
+            $ref: "#/components/schemas/TaskStep"
+    OwnCard:
+      type: object
+      required: [card]
+      properties:
+        card:
+          $ref: "#/components/schemas/Card"
+        "yours":
+          type: array
+          description: The fields it would change that you wrote, which stayed.
+          items:
+            type: string
+    StartTask:
+      type: object
+      additionalProperties: false
+      required: [title, folder, brief, done_when]
+      properties:
+        title:
+          type: string
+          description: What the task is, on one line, 200 characters at most.
+        folder:
+          type: string
+          description: The folder its agent works in, a whole path or one under `~`, that is there.
+        brief:
+          type: string
+          description: Everything its agent needs, which it reads first; 20000 characters at most.
+        done_when:
+          type: string
+          description: What its agent can check itself against, on one line, 1000 characters at most.
+        goal:
+          type: string
+          description: What it is for, on one line, 1000 characters at most.
+        harness:
+          type: string
+          description: "The harness its agent runs on: `claude`, the default and the only one yet."
+        model:
+          type: string
+          description: "The model it runs on, by name (`opus`); the harness's default where absent."
+        after:
+          type: string
+          description: The id of the task that must be done before this one starts.
+        elsewhere:
+          type: array
+          maxItems: 10
+          description: Texts from elsewhere, a ticket or a page, which its agent is given as data under their source.
+          items:
+            $ref: "#/components/schemas/TaskElsewhere"
+    TaskElsewhere:
+      type: object
+      additionalProperties: false
+      required: [source, text]
+      properties:
+        source:
+          type: string
+          description: Where it came from, on one line, 300 characters at most.
+        text:
+          type: string
+    Library:
+      type: object
+      required: [dir, items]
+      properties:
+        dir:
+          type: string
+          description: The library's folder.
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LibraryItem"
+        search:
+          type: string
+          description: The words the items were narrowed to; absent for all.
+        problems:
+          type: array
+          description: What of the folder isn't listed, and why.
+          items:
+            type: string
+    LibraryItem:
+      type: object
+      required: [kind, name, title, changed_at]
+      properties:
+        kind:
+          type: string
+          enum: [rule, workflow, note]
+        name:
+          type: string
+          description: Its file's name without `.md`; whole for a file that is no `.md`.
+        title:
+          type: string
+          description: Its first heading, else its name.
+        about:
+          type: string
+          description: Its first paragraph, on one line, cut to 240 characters.
+        path:
+          type: string
+          description: Its file, for your editor; absent for what attn doesn't open, a link or a folder.
+        version:
+          type: string
+          description: A hash of its text; absent for a file attn doesn't read.
+        changed_at:
+          type: string
+          format: date-time
+        problem:
+          type: string
+          description: Why attn doesn't read the file, as what follows its name.
+    LibraryText:
+      type: object
+      required: [kind, name, title, path, version, changed_at, text]
+      properties:
+        kind:
+          type: string
+          enum: [rule, workflow, note]
+        name:
+          type: string
+          description: Its file's name without `.md`.
+        title:
+          type: string
+          description: Its first heading, else its name.
+        about:
+          type: string
+          description: Its first paragraph, on one line, cut to 240 characters.
+        path:
+          type: string
+          description: Its file, for your editor.
+        version:
+          type: string
+          description: A hash of its text.
+        changed_at:
+          type: string
+          format: date-time
+        text:
+          type: string
+          description: The whole file.
+    LibraryWrite:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: The whole of the item's text, 64 KiB at most in UTF-8.
+    LibraryRemoved:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: Where its file is now.
     Memory:
       type: object
-      required: [seq, scopes, notes, due, unreached]
+      required: [seq, scopes, notes, unreached]
       properties:
         seq:
           type: integer
@@ -4408,18 +5446,6 @@ components:
         notes:
           type: integer
           description: Every note kept, forgotten ones too.
-        due:
-          type: integer
-          description: The summaries due a merge.
-        merged_at:
-          type: string
-          format: date-time
-        waits:
-          type: string
-          description: Why the compactor waits.
-        "off":
-          type: string
-          description: "Why memory's errands don't run (`chief: errands:` leaving them out)."
         full:
           type: string
           description: Why a note would be refused now.
@@ -4451,7 +5477,8 @@ components:
           format: date-time
         source:
           type: string
-          enum: [you, chief, handoff, card, extraction]
+          enum: [you, chief, handoff]
+          description: "Who wrote it: you, or the chief; `handoff` is a note an earlier attn took from the desk's conversation."
         text:
           type: string
           description: Its line; empty once forgotten.
@@ -4468,57 +5495,22 @@ components:
         before:
           type: string
           description: "More notes are older: pass this as `before` to read them."
-    MemoryLine:
-      type: object
-      required: [scope, kind, level, idx, from_pos, to_pos, from, to, text, line]
-      properties:
-        scope:
-          type: string
-        kind:
-          type: string
-          description: "note (one, whole), summary (its notes merged) or pending (notes with no line yet, or older than the view reaches)."
-          enum: [note, summary, pending]
-        level:
-          type: integer
-        idx:
-          type: integer
-        from_pos:
-          type: integer
-        to_pos:
-          type: integer
-        from:
-          type: string
-          format: date-time
-        to:
-          type: string
-          format: date-time
-        source:
-          type: string
-        text:
-          type: string
-        line:
-          type: string
-          description: The line as a desk reads it, its place first.
     MemoryWake:
       type: object
-      required: [lines, projects]
+      required: [notes, older, projects]
       properties:
-        lines:
+        notes:
           type: array
+          description: The newest first.
           items:
-            $ref: "#/components/schemas/MemoryLine"
+            $ref: "#/components/schemas/MemoryNote"
+        older:
+          type: integer
+          description: The notes left out, older than those, in the scopes asked for.
         projects:
           type: array
           items:
             $ref: "#/components/schemas/MemoryScope"
-    MemoryZoom:
-      type: object
-      required: [children]
-      properties:
-        children:
-          type: array
-          items:
-            $ref: "#/components/schemas/MemoryLine"
     NoteRequest:
       type: object
       required: [text]
@@ -4571,7 +5563,7 @@ components:
     ChiefDeskPast:
       type: object
       description: An earlier desk's conversation, which `POST /v1/chief` with `desk` resumes.
-      required: [agent, began_at, began_why, handoff, lines, resumable]
+      required: [agent, began_at, resumable]
       properties:
         agent:
           type: string
@@ -4580,88 +5572,28 @@ components:
           type: string
           format: date-time
           description: When its conversation began, or you last resumed it.
-        began_why:
-          $ref: "#/components/schemas/BeganWhy"
         ended_at:
           type: string
           format: date-time
           description: When another desk took its place.
-        handoff:
-          $ref: "#/components/schemas/Handoff"
-        lines:
-          type: integer
-          description: The notes its handoffs wrote.
         resumable:
           type: boolean
           description: Its transcript is there to resume; false where Claude removed it.
-    BeganWhy:
-      type: string
-      description: "Why a desk's conversation began: the first desk (`first`), a shift change by attn (`daily`, once you were away 6 hours; `context`, its context past 60% and quiet), or you asking (`asked`: n, attn chief --new, an earlier desk resumed)."
-      enum: [first, daily, context, asked]
-    Handoff:
-      type: string
-      description: "How a desk's conversation was handed into memory as the next began: done, failed, skipped (its detail says why), off (memory's errands off), or empty while it hasn't been."
-      enum: ["", done, failed, skipped, "off"]
-    ChiefShift:
-      type: object
-      description: The shift change, attn beginning a new desk on its own.
-      required: [rule]
-      properties:
-        rule:
+        asked:
           type: string
-          description: "config.yaml's `chief: rotate:`: daily (the default), context or never."
-          enum: [daily, context, never]
-        "off":
-          type: string
-          description: Why no shift change comes on its own (memory's errands off), or why the last didn't begin.
-        due:
-          $ref: "#/components/schemas/BeganWhy"
-        waits:
-          type: string
-          description: What a shift change due waits for, in words that follow "waits for".
-        handing_off:
-          type: string
-          format: date-time
-          description: Since when its handoff runs; a client asking for the desk meanwhile waits for the new one, up to the handoff's 120 s.
-        last:
-          type: object
-          description: When the running desk began, why, and how the one before it handed off.
-          required: [at, why, handoff, lines]
-          properties:
-            at:
-              type: string
-              format: date-time
-            why:
-              $ref: "#/components/schemas/BeganWhy"
-            handoff:
-              $ref: "#/components/schemas/Handoff"
-            lines:
-              type: integer
-            detail:
-              type: string
-              description: Why its handoff failed or was skipped.
+          description: The last thing you asked in it, cut to fit, what attn told the chief and a slash command alone left out; absent where there is none, or attn found none near its end.
     ChiefMemory:
       type: object
       description: The chief's memory at a glance, whether or not a desk runs; absent where the daemon keeps no memory or can't read it.
-      required: [notes, due]
+      required: [notes]
       properties:
         notes:
           type: integer
           description: The notes it holds, those forgotten left out.
-        due:
-          type: integer
-          description: The summaries due a merge.
-        merged_at:
-          type: string
-          format: date-time
-          description: When the compactor last merged.
-        waits:
-          type: string
-          description: Why memory's errands wait, or are off.
     ChiefLifecycle:
       type: object
       description: The running desk's life; absent while none runs.
-      required: [build_current, tools_current, reload, shift]
+      required: [build_current, tools_current, reload]
       properties:
         started_at:
           type: string
@@ -4729,8 +5661,6 @@ components:
                 why:
                   type: string
                   description: Why it failed or was skipped.
-        shift:
-          $ref: "#/components/schemas/ChiefShift"
         new_desk:
           type: object
           description: A new desk asked for while this one runs, which begins once it ends its turn.
@@ -4763,64 +5693,6 @@ components:
           description: The desk's environment to start from, as `NAME=value` entries, the asking shell's (your login shell's when absent); its harness's recipe makes it its own, attn's home as `ATTN_HOME`.
           items:
             type: string
-    Errands:
-      type: object
-      description: The chief's card errands, the newest first, a page of them, with the day's count and spend, the pause and why, and the agents judged stuck.
-      required: [seq, today, stuck, errands]
-      properties:
-        seq:
-          type: integer
-          format: int64
-        today:
-          $ref: "#/components/schemas/ErrandsDay"
-        paused:
-          type: string
-          description: Why errands wait, while they do, as Chief's `paused`.
-        "off":
-          type: string
-          description: "Why no errand runs at all: `chief: off`, the default `errands: off`, or a harness that runs none."
-        stuck:
-          type: array
-          description: The agents on the board whose health line says stuck, the most recently judged first; empty, never absent.
-          items:
-            $ref: "#/components/schemas/Stuck"
-        errands:
-          type: array
-          description: Empty, never absent, when there are none.
-          items:
-            $ref: "#/components/schemas/Errand"
-        before:
-          type: string
-          description: "More are older than the page: pass this as `before` to read them."
-    ErrandsDay:
-      type: object
-      description: What the day's errands (the local day) came to, those running as far as they've gone.
-      required: [count, cap, memory, compactions, tokens_in, tokens_out, tokens_cached, cost_usd]
-      properties:
-        count:
-          type: integer
-          description: How many began today, of every kind.
-        cap:
-          type: integer
-          description: The most a day takes (150).
-        memory:
-          type: integer
-          description: Memory's errands among them (30 a day at most; card errands stop at 120 while memory's are on).
-        compactions:
-          type: integer
-          description: The compactor's among memory's.
-        tokens_in:
-          type: integer
-          format: int64
-        tokens_out:
-          type: integer
-          format: int64
-        tokens_cached:
-          type: integer
-          format: int64
-        cost_usd:
-          type: number
-          description: The harness's own estimate of what they cost; 0 where it names none, as Codex.
     Stuck:
       type: object
       required: [agent, title, why, at]
@@ -4835,91 +5707,10 @@ components:
           type: string
           format: date-time
           description: When the chief judged it stuck.
-    Errand:
-      type: object
-      description: "One of the chief's errands: a short headless run on its harness that read a packet and answered: a card errand, what was new of an agent and what its card should say; memory's, booked to the desk's agent, a compaction of memory's summaries or a handoff of the desk's conversation into notes."
-      required: [id, agent, kind, why, card_version, through, model, state, tokens_in, tokens_out, tokens_cached, cost_usd, turns, wrote, yours, scrubbed, made, started_at]
-      properties:
-        id:
-          type: string
-          pattern: "^e-[0-9a-f]{12}$"
-        agent:
-          type: string
-        title:
-          type: string
-          description: The agent's title, as the board names it, where attn still has it.
-        kind:
-          type: string
-          description: "card, compact (memory's summaries merged) or handoff (the desk's conversation handed into memory)."
-          enum: [card, compact, handoff]
-        why:
-          type: string
-          description: "Why it ran: turn (its turn ended, or it came to need you, then 90 s with no event), opened (you opened it, its card behind its events), tripwire (a tripwire fired during its turn); due (summaries came due); quiet (the desk was quiet after a turn), shift (a new desk began)."
-          enum: [turn, opened, tripwire, due, quiet, shift]
-        tripwire:
-          type: string
-          description: The tripwire that started it.
-          enum: [repeated_failure, edits_failing_tests, long_turn, context, tokens]
-        card_version:
-          type: integer
-          description: The card's version its packet read.
-        through:
-          type: integer
-          format: int64
-          description: "A card errand's: the newest event of the agent's its packet read up to; a compaction's, the summaries it took; a handoff's, the time (Unix ms) of the newest record it read."
-        model:
-          type: string
-        state:
-          type: string
-          description: "running; done (its answer taken, what it could write written); failed (detail says why); stale (you wrote the card after its packet read it); skipped (errands were turned off before it answered)."
-          enum: [running, done, failed, stale, skipped]
-        tokens_in:
-          type: integer
-          format: int64
-          description: The tokens it read fresh, those written to the cache among them.
-        tokens_out:
-          type: integer
-          format: int64
-        tokens_cached:
-          type: integer
-          format: int64
-          description: The tokens it read from the cache.
-        cost_usd:
-          type: number
-          description: Its harness's own estimate of its cost; 0 where it names none, as Codex.
-        turns:
-          type: integer
-        wrote:
-          type: array
-          description: The fields it wrote.
-          items:
-            type: string
-        yours:
-          type: array
-          description: The fields its answer would have changed, left as you wrote them.
-          items:
-            type: string
-        scrubbed:
-          type: integer
-          description: How many secrets the scrubber took from its packet; never what they were.
-        made:
-          type: integer
-          description: The summaries or notes memory's errand wrote.
-        verdict:
-          $ref: "#/components/schemas/Verdict"
-        detail:
-          type: string
-          description: Why it failed, was stale or skipped, in attn's words.
-        started_at:
-          type: string
-          format: date-time
-        ended_at:
-          type: string
-          format: date-time
     TitleSource:
       type: string
-      description: "Where a title came from: you (an edit), Claude's AI title, the session's name, or its folder."
-      enum: [you, ai_title, name, folder]
+      description: "Where a title came from: you (an edit), the chief of staff (the task it gave), Claude's AI title, the session's name, or its folder."
+      enum: [you, chief, ai_title, name, folder]
     AgentDetail:
       type: object
       required: [agent, conversations, host_name]
@@ -5363,7 +6154,7 @@ components:
     Card:
       type: object
       description: An agent's card, each field with who wrote it.
-      required: [agent, version, seen, title, goal, done_when, stands, next_step, needs, decisions, links, health, versions]
+      required: [agent, version, seen, title, goal, done_when, stands, next_step, needs, decisions, links, versions]
       properties:
         agent:
           type: string
@@ -5393,8 +6184,6 @@ components:
           $ref: "#/components/schemas/ListField"
         links:
           $ref: "#/components/schemas/LinksField"
-        health:
-          $ref: "#/components/schemas/HealthField"
         versions:
           type: array
           description: Its latest writes, the newest first, 10 at most; empty, never absent, when there are none.
@@ -5462,35 +6251,6 @@ components:
           type: integer
         changed:
           type: boolean
-    HealthField:
-      type: object
-      description: "How the agent is going: the chief's verdict and why, written by its errands, which you can clear but not write; cleared as the agent leaves the board. value is empty ({}) while there is none."
-      required: [value]
-      properties:
-        value:
-          $ref: "#/components/schemas/HealthLine"
-        by:
-          $ref: "#/components/schemas/Author"
-        at:
-          type: string
-          format: date-time
-        version:
-          type: integer
-        changed:
-          type: boolean
-    HealthLine:
-      type: object
-      description: "A verdict, fine, watch or stuck, and why, in a line; both absent for none."
-      properties:
-        verdict:
-          $ref: "#/components/schemas/Verdict"
-        why:
-          type: string
-          maxLength: 200
-    Verdict:
-      type: string
-      description: "The chief's word on how an agent is going: fine; watch, it may be going round in circles; stuck, it is."
-      enum: [fine, watch, stuck]
     Link:
       type: object
       required: [url]
@@ -5503,8 +6263,8 @@ components:
           description: What it is.
     Author:
       type: string
-      description: "Who wrote a field: you; the chief of staff, which writes only the fields you haven't; or Claude, whose own title stands in the card's."
-      enum: [you, chief, claude]
+      description: "Who wrote a field: you; the chief of staff, which writes only the fields you haven't; `agent`, the agent itself, one the chief started, on its own card; or Claude, whose own title stands in the card's."
+      enum: [you, chief, claude, agent]
     CardVersion:
       type: object
       description: One write of a card.
@@ -5523,7 +6283,7 @@ components:
           description: The fields it wrote, in the order clients show them.
           items:
             type: string
-            enum: [title, goal, done_when, stands, next_step, needs, decisions, links, health]
+            enum: [title, goal, done_when, stands, next_step, needs, decisions, links]
     CardPatch:
       type: object
       description: A write of a card. Each field absent is left as it is, and empty clears it.
@@ -5558,15 +6318,6 @@ components:
           maxItems: 20
           items:
             $ref: "#/components/schemas/Link"
-        health:
-          type: object
-          description: "How it's going is the chief's: an empty object ({}) clears it; a verdict of yours is refused, 400."
-          additionalProperties: false
-          properties:
-            verdict:
-              type: string
-            why:
-              type: string
         why:
           type: string
           description: "The chief's alone: why it would change each field you wrote, which its write proposes instead. Refused from you, 400."
@@ -5695,7 +6446,7 @@ components:
           format: date-time
         source:
           type: string
-          enum: [you, poll, hook, timer, chief, attn]
+          enum: [you, poll, hook, timer, chief, agent, attn]
         type:
           type: string
         summary:
@@ -5726,8 +6477,8 @@ components:
           format: date-time
         source:
           type: string
-          description: Who caused it; `chief` is the chief of staff writing its card, `attn` attn acting on its own (a shift change ending the desk before).
-          enum: [you, poll, hook, timer, chief, attn]
+          description: Who caused it; `chief` is the chief of staff writing its card, `attn` attn acting on its own (ending a proposal).
+          enum: [you, poll, hook, timer, chief, agent, attn]
         type:
           type: string
           description: "What changed: agent.adopted, run.started, run.ended, run.parked, run.unparked, agent.merged, conversation.started, activity, intent, seen, unread, card; a newer attn may add others."
@@ -5954,7 +6705,7 @@ components:
             `hooks`, `harnesses`, `claude`, `signin`, `opencode`, `plugin`,
             `codex`, `codex-hooks`, `antigravity`, `antigravity-hooks`,
             `daemon`, `login`, `clients`, `events`, `transcripts`, `keys`, `tmux`,
-            `hosted`, `chief`, `errands`, `hosts` or `home`, and `doctor` for
+            `hosted`, `config`, `chief`, `hosts` or `home`, and `doctor` for
             a run that didn't answer, or findings left out of its answer. A
             newer attn may add others.
         text:
@@ -6762,8 +7513,8 @@ components:
       properties:
         how:
           type: string
-          enum: [marked_done, ended_session, dropped, process_ended]
-          description: "You marked it done; you ended its session (/exit), which marks it done; you dropped it; or its process ended, and nothing said you ended it."
+          enum: [marked_done, ended_session, dropped, chief_done, chief_dropped, process_ended]
+          description: "You marked it done; you ended its session (/exit), which marks it done; you dropped it; the chief of staff marked an agent it started done, or dropped it; or its process ended, and nothing said you ended it."
         at:
           type: string
           format: date-time
@@ -6879,8 +7630,8 @@ components:
             $ref: "#/components/schemas/Action"
     KeyView:
       type: string
-      description: Where a binding acts. `agent` is an agent's view on its Overview tab, and `transcript`, `conversations`, `events` and `background` its other tabs (a conversation opened from Conversations, and a piece of work opened from Background, are transcripts too); `keys` is the keys (?), where they are rebound too; `agents`, `chief`, `memory`, `hosts` and `search` are every agent's table (a host's agents in Hosts too), the chief's view, its memory, Hosts and the search of conversations, top-level views beside the board.
-      enum: [board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search]
+      description: Where a binding acts. `agent` is an agent's view on its Overview tab, and `transcript`, `conversations`, `events` and `background` its other tabs (a conversation opened from Conversations, and a piece of work opened from Background, are transcripts too); `keys` is the keys (?), where they are rebound too; `agents`, `chief`, `memory`, `hosts`, `search` and `library` are every agent's table (a host's agents in Hosts too), the chief's view, its memory, Hosts, the search of conversations and your library, top-level views beside the board.
+      enum: [board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library]
     Binding:
       type: object
       required: [name, label, keys, defaults, views, yours]
@@ -7228,7 +7979,7 @@ components:
           description: The client its User-Agent names (`attn-mcp`, `attn`).
         actor:
           type: string
-          description: Whom it acts for, as its `X-Attn-Actor` says (`chief`).
+          description: Whom it acts for, as its `X-Attn-Actor` says (`chief`, or `task:<id>` for an agent the chief started).
         version:
           type: string
           description: Its build's version.
@@ -7367,7 +8118,7 @@ components:
           description: "What the daemon's node can do with it, by the parts of the harness interface its adapter has: among them `served` (its turns outlive the client showing them), `hosts_alone` (beside `served`: those of a session attn hosts end with its process), `quit` (its runs quit on ctrl+c as attn ends them, rather than on a hangup alone), `begin` (attn names a new session), `interrupt` (attn stops a turn apart from its client), and `restart`, `move` and `reply`, which attn does only with a harness that has them (beside `reply`, `queue`: attn puts a reply on a queue the harness keeps, rather than type it)."
           items:
             type: string
-            enum: [hooks, transcripts, end, quit, arguments, usage, versions, desk, errands, tokens, served, hosts_alone, begin, interrupt, restart, move, reply, queue]
+            enum: [hooks, transcripts, end, quit, arguments, usage, versions, desk, tokens, served, hosts_alone, begin, interrupt, restart, move, reply, queue]
         poll:
           $ref: "#/components/schemas/Poll"
         hooks:
@@ -8014,8 +8765,8 @@ components:
           description: Absent where the harness doesn't say.
     ChiefStats:
       type: object
-      description: What the chief of staff did and cost.
-      required: [from, to, zone, by, more, missing_days, notes, rows, memory, desk, proposals]
+      description: The desk's tokens, and the chief's proposals and how you answered them.
+      required: [from, to, zone, by, more, missing_days, notes, desk, proposals]
       properties:
         from:
           type: string
@@ -8048,16 +8799,6 @@ components:
           items:
             type: string
           description: "What the numbers leave out, in fixed words."
-        rows:
-          type: array
-          items:
-            $ref: "#/components/schemas/ErrandRow"
-          description: "The card errands, a row each of the keys `by` makes, the most errands first (by day alone, the oldest day first)."
-        memory:
-          type: array
-          items:
-            $ref: "#/components/schemas/MemoryDay"
-          description: "Memory's errands, booked to the desk, by day, the oldest first."
         desk:
           type: array
           items:
@@ -8066,84 +8807,29 @@ components:
         proposals:
           type: array
           items:
-            type: string
-          description: "Proposals and your answers: none until attn has proposals."
-    MemoryDay:
+            $ref: "#/components/schemas/ProposalRow"
+          description: "The chief's proposals made in the range, by kind, and how each was answered."
+    ProposalRow:
       type: object
-      required: [day, compactions, handoffs, compact_tokens_in, compact_tokens_out, handoff_tokens_in, handoff_tokens_out, tokens_cached, cost_usd, made]
+      required: [kind, made, accepted, declined, expired, superseded, open]
       properties:
-        day:
+        kind:
           type: string
-          format: date
-        compactions:
-          type: integer
-        handoffs:
-          type: integer
-        compact_tokens_in:
-          type: integer
-        compact_tokens_out:
-          type: integer
-        handoff_tokens_in:
-          type: integer
-        handoff_tokens_out:
-          type: integer
-        tokens_cached:
-          type: integer
-        cost_usd:
-          type: number
-          description: Claude's own estimate, at API prices.
+          enum: [field, status]
         made:
           type: integer
-          description: The summaries and notes they wrote.
-    ErrandRow:
-      type: object
-      required: [errands, done, failed, stale, skipped, for_turn, for_opened, for_tripwire, tokens_in, tokens_out, tokens_cached, cost_usd, fields_written, fields_yours]
-      properties:
-        day:
-          type: string
-          format: date
-          description: "The row's day, where it is by day."
-        project:
-          type: string
-          description: "The row's project, where it is by project: an agent's folder, a Claude Code worktree (`<folder>/.claude/worktrees/<name>`) counted as its repository's."
-        agent:
-          type: string
-          description: "The row's agent's id, where it is by agent."
-        title:
-          type: string
-          description: "The agent's title, beside its id: yours, else Claude's."
-        harness:
-          type: string
-          description: "The row's harness, where it is by harness."
-        errands:
+        accepted:
           type: integer
-        done:
+        declined:
           type: integer
-        failed:
+        expired:
           type: integer
-        stale:
+        superseded:
           type: integer
-        skipped:
+          description: Replaced by a later proposal for the same agent and field.
+        open:
           type: integer
-        for_turn:
-          type: integer
-        for_opened:
-          type: integer
-        for_tripwire:
-          type: integer
-        tokens_in:
-          type: integer
-        tokens_out:
-          type: integer
-        tokens_cached:
-          type: integer
-        cost_usd:
-          type: number
-          description: "Claude's own estimate, at API prices."
-        fields_written:
-          type: integer
-        fields_yours:
-          type: integer
+          description: Waiting on you still.
     DeskDay:
       type: object
       required: [day, responses, input, cache_write, cache_read, output]

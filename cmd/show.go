@@ -195,12 +195,17 @@ func stateWords(a model.Agent) string {
 	return a.Display.Label + " · " + strings.ReplaceAll(string(a.Because), "_", " ")
 }
 
-// titleWords is a's title, plus its harness's when yours replaces it.
+// titleWords is a's title, plus its harness's when yours or the chief's
+// replaces it.
 func titleWords(a model.Agent) string {
-	if a.TitleSource != model.TitleFromYou {
+	whose := "yours"
+	switch {
+	case !a.TitleSource.Given():
 		return a.Title
+	case a.TitleSource == model.TitleFromChief:
+		whose = "the chief's"
 	}
-	return fmt.Sprintf("%s (yours; %s's is “%s”)", a.Title, model.HarnessWordsOf(a.Harness).Word, a.SessionTitle)
+	return fmt.Sprintf("%s (%s; %s's is “%s”)", a.Title, whose, model.HarnessWordsOf(a.Harness).Word, a.SessionTitle)
 }
 
 func terminalWords(a model.Agent) string {

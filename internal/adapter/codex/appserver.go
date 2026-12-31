@@ -151,8 +151,8 @@ func askServer(ctx context.Context, q harness.Asking, asked request, v any) erro
 	return silent
 }
 
-// unanswered is a codex app-server that gave no answer: what of, errNoAnswer,
-// errNoHello or errEnded, and why, nil for one that ended well. Its words are one line, to
+// unanswered is a codex app-server that gave no answer: what of, errNoAnswer or
+// errNoHello, and why, nil for one that ended well. Its words are one line, to
 // show.
 type unanswered struct{ what, why error }
 

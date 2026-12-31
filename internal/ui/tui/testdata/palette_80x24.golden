@@ -13,7 +13,7 @@
   │    Drop  asks first                                                  X   │
   │    Edit card                                                         e   │
   │    Move into attn  its tab gets its shell back                           │
-  │    ▼ 43 more                                                             │
+  │    ▼ 44 more                                                             │
   │                                                                          │
   │                                                                          │
   │                                                                          │
@@ -21,4 +21,4 @@
   │   enter  run    ↑↓  move                                     esc  close  │
   ╰──────────────────────────────────────────────────────────────────────────╯
  ────────────────────────────────────────────────────────────────────────────── 
-  ⏎  go to its iTerm2 tab ↗   d  details →   p  park          ctrl+z  show less 
+  ⏎  go to its iTerm2 tab ↗   d  details →   p  park               z  show less 

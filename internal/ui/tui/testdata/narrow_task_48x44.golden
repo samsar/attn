@@ -1,0 +1,44 @@
+ chief › find the importer's leak           ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ◆ needs you · turn done · 4m                   
+                                                
+ needs you                                      
+ ▌ which release the fix goes in                
+ ▌ ⏎ goes to it, to answer there                
+                                                
+ you asked                              58m ago 
+ ▌ “fix the flaky import test and look into the 
+ ▌ memory leak”                                 
+                                                
+ stands                                         
+ ▌ the leak is in the batch reader; the fix is  
+ ▌ ready                                        
+                                                
+ steps                                          
+ ▌ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 of 5     
+ ▌ ✓ Reproduce the leak                         
+ ▌ ✓ Find what holds the memory                 
+ ▌ ✓ Stream the rows                            
+ ▌ ✓ Run it for two hours                       
+ ▌ ● Put it in a release                        
+                                                
+ next                                           
+ ▌ open the pull request                        
+                                                
+ done when                                      
+ ▌ the tests pass ten times in a row and the    
+ ▌ change is in review                          
+                                                
+ the chief                               1h ago 
+ ▌ Find why importing a large file holds on to  
+ ▌ its memory.                                  
+ ▌                                              
+ ▌ • Start from the heap profile in             
+ ▌   docs/leak.md.                              
+ ▌ • Don't change the file format.              
+ ▌                                              
+ ▌ Put the fix up for review before you merge   
+ ▌ it.                                          
+                                                
+ ▼ 6 more lines                                 
+  ⏎  open here   X  drop   esc  chief ←         

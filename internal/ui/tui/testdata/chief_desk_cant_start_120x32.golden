@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── chief › desk ────────────────────────────────────────────────────────────────────────────────────────────────────── 
+                                                                                                                        
+  the desk    Your conversation with the chief. It goes on until you begin a new one.                                   
+  state       not running: its conversation is kept, and the desk resumes it                                            
+                                                                                                                        
+  problem   ▌ attn can't start it now: Claude 2.1.200 is too old for the chief: it needs 2.1.304                        
+                                                                                                                        
+  you       ▌ what did the agents finish today, and what is waiting on me?                                      1h ago  
+                                                                                                                        
+  the chief ▌ Two things wait on you:                                                                           1h ago  
+            ▌                                                                                                           
+            ▌ • find the importer's leak: which release the fix goes in. The fix is ready and its tests                 
+            ▌   pass.                                                                                                   
+            ▌ • rotate the deploy keys: it asks to run gh secret set DEPLOY_KEY.                                        
+            ▌                                                                                                           
+            ▌ Finished today: the linter upgrade, merged as #412. The flaky import test is in its second                
+            ▌ review.                                                                                                   
+            ▌ … 2 more lines in ~ the desk                                                                              
+                                                                                                                        
+  earlier   ▌ Aug 29 – Sep 13  “which of the two cache designs did we say was simpler, and why”                         
+            ▌ Aug 29 11:00     “summarize what the agents did over the weekend”                                         
+            ▌ Aug 2 – Aug 3    you asked nothing there                                                                  
+                                                                                                                        
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ model     opus-5-5                    folder    /Users/test/.attn/chief     process   – ended                      │ 
+ │ context   ━━━━━━━━ 78% of 200k        terminal  –                                                                  │ 
+ │ harness   Claude Code 2.1.304         host      this machine                                                       │ 
+ │ chat      2 of 2 · 9b07d3f1           started   19d ago                                                            │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  resume it   esc  chief ←   j/k  ↓/↑                                                        ?  keys    z  show less 

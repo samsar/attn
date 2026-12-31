@@ -115,10 +115,11 @@ type Ref struct {
 }
 
 // refOf returns the Ref that finds a's tab. Claude titles its terminal
-// with its own session title, never a title the user gave the agent.
+// with its own session title, never one the user or the chief gave the
+// agent.
 func refOf(a model.Agent) Ref {
 	title, source := a.Title, a.TitleSource
-	if source == model.TitleFromYou {
+	if source.Given() {
 		title, source = a.SessionTitle, a.SessionTitleSource
 	}
 	return Ref{TTY: a.TTY, Cwd: a.Cwd, Title: title, TitleSource: source, Harness: a.Harness, ID: a.TerminalID}

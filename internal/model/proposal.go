@@ -203,7 +203,7 @@ type ProposalsCapped struct {
 
 // Problems a proposal meets.
 const (
-	// ProblemChiefOnly refuses a proposal from anyone but the chief.
+	// ProblemChiefOnly refuses a proposal or a task from anyone but the chief.
 	ProblemChiefOnly = "urn:attn:problem:chief-only"
 	// ProblemBadProposal refuses a proposal attn won't keep; the detail
 	// says why.

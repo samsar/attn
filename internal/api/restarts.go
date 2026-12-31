@@ -242,7 +242,7 @@ func (s *Server) startRestart(ctx context.Context, step state.RestartStep, env [
 	}
 	spec := node.RestartSpec{ID: res.Op.Run, Harness: res.Harness, Dir: res.Dir, Args: res.Args, Env: env, Resume: res.Session, Replace: step.Replace}
 	if afresh {
-		spec.Resume, spec.Begin = "", res.Session
+		spec.Resume, spec.Begin, spec.Prompt = "", res.Session, s.firstMessage(res)
 	}
 	restart := func(ctx context.Context) (node.Started, error) { return s.opts.Node.Restart(ctx, spec) }
 	if r, ok := s.opts.Node.(node.Readier); ok && step.Desk == nil { // a desk's recipe is written last

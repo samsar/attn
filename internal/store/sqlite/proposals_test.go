@@ -242,7 +242,7 @@ func TestDeskCardWritesAndEventsAt(t *testing.T) {
 		if desk {
 			return json.RawMessage(`{"version":2,"fields":["stands"],"desk":true}`)
 		}
-		return json.RawMessage(`{"version":1,"fields":["stands"],"errand":"e-1"}`)
+		return json.RawMessage(`{"version":1,"fields":["stands"]}`)
 	}
 	var seqs []int64
 	err := db.Write(t.Context(), func(tx store.Tx) error {

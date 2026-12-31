@@ -27,6 +27,8 @@ func TestResumeArgs(t *testing.T) {
 			[]string{"--add-dir", "/a", "/b", "--model", "opus"}},
 		{"variadic values take what follows", []string{"--allowed-tools", "Bash", "Edit"},
 			[]string{"--allowed-tools", "Bash", "Edit"}},
+		{"an agent of the chief's", []string{"--model", "opus", "--mcp-config", "/h/chief-tasks/t-1.json", "--allowedTools", "mcp__attn-task__card"},
+			[]string{"--model", "opus", "--mcp-config", "/h/chief-tasks/t-1.json", "--allowedTools", "mcp__attn-task__card"}},
 		{"a variadic value after = is its only one", []string{"--add-dir=/a", "go"}, []string{"--add-dir=/a"}},
 		{"an optional value", []string{"--debug", "api,hooks", "--verbose"}, []string{"--debug", "api,hooks", "--verbose"}},
 		{"an optional value left out", []string{"-d", "--verbose"}, []string{"-d", "--verbose"}},

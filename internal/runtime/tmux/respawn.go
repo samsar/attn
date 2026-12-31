@@ -79,8 +79,18 @@ func (s *Server) Respawn(ctx context.Context, spec Spec) (Host, error) {
 	if spec.Quits {
 		args = append(args, setQuits(spec.ID)...)
 	}
+	if spec.Typing {
+		args = append(args, noteTyping(spec.ID)...)
+	}
 	if _, err := s.tmux(ctx, c.Path, args...); err != nil {
 		return Host{}, errors.Join(fmt.Errorf("start run %s again in attn's tmux: %w", spec.ID, err), removeFile(file))
+	}
+	if spec.Typing {
+		// What was typed went with the old process. A terminal this misses is taken
+		// to have typed something, until its next Enter.
+		if t, err := s.typing(ctx, c.Path, spec.ID); err == nil && t.paste != "" && len(t.terminals) > 0 {
+			_ = s.restAll(ctx, c.Path, spec.ID, t.terminals, []string{"set-option", "-u", "-t", paneTarget(spec.ID), draftOption})
+		}
 	}
 	return host, nil
 }

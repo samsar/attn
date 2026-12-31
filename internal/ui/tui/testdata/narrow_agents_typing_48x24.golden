@@ -1,0 +1,24 @@
+ agents                                ◆ 9  ● 1 
+ ╭─ agents (4 of 10) ─────────────────────────╮ 
+ │▌ ◆ why does the token refresh flake o… 24m │ 
+ │  ◆ bump protos in every downstream re… 31m │ 
+ │  ◆ q6 planning notes                   38m │ 
+ │  ◆ SRE review of the daemon's restarts 45m │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ why does the token refresh flake on CI     │ 
+ │                                            │ 
+ │ now      approve Bash: go test -race ./... │ 
+ │          and then push it all              │ 
+ │ state    ◆ needs you                       │ 
+ │ host     box                               │ 
+ │ folder   atlas-platform-services           │ 
+ │ context  41%                               │ 
+ ╰────────────────────────────────────────────╯ 
+ /re                              4 of 10 match 

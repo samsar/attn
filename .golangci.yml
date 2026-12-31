@@ -180,6 +180,8 @@ linters:
               desc: clients never run or start the daemon; cmd does
             - pkg: github.com/samsar/attn/internal/store
               desc: clients read what attn keeps through the API
+            - pkg: github.com/samsar/attn/internal/library
+              desc: clients read and write your library through the API
             - pkg: github.com/samsar/attn/internal/home
               desc: clients are handed a socket path; cmd resolves the home
             - pkg: github.com/samsar/attn/internal/procutil

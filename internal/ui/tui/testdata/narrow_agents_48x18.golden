@@ -1,0 +1,18 @@
+ agents                                ◆ 9  ● 1 
+ ╭─ agents (10) ──────────────────────────────╮ 
+ │  ◆ a title far longer than any phone i… 3m │ 
+ │▌ ◆ 导入书签存档的夜间任务和它的所有后… 10m │ 
+ │  ◆ nightly import of the bookmark a… ◇ 17m │ 
+ │  ◆ why does the token refresh flake o… 24m │ 
+ │  ◆ bump protos in every downstream re… 31m │ 
+ │  ◆ q6 planning notes                   38m │ 
+ │  ◆ SRE review of the daemon's restarts 45m │ 
+ │                  ▼ 3 more                  │ 
+ ├────────────────────────────────────────────┤ 
+ │ 导入书签存档的夜间任务和它的所有后续工作以 │ 
+ │ 及更多                                     │ 
+ │ now    approve Bash: go test -race ./...   │ 
+ │ state  ◆ needs you                         │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  transcript →   d  details →   esc  board ← 

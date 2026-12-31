@@ -37,11 +37,7 @@ func (s *Service) RollUp(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	errands, err := s.o.Store.ErrandsBegun(ctx, open[0], today)
-	if err != nil {
-		return nil, err
-	}
-	recorded := s.recorded(events, errands)
+	recorded := s.recorded(events)
 	due := slices.DeleteFunc(open, func(d time.Time) bool { return !heldWhole(d, first, recorded) })
 	if len(due) == 0 {
 		return nil, nil
@@ -50,7 +46,7 @@ func (s *Service) RollUp(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	numbers := Count(events, errands, Span{Loc: s.o.Loc, From: due[0], Until: today, Intents: intentsOf(agents)})
+	numbers := Count(events, Span{Loc: s.o.Loc, From: due[0], Until: today, Intents: intentsOf(agents)})
 	var done []string
 	for _, d := range due {
 		day := d.Format(time.DateOnly)

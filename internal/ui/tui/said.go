@@ -366,6 +366,10 @@ func (m Model) saidBody(w, h int) string {
 		of += " · on " + m.said.of.Host
 	}
 	line := lipgloss.NewStyle().Foreground(m.pal.subtle).Render(of + " · in " + orDash(m.said.of.Cwd))
+	if m.narrow() {
+		head := m.inPlaceOfTabs(line, w)
+		return strings.Join(append(head, m.transcriptBody(m.said.read, w, max(h-len(head), 1))...), "\n")
+	}
 	head := []string{spread(line, m.followHint(m.said.read), w), ""}
 	return strings.Join(slices.Concat(head, m.transcriptBody(m.said.read, w, max(h-tabRows, 1))), "\n")
 }
@@ -386,14 +390,14 @@ func (m Model) hitsTable() table[hit] {
 			rows = append(rows, hit{in: c, said: s})
 		}
 	}
-	t := table[hit]{title: viewSearch, rows: rows, zen: m.zen(), pal: m.pal, empty: m.nothingSaid(), counted: m.saidCount(), cols: []column[hit]{
-		{header: "CONVERSATION", width: flexFrom(minSaidName), zen: true, name: true, once: true, cell: func(h hit) string {
-			return text.Render(ansi.Truncate(h.in.Name(), maxTitleWidth, "…"))
+	t := table[hit]{title: viewSearch, rows: rows, slim: m.narrow(), zen: m.zen(), pal: m.pal, empty: m.nothingSaid(), counted: m.saidCount(), cols: []column[hit]{
+		{header: "CONVERSATION", width: flexFrom(minSaidName), zen: true, name: true, once: true, slim: slimName, cell: func(h hit) string {
+			return text.Render(ansi.Truncate(h.in.Name(), m.titleMost(), "…"))
 		}},
 		{header: folderLabel, width: fitUpTo(maxFolderWidth), zen: true, once: true, drop: 4, cell: func(h hit) string { return subtle.Render(h.in.Folder) }},
 		{header: "WHEN", width: fitUpTo(0), right: true, zen: true, once: true, drop: 3, cell: func(h hit) string { return subtle.Render(spokenAgo(h.in, m.now)) }},
-		{header: "WHO", width: fitUpTo(0), drop: 2, cell: func(h hit) string { return subtle.Render(h.said.Who(h.in.Harness)) }},
-		{header: saidLabel, width: flexFrom(minSaidLine), zen: true, cell: func(h hit) string { return m.saidText(h.said) },
+		{header: "WHO", width: fitUpTo(0), drop: 2, slim: slimEnd, cell: func(h hit) string { return subtle.Render(h.said.Who(h.in.Harness)) }},
+		{header: saidLabel, width: flexFrom(minSaidLine), zen: true, slim: slimText, most: 3, cell: func(h hit) string { return m.saidText(h.said) },
 			within: func(h hit, w int) string { return m.saidText(saidWithin(h.said, w)) }},
 		{header: "MATCHES", width: fitUpTo(0), right: true, once: true, drop: 1, cell: func(h hit) string { return subtle.Render(strconv.Itoa(h.in.Matches)) }},
 	}}

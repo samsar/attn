@@ -763,19 +763,12 @@ func (m Model) pickerBox(p folderPicker) string {
 	k := m.kit(popMid, 9)
 	out := pop{width: popMid, title: "New agent", leave: "cancel", note: m.pickerNote(k, p), noteRows: m.pickerNoteRows(k, p)}
 	if len(p.hosts) > 1 {
-		names := make([]string, len(p.hosts))
-		for i, h := range p.hosts {
-			names[i] = m.hostWords(h.Name)
-		}
-		at := slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == p.host })
-		out.body = append(out.body, k.choice("where", names, max(at, 0), p.at == atHost))
+		names, at := m.whereOptions(p)
+		out.body = append(out.body, k.choice("where", names, at, p.at == atHost))
 	}
 	if slices.ContainsFunc(p.hosts, func(h model.Host) bool { return len(m.startHarnesses(h.Name)) > 1 }) {
-		names := make([]string, len(p.harnesses))
-		for i, id := range p.harnesses {
-			names[i] = model.HarnessWord(id)
-		}
-		out.body = append(out.body, k.choice("agent", names, max(slices.Index(p.harnesses, p.harness), 0), p.at == atHarness))
+		names, at := agentOptions(p)
+		out.body = append(out.body, k.choice("agent", names, at, p.at == atHarness))
 	}
 	if len(out.body) > 0 {
 		out.body = append(out.body, "")
@@ -794,6 +787,24 @@ func (m Model) pickerBox(p folderPicker) string {
 		out.keys = append(out.keys, "tab", "next field")
 	}
 	return m.popup(out)
+}
+
+// whereOptions are the machines p offers, in words, and the one it is on.
+func (m Model) whereOptions(p folderPicker) (names []string, chosen int) {
+	names = make([]string, len(p.hosts))
+	for i, h := range p.hosts {
+		names[i] = m.hostWords(h.Name)
+	}
+	return names, max(slices.IndexFunc(p.hosts, func(h model.Host) bool { return h.Name == p.host }), 0)
+}
+
+// agentOptions are the harnesses p offers there, in words, and the one it is on.
+func agentOptions(p folderPicker) (names []string, chosen int) {
+	names = make([]string, len(p.harnesses))
+	for i, id := range p.harnesses {
+		names[i] = model.HarnessWord(id)
+	}
+	return names, max(slices.Index(p.harnesses, p.harness), 0)
 }
 
 // pickerNote is what the picker says under its folders: what it is doing, why

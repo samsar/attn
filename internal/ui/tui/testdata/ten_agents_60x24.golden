@@ -1,6 +1,6 @@
  ┌┐┼┼┌┐                                                     
  └┴└└┘└   claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ── board  agents  hosts  chief  memory  search ─────────── 
+ ── board  agents  hosts  chief  memory  search  library ── 
                        ~  chief    a  archived →    ?  keys 
 
   ◆ NEED…  9     ● RUNN…  1     ◌ WAIT…  0     ‖ PARK…  0   
@@ -21,4 +21,4 @@
                                                             
                                                             
  ────────────────────────────────────────────────────────── 
-  ⏎  where is it   d  details →           ctrl+z  show less 
+  ⏎  where is it   d  details →   /  search    z  show less 

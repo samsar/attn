@@ -66,14 +66,20 @@ type chiefFixture struct {
 	desk    *chief.Desk
 	harness *deskHarness
 	home    home.Home
-	// mu guards set and also, which the desk reads from the errands' goroutine
-	// while a test changes them.
+	// mu guards set and also, which the desk reads as a test changes them.
 	mu  sync.Mutex
 	set *model.ChiefSetting
 	// also is the harnesses besides claude that the node runs, each the desk's
 	// harness under that id.
 	also []string
 	db   *sqlite.DB
+}
+
+// chiefSetting is the chief setting as the test has it.
+func (c *chiefFixture) chiefSetting() model.ChiefSetting {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return *c.set
 }
 
 // setting sets the chief setting the desk reads.
@@ -85,14 +91,10 @@ func (c *chiefFixture) setting(s model.ChiefSetting) {
 
 func newChiefFixture(t *testing.T, runs ...node.Run) *chiefFixture {
 	t.Helper()
-	// The fixture opts into card errands so tests that exercise them don't
-	// each say so; a test of the default (off) sets model.ChiefSetting{}, and
-	// one of memory's turns them on.
-	c := &chiefFixture{harness: &deskHarness{}, home: home.Home{Path: t.TempDir()}, set: &model.ChiefSetting{Errands: model.ErrandKinds{Cards: true}},
-		db: sqlitetest.Open(t)}
+	c := &chiefFixture{harness: &deskHarness{}, home: home.Home{Path: t.TempDir()}, set: &model.ChiefSetting{}, db: sqlitetest.Open(t)}
 	c.desk = c.deskOf(deskBuild)
 	c.fixture = newFixture(t, func(o *Options) {
-		o.State = newTestState(t, c.db, func(so *state.Options) { so.Hosts, so.ChiefHome = true, c.desk.Home() })
+		o.State = newTestState(t, c.db, func(so *state.Options) { so.Hosts, so.ChiefHome, so.ChiefSetting = true, c.desk.Home(), c.chiefSetting })
 		o.LoginEnv = func(context.Context) ([]string, error) { return []string{"HOME=/Users/test", "SHELL=/bin/zsh"}, nil }
 		o.Chief, o.Build, o.Memory = c.desk, deskBuild, c.db
 	}, runs...)
@@ -121,11 +123,7 @@ func (c *chiefFixture) deskOf(b model.Build) *chief.Desk {
 			defer c.mu.Unlock()
 			return c.harness, id == "claude" || slices.Contains(c.also, id)
 		},
-		Setting: func() model.ChiefSetting {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return *c.set
-		},
+		Setting: c.chiefSetting,
 	})
 }
 

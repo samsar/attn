@@ -54,7 +54,8 @@ const maxSaid = 4 << 10
 //
 // One that signs a harness in on a host (SignIn), or logs ssh in to one
 // (Login), is the exception: what it prints is for the terminal, which shows
-// it (shown).
+// it (shown). So is your editor (NewEditor), which draws on the terminal
+// itself.
 type Handover struct {
 	Before, After string
 	Back          Frame
@@ -63,6 +64,7 @@ type Handover struct {
 	out   io.Writer
 	said  said
 	shown *shown // nil but for a sign-in or a login
+	edits bool   // your editor
 }
 
 // Frame is the sequence that draws a whole frame on a W×H terminal.
@@ -86,10 +88,20 @@ func NewHandover(ctx context.Context, argv []string) *Handover {
 func (h *Handover) SetStdin(r io.Reader) { h.cmd.Stdin = r }
 
 // SetStdout sets the terminal, which Before and After are written to.
-func (h *Handover) SetStdout(w io.Writer) { h.out = w }
+func (h *Handover) SetStdout(w io.Writer) {
+	h.out = w
+	if h.edits {
+		h.cmd.Stdout = file(w)
+	}
+}
 
-// SetStderr discards w: attn attach's output is the board's to read.
-func (*Handover) SetStderr(io.Writer) {}
+// SetStderr gives your editor w, and otherwise discards it: attn attach's
+// output is the board's to read.
+func (h *Handover) SetStderr(w io.Writer) {
+	if h.edits {
+		h.cmd.Stderr = file(w)
+	}
+}
 
 // Run writes Before, runs attn attach until it ends, then writes Back if
 // it fits and After, whatever attn attach did, keeping the terminal quiet
@@ -97,15 +109,15 @@ func (*Handover) SetStderr(io.Writer) {}
 // and anything that failed after.
 //
 // What you type as attn attach ends is the board's, as a key after ctrl+\
-// is meant to be. What you type as a sign-in or a login ends was typed at
-// it, and is discarded: the board has keys that destroy.
+// is meant to be. What you type as a sign-in, a login or your editor ends was
+// typed at it, and is discarded: the board has keys that destroy.
 func (h *Handover) Run() error {
 	if err := h.write(h.Before); err != nil {
 		return err
 	}
 	loud, ran := h.run()
 	err := h.write(h.back() + h.After)
-	if h.shown != nil {
+	if h.shown != nil || h.edits {
 		discardTyped(h.cmd.Stdin)
 	}
 	err = errors.Join(err, loud())
@@ -114,14 +126,19 @@ func (h *Handover) Run() error {
 		return err
 	case h.shown != nil:
 		return errors.Join(h.shown.failed(ran), err)
+	case h.edits:
+		return errors.Join(ran, err)
 	}
 	return errors.Join(&HandoverError{Said: h.said.last(), Err: ran}, err)
 }
 
-// run runs attn attach, or the sign-in or login in the terminal's foreground
-// where the board is in it, until it ends, leaving the terminal quiet until
-// loud.
+// run runs attn attach, or the sign-in, login or editor in the terminal's
+// foreground where the board is in it, until it ends, leaving the terminal
+// quiet until loud.
 func (h *Handover) run() (loud func() error, ran error) {
+	if h.edits {
+		return h.edit()
+	}
 	if h.shown != nil {
 		h.shown.out = h.out
 		h.cmd.Stdout, h.cmd.Stderr = h.shown.streams()

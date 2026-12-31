@@ -46,7 +46,7 @@ const hostedMark = "FAKE CLAUDE"
 // (with a fast spinner under spinEnv, each frame a synchronized update).
 // Like Claude it uses bracketed paste and submits on Enter outside a
 // paste, running attn's UserPromptSubmit hook except for ! and /
-// commands. Run from a file named by a version, it writes a session
+// commands, and what follows -- in its arguments as its first prompt. Run from a file named by a version, it writes a session
 // registry record with it. With sessionEndEnv it runs attn's SessionEnd
 // hook on hangup, terminate or /exit. lingerName and exitingName delay its
 // end after a hangup or /exit, as a slow Claude shutdown does. It ends on
@@ -94,6 +94,9 @@ func fakeSession(args []string) int {
 	}
 	if record != "" {
 		defer os.Remove(record)
+	}
+	if i := slices.Index(args, "--"); i >= 0 && i+1 < len(args) {
+		submit(session, cwd, []byte(args[i+1]))
 	}
 	ended := func(reason string) {
 		if os.Getenv(sessionEndEnv) == "" {

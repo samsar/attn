@@ -37,7 +37,7 @@ const selectAgents = `SELECT agents.id, agents.host, agents.created_at, agents.k
 	agents.title_source, agents.session_id, agents.intent, agents.waiting_on, agents.note, agents.until_at,
 	agents.intent_at, agents.intent_by, agents.seen_through, agents.attention_seq, agents.due, agents.exit,
 	agents.resume_failed, agents.begun, agents.card_seen, agents.seen_at, agents.harness,
-	COALESCE(card_title.value, ''), COALESCE(card_goal.value, ''), COALESCE(card_done.value, ''),
+	COALESCE(card_title.value, ''), CASE WHEN card_title.value <> '' THEN card_title.author ELSE '' END, COALESCE(card_goal.value, ''), COALESCE(card_done.value, ''),
 	COALESCE((SELECT MAX(version) FROM card_fields WHERE card_fields.agent_id = agents.id), 0)`
 
 const fromAgents = ` FROM agents
@@ -64,17 +64,18 @@ func scanAgent(s scanner, extra ...any) (store.Agent, error) {
 		created, intentAt                 int64
 		until, seenAt                     sql.NullInt64
 		titleSource, intent, on, by, exit string
+		titleBy                           string
 	)
 	dest := append([]any{
 		&a.ID, &a.Host, &created, &a.Kind, &a.Cwd, &a.Title, &titleSource, &a.SessionID,
 		&intent, &on, &a.Intent.Note, &until, &intentAt, &by, &a.SeenThrough, &a.AttentionSeq, &a.Due, &exit,
-		&a.ResumeFailed, &a.Begun, &a.CardSeen, &seenAt, &a.Harness, &a.Card.Title, &a.Card.Goal, &a.Card.DoneWhen, &a.Card.Version,
+		&a.ResumeFailed, &a.Begun, &a.CardSeen, &seenAt, &a.Harness, &a.Card.Title, &titleBy, &a.Card.Goal, &a.Card.DoneWhen, &a.Card.Version,
 	}, extra...)
 	if err := s.Scan(dest...); err != nil {
 		return store.Agent{}, err
 	}
 	a.CreatedAt, a.Intent.At = fromMS(created), fromMS(intentAt)
-	a.TitleSource = model.TitleSource(titleSource)
+	a.TitleSource, a.Card.TitleBy = model.TitleSource(titleSource), model.Author(titleBy)
 	a.Intent.Kind, a.Intent.WaitingOn, a.Intent.By, a.Exit = model.Intent(intent), model.WaitingOn(on), store.Source(by), model.Exit(exit)
 	if until.Valid {
 		a.Intent.Until = fromMS(until.Int64)
@@ -610,9 +611,8 @@ func (d *DB) write(ctx context.Context, fn func(txn) error) error {
 // configuration), and resuming an agent ended a month ago doesn't need
 // them. In keep, the chief of staff's home, each agent's newest hosted run
 // stays however old, since only its folder marks an agent as the chief's.
-// Card writes go once older than 30 days and not among the last 50, and
-// the chief's errands once begun over 30 days ago. It also drops
-// idempotency keys and operations that ended over a day ago, and the
+// Card writes go once older than 30 days and not among the last 50. It also
+// drops idempotency keys and operations that ended over a day ago, and the
 // daily tables' rows for days older than 400 (pruneStats).
 func (d *DB) Prune(ctx context.Context, now time.Time, keep string) error {
 	return d.write(ctx, func(t txn) error {
@@ -633,10 +633,10 @@ func (d *DB) Prune(ctx context.Context, now time.Time, keep string) error {
 			ms(now.Add(-eventRetention)), keep); err != nil {
 			return err
 		}
-		if _, err := t.exec("prune errands", `DELETE FROM errands WHERE started_at < ?`, ms(now.Add(-errandRetention))); err != nil {
+		if _, err := t.exec("prune proposals", `DELETE FROM proposals WHERE ended_at < ?`, ms(now.Add(-store.ProposalRetention))); err != nil {
 			return err
 		}
-		if _, err := t.exec("prune proposals", `DELETE FROM proposals WHERE ended_at < ?`, ms(now.Add(-store.ProposalRetention))); err != nil {
+		if _, err := t.exec("prune what attn told the chief", `DELETE FROM chief_wakes WHERE over_at < ?`, ms(now.Add(-store.WakeRetention))); err != nil {
 			return err
 		}
 		if _, err := t.exec("prune the arguments of runs", `UPDATE runs SET args = NULL WHERE args IS NOT NULL AND ended_at < ?`,
@@ -749,9 +749,9 @@ func (t txn) MergeAgent(from, into string) error {
 		`UPDATE action_requests SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE operations SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE hosted SET agent_id = ? WHERE agent_id = ?`,
-		`UPDATE errands SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE chief_desks SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE proposals SET agent_id = ? WHERE agent_id = ?`,
+		`UPDATE tasks SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE kept_transcripts SET agent_id = ? WHERE agent_id = ?`,
 	} {
 		if _, err := t.exec(what, move, into, from); err != nil {

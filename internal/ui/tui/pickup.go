@@ -41,7 +41,14 @@ func (m Model) pickUpBox(a model.Agent) string {
 		if a.SessionID == "" {
 			whole = "its folder"
 		}
-		out.note = k.help("Cut short to fit: attn agent show " + a.ID + " has " + whole + " whole.")
+		show := "attn agent show " + a.ID
+		if m.narrow() {
+			show = unbroken.Replace(show)
+		}
+		out.note = k.help("Cut short to fit: " + show + " has " + whole + " whole.")
+		for i, l := range out.note {
+			out.note[i] = asWritten.Replace(l)
+		}
 	}
 	out.noteRows = len(out.note)
 	return m.popup(out)

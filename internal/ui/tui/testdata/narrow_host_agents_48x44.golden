@@ -1,0 +1,44 @@
+ hosts › box        chief    ◆ 5  ● 3  ◌ 2  ‖ 2 
+ ╭─ agents (2) ───────────────────────────────╮ 
+ │  ◆ M5 weekly digest                    14m │ 
+ │▌ ● ingest pipeline perf                 4h │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ ingest pipeline perf                       │ 
+ │                                            │ 
+ │ now      busy                              │ 
+ │ state    ● running                         │ 
+ │ folder   curio                             │ 
+ │ harness  claude                            │ 
+ │ model    opus 5.5                          │ 
+ │ context  88%                               │ 
+ │ age      2d                                │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  transcript →   d  details →   esc  hosts ← 

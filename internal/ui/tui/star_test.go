@@ -99,7 +99,7 @@ func TestStarAsks(t *testing.T) {
 		t.Fatalf("asked before a fetch landed on it at rest: %q", statusRow(m))
 	}
 	m = fetched(t, m, api)
-	if row := statusRow(m); !strings.Contains(row, theAsk+"    *  star ↗") || strings.Contains(row, "details") || strings.Contains(row, "ctrl+z") {
+	if row := statusRow(m); !strings.Contains(row, theAsk+"    *  star ↗") || strings.Contains(row, "details") || strings.Contains(row, "show more") {
 		t.Errorf("the status bar while it asks: %q", row)
 	}
 	if api.starsAsked() != 1 || len(b.urls) != 0 {

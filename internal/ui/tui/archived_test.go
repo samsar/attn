@@ -902,9 +902,9 @@ func TestArchivedCardColumnsGiveWayInOrder(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			hasGoal := slices.ContainsFunc(tt.agents, func(a model.Agent) bool { return a.Goal != "" })
-			m, _ := archivedModelOf(t, tt.agents, 40, h)
+			m, _ := archivedModelOf(t, tt.agents, narrowWidth, h)
 			var goalWas, doneWas bool
-			for w := 40; w <= 240; w++ {
+			for w := narrowWidth; w <= 240; w++ {
 				m = send(t, m, tea.WindowSizeMsg{Width: w, Height: h})
 				for i, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 					if n := ansi.StringWidth(l); n > w {
@@ -1077,7 +1077,7 @@ func unexited() []model.Agent {
 // it has all of it, or none.
 func TestArchivedNeverCutsACommand(t *testing.T) {
 	whole := map[string]bool{}
-	for w := minWidth; w <= 200; w++ {
+	for w := narrowWidth; w <= 200; w++ {
 		m, _ := archivedModelOf(t, unexited(), w, 24)
 		for _, command := range []string{"kill -9 4242", "kill -9 91342 on box"} {
 			lines := strings.Split(ansi.Strip(m.View().Content), "\n")
@@ -1089,6 +1089,23 @@ func TestArchivedNeverCutsACommand(t *testing.T) {
 				whole[command] = true
 			case whole[command] || w >= 80:
 				t.Errorf("at %d columns %q isn't shown", w, command)
+			}
+		}
+	}
+}
+
+// On a narrow screen the panel has it on a line of its own where it doesn't fit after
+// the words, or, a line tall, all of it or none.
+func TestSlimArchivedNeverCutsACommand(t *testing.T) {
+	for w := minWidth; w < narrowWidth; w++ {
+		for _, h := range []int{12, 18, 24, phoneH} {
+			m, _ := archivedModelOf(t, unexited(), w, h)
+			for _, command := range []string{"kill -9 4242", "kill -9 91342"} {
+				got := stripped(m)
+				if strings.Contains(got, "kill") != strings.Contains(got, command) || h >= 24 && !strings.Contains(got, command) {
+					t.Errorf("%dx%d: %q isn't whole:\n%s", w, h, command, got)
+				}
+				m = press(t, m, "j")
 			}
 		}
 	}

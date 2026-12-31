@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -44,19 +43,12 @@ it restarts the desk at its next safe point, resuming the same
 conversation in the same tmux session, the chief's view saying so. attn
 writes its prompt, prompt.md, in its home at each start; yours,
 prompt.local.md beside it, comes after it, and attn never writes it; then
-the view of its memory, the notes it keeps across conversations (attn
-chief forget forgets them). With memory's errands on (chief: {errands:
-[memory]}), attn changes the desk's shift by itself once you have been
-away 6 hours (chief: rotate:), handing the conversation into memory and
-beginning a new desk on it. The first time, Claude asks whether to trust the
-desk's folder: answer in the desk. It needs Claude Code 2.1.304 or
-later, and config.yaml's chief: off stops it starting (one running runs
-on until you end it, /exit in the desk). attn attach chief opens the one
-running.
-
-The desk runs on Claude alone yet. With chief: {harness: codex} the
-chief's errands run on Codex, and the desk doesn't start until you take
-that out.`,
+the newest notes of its memory, which it keeps across conversations (attn
+chief forget forgets them). The first time, Claude asks whether to trust
+the desk's folder: answer in the desk. It runs on Claude alone yet, and
+needs Claude Code 2.1.304 or later. config.yaml's chief: off stops it
+starting (one running runs on until you end it, /exit in the desk). attn
+attach chief opens the one running.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return openChief(cmd.Context(), d, fresh)
@@ -73,11 +65,11 @@ func newForgetCmd(d deps) *cobra.Command {
 		Use:   "forget you|<folder>|--all",
 		Short: "Forget the chief's notes: yours, a project's, or all of them",
 		Long: `Forget the chief of staff's notes whole: yours (you), a project's (its
-folder), or every note (--all). Their words leave attn.db, its index and
-every summary over them, and the scope's log begins again; the desk's
-prompt is written again without them, and the desk reloads at its next
-safe point. One note at a time is the Memory view's x, or the chief's
-own memory_forget, which Claude asks you about each time.
+folder), or every note (--all). Their words leave attn.db and its index,
+and the scope's log begins again; the desk's prompt is written again
+without them, and the desk reloads at its next safe point. One note at
+a time is the Memory view's x, or the chief's own memory_forget, which
+Claude asks you about each time.
 
 A forget doesn't reach attn's backups of attn.db until they roll off (7
 daily copies, 3 before a change), nor Claude's own transcripts of the
@@ -174,45 +166,11 @@ func openChief(ctx context.Context, d deps, fresh bool) error {
 		fmt.Fprintln(d.stdout, "attn: the chief's desk ends once its turn does; a new one begins then, which attn chief opens")
 		return nil
 	}
-	if since, ok := ch.ShiftHandingOff(); ok {
-		fmt.Fprintln(d.stdout, "attn: changing the chief's shift…")
-		if ch, err = awaitShift(ctx, d, c, since); err != nil {
-			return err
-		}
-	}
 	ref, err := deskRef(ch)
 	if err != nil {
 		return err
 	}
 	return attach(ctx, d, ref, "")
-}
-
-// shiftWait is how long a client asking for the desk waits for a shift
-// change's handoff to begin the new one: the handoff's own time.
-const shiftWait = 120 * time.Second
-
-// shiftPoll is how often a client waiting on a shift change asks again.
-const shiftPoll = time.Second
-
-// awaitShift waits, up to shiftWait from since, for the shift change under
-// way to begin the new desk, and answers the desk then: the new one, or
-// the old one where the handoff ran past it, the shift change going at its
-// next safe point.
-func awaitShift(ctx context.Context, d deps, c *client.Client, since time.Time) (model.Chief, error) {
-	for {
-		ch, err := c.Chief(ctx)
-		if err != nil {
-			return model.Chief{}, err
-		}
-		if _, still := ch.ShiftHandingOff(); !still || d.now().Sub(since) >= shiftWait {
-			return ch, nil
-		}
-		select {
-		case <-ctx.Done():
-			return model.Chief{}, ctx.Err()
-		case <-time.After(shiftPoll):
-		}
-	}
 }
 
 // deskRef is the ref attn attach opens the desk by: its agent's id once the

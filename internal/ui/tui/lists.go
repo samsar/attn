@@ -36,16 +36,16 @@ const (
 	minEventWhat = 12
 )
 
-// listView is a table's selection (a tab's or the chief's errands): the
-// selected row and the first shown.
+// listView is a tab's table's selection: the selected row and the first
+// shown.
 type listView struct {
 	row, start int
 }
 
-// move moves the selection as binding name does, in a table of n rows and
-// h tall, scrolling with it.
-func (l *listView) move(name string, n, h int) {
-	l.row, l.start = moved(name, l.row, l.start, n, h-listHeaderRows)
+// move moves the selection as binding name does, in a table of n rows with
+// room for so many, scrolling with it.
+func (l *listView) move(name string, n, room int) {
+	l.row, l.start = moved(name, l.row, l.start, n, room)
 }
 
 // moved is the selection and first shown row over n rows after binding
@@ -71,8 +71,8 @@ func moved(name string, row, start, n, h int) (int, int) {
 // movedRow is row moved by binding name over n rows, page being a page's
 // size: a row, a page or to either end, clamped, so a page on zero or one
 // rows stays on the first; any other binding leaves row. The Overview's
-// first shown line moves this way, pages included; a list's selection pages
-// by moved.
+// first shown line and the chief view's selection move this way, pages
+// included; a list's selection pages by moved.
 func movedRow(name string, row, n, page int) int {
 	switch name {
 	case keys.MoveDown:
@@ -91,10 +91,10 @@ func movedRow(name string, row, n, page int) int {
 	return max(min(row, n-1), 0)
 }
 
-// track scrolls the selection into view in a table of n rows, h tall.
-func (l *listView) track(n, h int) {
+// track scrolls the selection into view in a table of n rows with room for so many.
+func (l *listView) track(n, room int) {
 	l.row = max(min(l.row, n-1), 0)
-	l.start, _ = rowStack.window(n, h-listHeaderRows, l.row, l.start)
+	l.start, _ = rowStack.window(n, room, l.row, l.start)
 }
 
 type conversationsView struct {
@@ -107,7 +107,7 @@ type conversationsView struct {
 	selID string
 }
 
-func (c *conversationsView) move(name string, h int) { c.listView.move(name, len(c.list), h) }
+func (c *conversationsView) move(name string, room int) { c.listView.move(name, len(c.list), room) }
 
 // eventsView is the Events tab: events newest first, as far back as read;
 // more means older ones remain.
@@ -124,7 +124,7 @@ type eventsView struct {
 	selSeq int64
 }
 
-func (e *eventsView) move(name string, h int) { e.listView.move(name, len(e.list), h) }
+func (e *eventsView) move(name string, room int) { e.listView.move(name, len(e.list), room) }
 
 type (
 	conversationsMsg struct {
@@ -179,7 +179,7 @@ func (m *Model) onConversations(msg conversationsMsg) {
 func (m *Model) trackConversations() {
 	c := &m.open.conversations
 	_, h := m.tabContentSize()
-	c.track(len(c.list), h)
+	c.track(len(c.list), m.conversationsTable().room(h))
 	c.selID = ""
 	if c.row < len(c.list) {
 		c.selID = c.list[c.row].SessionID
@@ -272,7 +272,7 @@ func (m *Model) onEvents(msg eventsMsg) {
 func (m *Model) trackEvents() {
 	e := &m.open.events
 	_, h := m.tabContentSize()
-	e.track(len(e.list), h)
+	e.track(len(e.list), m.eventsTable().room(h))
 	e.selSeq = 0
 	if e.row < len(e.list) {
 		e.selSeq = e.list[e.row].Seq
@@ -301,15 +301,15 @@ func (m Model) conversationsBody(w, h int) []string {
 func (m Model) conversationsTable() table[model.Conversation] {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	return table[model.Conversation]{bare: true, rows: m.open.conversations.list, pal: m.pal, cols: []column[model.Conversation]{
-		{header: "#", width: fitUpTo(0), right: true, name: true, cell: func(cv model.Conversation) string { return text.Render(strconv.Itoa(cv.Number)) }},
-		{header: "HOW IT ENDED", width: flexFrom(minHowEnded), cell: func(cv model.Conversation) string {
+	return table[model.Conversation]{bare: true, slim: m.narrow(), rows: m.open.conversations.list, pal: m.pal, cols: []column[model.Conversation]{
+		{header: "#", width: fitUpTo(0), right: true, name: true, slim: slimLead, cell: func(cv model.Conversation) string { return text.Render(strconv.Itoa(cv.Number)) }},
+		{header: "HOW IT ENDED", width: flexFrom(minHowEnded), slim: slimText, most: 1, cell: func(cv model.Conversation) string {
 			if cv.End == model.EndCurrent {
 				return lipgloss.NewStyle().Foreground(m.pal.running).Render(cv.End.Words())
 			}
 			return subtle.Render(cv.End.Words())
 		}},
-		{header: "STARTED", width: fitUpTo(0), cell: func(cv model.Conversation) string { return subtle.Render(when(cv.StartedAt, m.now)) }},
+		{header: "STARTED", width: fitUpTo(0), slim: slimEnd, cell: func(cv model.Conversation) string { return subtle.Render(when(cv.StartedAt, m.now)) }},
 		{header: "ENDED", width: fitUpTo(0), drop: 2, cell: func(cv model.Conversation) string {
 			if cv.EndedAt.IsZero() {
 				return subtle.Render("–")
@@ -335,25 +335,25 @@ func (m Model) eventsBody(w, h int) []string {
 func (m Model) eventsTable() table[model.AgentEvent] {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	return table[model.AgentEvent]{bare: true, rows: m.open.events.list, pal: m.pal, cols: []column[model.AgentEvent]{
-		{header: "WHEN", width: fitUpTo(0), cell: func(ev model.AgentEvent) string { return subtle.Render(when(ev.At, m.now)) }},
+	return table[model.AgentEvent]{bare: true, slim: m.narrow(), rows: m.open.events.list, pal: m.pal, cols: []column[model.AgentEvent]{
+		{header: "WHEN", width: fitUpTo(0), slim: slimEnd, cell: func(ev model.AgentEvent) string { return subtle.Render(when(ev.At, m.now)) }},
 		{header: "SOURCE", width: fitUpTo(0), cell: func(ev model.AgentEvent) string { return m.sourceChip(ev.Source) }},
 		{header: "TYPE", width: fitUpTo(maxEventType), drop: 1, cell: func(ev model.AgentEvent) string { return subtle.Render(ev.Type) }},
-		{header: "WHAT", width: flexFrom(minEventWhat), cell: func(ev model.AgentEvent) string { return text.Render(ev.Summary) }},
+		{header: "WHAT", width: flexFrom(minEventWhat), slim: slimText, most: 3, cell: func(ev model.AgentEvent) string { return text.Render(ev.Summary) }},
 	}}
 }
 
 // listState is what a tab's table shows before it has rows: loading, why it
 // can't, or none; ok when it has rows.
 func (m Model) listState(have bool, err string, n int, what, none string) ([]string, bool) {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
+	w, _ := m.bodySize()
 	switch {
 	case !have && err != "":
-		return []string{faint.Render("can't show its " + what + ": " + err)}, false
+		return m.tabSays("can't show its "+what+": "+err, w), false
 	case !have:
-		return []string{faint.Render("loading its " + what + "…")}, false
+		return m.tabSays("loading its "+what+"…", w), false
 	case n == 0:
-		return []string{faint.Render(none)}, false
+		return m.tabSays(none, w), false
 	}
 	return nil, true
 }

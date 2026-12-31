@@ -1,6 +1,6 @@
  ┌┐┼┼┌┐
  └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34%
- ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ───────────────────
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search  7 library ────────
                                            ~  chief    a  archived →    ?  keys
 
   ◆ NEEDS YOU   5     ● RUNNING     3     ◌ WAITING     2     ‖ PARKED      2 
@@ -21,4 +21,4 @@
                      ▕   busy         ▏▌   brings it here                      
                       ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ▌                                       
  ──────────────────────────────────────────────────────────────────────────────
-  ⏎  bring it here   b  open beside ↗   d  details →          ctrl+z  show less
+  ⏎  bring it here   b  open beside ↗   d  details →   p  park     z  show less

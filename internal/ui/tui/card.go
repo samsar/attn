@@ -29,6 +29,9 @@ const (
 	// lineCards: one line per agent behind a bar in its state's color, when
 	// the window is too short for a card and its ▲ and ▼ rows.
 	lineCards
+	// barCards: two lines per agent, with no outline, on a narrow board too short
+	// for cards (narrow.go).
+	barCards
 )
 
 const (
@@ -42,7 +45,7 @@ const (
 
 func (d density) lines() int {
 	switch d {
-	case zenCards:
+	case zenCards, barCards:
 		return zenCardLines
 	case lineCards:
 		return 1
@@ -52,8 +55,12 @@ func (d density) lines() int {
 }
 
 func (d density) stack() stack {
-	if d == lineCards {
+	switch d {
+	case lineCards:
 		return rowStack
+	case barCards:
+		return stack{size: d.lines()}
+	case framedCards, zenCards:
 	}
 	return stack{size: d.lines() + 2}
 }
@@ -149,8 +156,11 @@ func (m Model) cardBodyWith(a model.Agent, w, lines int, selected, manyH bool) [
 	case 1:
 		return []string{m.lineBody(a, glyph, title, since, w)}
 	case zenCardLines:
+		if m.narrow() {
+			return m.narrowCardBody(a, glyph, title, since, w)
+		}
 		return []string{
-			fit(glyph+title.Render(a.Title), w-len(cardMargin)) + cardMargin,
+			fit(glyph+m.titleText(a, title, w-len(cardMargin)-cardIndent), w-len(cardMargin)) + cardMargin,
 			fit(spaces(cardIndent)+m.detailText(a), w-len(cardMargin)) + cardMargin,
 		}
 	}
@@ -159,10 +169,24 @@ func (m Model) cardBodyWith(a model.Agent, w, lines int, selected, manyH bool) [
 		tail = cardMargin // time in state goes before the glyph: a card always says its state
 	}
 	return []string{
-		spread(glyph+title.Render(a.Title), tail, w),
+		spread(glyph+m.titleText(a, title, w-lipgloss.Width(tail)-1-cardIndent), tail, w),
 		m.folderLineWith(a, w, manyH),
 		m.stateLine(a, w),
 	}
+}
+
+// chiefsMark follows the title of an agent the chief of staff started.
+const chiefsMark = "◇"
+
+// titleText is a's title in style, and after it, for one the chief started, its
+// mark, the title cut for it to show in w cells. Any other's is whole: what draws
+// it cuts it.
+func (m Model) titleText(a model.Agent, style lipgloss.Style, w int) string {
+	if a.Task == "" {
+		return style.Render(a.Title)
+	}
+	mark := " " + m.pal.styles().accent.Render(chiefsMark)
+	return style.Render(cut(a.Title, w-lipgloss.Width(mark))) + mark
 }
 
 func (m Model) folderLine(a model.Agent, w int) string {
@@ -251,13 +275,15 @@ func (m Model) lineBody(a model.Agent, glyph string, title lipgloss.Style, since
 	if len(forms) > 0 {
 		room -= 1 + forms[len(forms)-1].slot()
 	}
-	text := a.Title
 	place := m.place(a, placeFormAt(room-minTitle))
 	if place != "" {
-		text = cut(text, room-lipgloss.Width(place))
+		room -= lipgloss.Width(place)
+		a.Title = cut(a.Title, room)
 		place = placeGap + place
+	} else {
+		room += len(placeGap)
 	}
-	return m.withContext(a.Context, glyph+title.Render(text)+place, tail, forms, w)
+	return m.withContext(a.Context, glyph+m.titleText(a, title, room)+place, tail, forms, w)
 }
 
 // sinceTail is time in state at a card line's right, two cells after the

@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  /  search   esc  hosts ←   N  new agent on fresh   j/k  ↓/↑                              ?  keys    ctrl+z  show less 
+  /  search   esc  hosts ←   N  new agent on fresh   j/k  ↓/↑                                   ?  keys    z  show less 

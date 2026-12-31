@@ -97,7 +97,7 @@ func (f *fixture) diagnosis(t *testing.T) model.Diagnosis {
 }
 
 const twoFindings = `{"findings":[{"verdict":"pass","topic":"hooks","text":"installed in /Users/test/.claude/settings.json (11 events)"},` +
-	`{"verdict":"warn","topic":"errands","text":"off: \u001b[31mchief: errands:\u001b[0m turns them on"}]}` + "\n"
+	`{"verdict":"warn","topic":"config","text":"\u001b[31mchief: rotate:\u001b[0m does nothing: it can go"}]}` + "\n"
 
 // The daemon runs its own attn as attn doctor --json, in its environment
 // and home, within 12 s, and answers its findings, each cleaned, with when
@@ -107,7 +107,7 @@ func TestDoctor(t *testing.T) {
 	fake := &fakeDoctor{out: twoFindings}
 	f, _, log := doctorFixture(t, fake)
 	d := f.diagnosis(t)
-	if len(d.Findings) != 2 || d.Findings[0].Topic != "hooks" || d.Findings[1].Text != "off: [31mchief: errands:[0m turns them on" || !d.RanAt.Equal(testNow) {
+	if len(d.Findings) != 2 || d.Findings[0].Topic != "hooks" || d.Findings[1].Text != "[31mchief: rotate:[0m does nothing: it can go" || !d.RanAt.Equal(testNow) {
 		t.Errorf("the diagnosis %+v", d)
 	}
 	c := fake.ran[0]
@@ -119,7 +119,7 @@ func TestDoctor(t *testing.T) {
 	if !strings.Contains(logs, `"route":"/v1/doctor"`) || !strings.Contains(logs, `"msg":"attn doctor ran"`) || !strings.Contains(logs, `"pass":1,"warn":1,"fail":0`) {
 		t.Errorf("the log:\n%s", logs)
 	}
-	for _, never := range []string{"settings.json", "errands:"} {
+	for _, never := range []string{"settings.json", "rotate:"} {
 		if strings.Contains(logs, never) {
 			t.Errorf("the log names a finding's %q:\n%s", never, logs)
 		}

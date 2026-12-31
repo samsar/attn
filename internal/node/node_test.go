@@ -1,6 +1,7 @@
 package node
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -32,5 +33,22 @@ func TestHealthHarness(t *testing.T) {
 	}
 	if got := h.Harness("none"); got != (HarnessHealth{}) {
 		t.Errorf("Harness(none) = %+v, want zero", got)
+	}
+}
+
+// A host's node on an earlier attn hears of a run what it always did: what a
+// later one added is sent only where it says something.
+func TestRunSpecOnTheWire(t *testing.T) {
+	b, err := json.Marshal(RunSpec{ID: "r-1", Harness: "claude", Dir: "/p"})
+	if want := `{"ID":"r-1","Harness":"claude","Dir":"/p","Args":null,"Env":null,"Resume":"","Begin":""}`; err != nil || string(b) != want {
+		t.Errorf("%s, %v; want %s", b, err, want)
+	}
+	b, err = json.Marshal(RunSpec{ID: "r-1", Prompt: "fix the parser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got RunSpec
+	if err := json.Unmarshal(b, &got); err != nil || got.Prompt != "fix the parser" {
+		t.Errorf("read back %+v, %v", got, err)
 	}
 }

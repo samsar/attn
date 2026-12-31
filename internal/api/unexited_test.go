@@ -22,10 +22,10 @@ const pastExitWait = 71 * time.Second
 func (f *fixture) outlive(t *testing.T) {
 	t.Helper()
 	for d := time.Duration(0); d < pastExitWait; d += 15 * time.Second {
-		f.srv.opts.Now = func() time.Time { return testNow.Add(d) }
+		f.at(d)
 		f.srv.recover(t.Context())
 	}
-	f.srv.opts.Now = func() time.Time { return testNow.Add(pastExitWait) }
+	f.at(pastExitWait)
 	f.srv.recover(t.Context())
 }
 
@@ -37,19 +37,20 @@ func TestASleepIsNoTimeToExit(t *testing.T) {
 	now := newFixture(t, func(o *Options) { o.Now = nil }).srv.opts.Now()
 	const key = "pid:77:5000000"
 	f, _ := hostingFixture(t, sqlitetest.Open(t), key)
-	f.srv.opts.Now = func() time.Time { return now }
+	f.clock.set(now)
 	if rec := f.post(t, key, model.ActionDone, "k-done", ""); rec.Code != http.StatusOK {
 		t.Fatalf("done: %d %s", rec.Code, rec.Body)
 	}
 	f.srv.recover(t.Context())
 	for range 4 {
 		now = awaketest.Slept(now.Add(15*time.Second), 25*time.Second)
+		f.clock.set(now)
 		f.srv.recover(t.Context())
 	}
 	if late := f.srv.opts.State.Unexited(); len(late) != 0 {
 		t.Errorf("60 s awake, 100 s asleep: %+v late, want none", late)
 	}
-	now = now.Add(10 * time.Second)
+	f.clock.set(now.Add(10 * time.Second))
 	f.srv.recover(t.Context())
 	if late := f.srv.opts.State.Unexited(); len(late) != 1 {
 		t.Errorf("70 s awake: %+v late, want it", late)

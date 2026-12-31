@@ -3,7 +3,6 @@ package chief
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -53,26 +52,15 @@ func (f *fakeHarness) Desk(spec harness.DeskSpec) (harness.DeskRecipe, error) {
 }
 
 // noDesk is a harness that can't host a desk.
-type noDesk struct{}
+type noDesk struct{ name string }
 
-func (noDesk) ID() string   { return "claude" }
-func (noDesk) Name() string { return "Pi" }
+func (noDesk) ID() string     { return "claude" }
+func (h noDesk) Name() string { return h.name }
 func (noDesk) Observe(context.Context) (harness.Observation, error) {
 	return harness.Observation{}, nil
 }
 func (noDesk) Launch(node.RunSpec) (harness.Command, error) { return harness.Command{}, nil }
 func (noDesk) Matches([]string) bool                        { return false }
-
-// onlyErrands is a harness that runs errands and can't host a desk.
-type onlyErrands struct{ noDesk }
-
-func (onlyErrands) ID() string                            { return "codex" }
-func (onlyErrands) Name() string                          { return "Codex" }
-func (onlyErrands) CanRunErrands() error                  { return nil }
-func (onlyErrands) ErrandModel(harness.ErrandSize) string { return "" }
-func (onlyErrands) Errand(context.Context, harness.ErrandSpec) (harness.ErrandResult, error) {
-	return harness.ErrandResult{}, nil
-}
 
 // testDesk returns a desk on h in a test home, with its setting set.
 func testDesk(t *testing.T, h harness.Harness, set model.ChiefSetting) (*Desk, home.Home) {
@@ -228,7 +216,7 @@ func TestPrepareRefuses(t *testing.T) {
 		{name: "chief: off", h: &fakeHarness{}, set: model.ChiefSetting{Off: true}, why: "config.yaml says chief: off"},
 		{name: "another harness", h: &fakeHarness{}, set: model.ChiefSetting{Harness: "opencode"}, why: "attn doesn't run OpenCode"},
 		{name: "a harness of no adapter", h: &fakeHarness{}, set: model.ChiefSetting{Harness: "pi"}, why: `attn has no harness "pi"`},
-		{name: "a harness without a desk", h: noDesk{}, why: "Pi can't host the chief"},
+		{name: "a harness without a desk", h: noDesk{name: "Pi"}, why: "Pi can't host the chief"},
 		{name: "a harness too old", h: &fakeHarness{refuse: &harness.NoDesk{Reason: "the chief needs Claude Code 2.1.304 or later"}},
 			why: "the chief needs Claude Code 2.1.304 or later"},
 		{name: "attn's path unknown", h: &fakeHarness{}, attn: "attn", why: "attn can't tell its own path"},
@@ -282,76 +270,39 @@ func TestTheDesksHarness(t *testing.T) {
 	}
 }
 
-// Codex runs the errands and not the desk, which says so; off in config.yaml it
-// runs neither, and each says what to do.
+// Codex hosts no desk yet, however config.yaml comes to name it; off there, it
+// says that instead.
 func TestTheChiefOnCodex(t *testing.T) {
 	const (
-		noDesk = "the chief's desk can't run on Codex yet, only its errands: chief: harness: in config.yaml says where both run, so for the desk set it to claude, the one harness that hosts the chief yet"
+		noHost = "Codex can't host the chief: attn can't keep its rules there (no commands, no network, nothing of yours); chief: harness: in config.yaml says where it runs: set it to claude, the one harness that hosts the chief yet"
 		offAs  = "attn doesn't run Codex (chief: harness: in config.yaml), so it starts no chief there: take chief: harness: out, or set it to claude, the one harness that hosts the chief yet"
-		off    = "attn doesn't run Codex, the harness the chief runs on, so it runs no errands: harnesses: codex: enabled: true in config.yaml turns it on, at the next attn daemon restart"
 	)
 	for _, tt := range []struct {
-		name          string
-		set, def      string
-		on            bool
-		desk, errands string
+		name     string
+		set, def string
+		on       bool
+		want     string
 	}{
-		{"by chief: harness:", "codex", "claude", true, noDesk, ""},
-		{"by harnesses: default:", "", "codex", true, noDesk, ""},
-		{"off", "codex", "claude", false, offAs, off},
+		{"by chief: harness:", "codex", "claude", true, noHost},
+		{"by harnesses: default:", "", "codex", true, noHost},
+		{"off", "codex", "claude", false, offAs},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := New(Options{
-				Home: homeIn(t), Attn: "/opt/attn/bin/attn", DefaultHarness: tt.def,
-				Setting: func() model.ChiefSetting {
-					return model.ChiefSetting{Harness: tt.set, Errands: model.ErrandKinds{Cards: true}}
-				},
+				Home: home.Home{Path: t.TempDir()}, Attn: "/opt/attn/bin/attn", DefaultHarness: tt.def,
+				Setting: func() model.ChiefSetting { return model.ChiefSetting{Harness: tt.set} },
 				Harness: func(id string) (harness.Harness, bool) {
 					switch {
 					case id == "claude":
 						return &fakeHarness{}, true
 					case id == "codex" && tt.on:
-						return onlyErrands{}, true
+						return noDesk{name: "Codex"}, true
 					}
 					return nil, false
 				},
 			})
-			if got := d.CantStart(); got != tt.desk {
-				t.Errorf("the desk: %q, want %q", got, tt.desk)
-			}
-			run, err := d.errandsOf()
-			if tt.errands != "" && (err == nil || err.Error() != tt.errands) || tt.errands == "" && run != (onlyErrands{}) {
-				t.Errorf("the errands: %v, %v; want %q", run, err, tt.errands)
-			}
-		})
-	}
-}
-
-// On a harness that has no errands, turned on or off, attn doesn't say that
-// turning it on would bring them, but which harnesses have some.
-func TestNoErrandsOnTheHarness(t *testing.T) {
-	const words = "attn runs no errands of the chief's on %s: chief: harness: in config.yaml says where they run, so for errands set it to %s"
-	for _, tt := range []struct {
-		name, id string
-		runs     map[string]harness.Harness
-		want     string
-	}{
-		{"off", "opencode", map[string]harness.Harness{"claude": newErrandHarness()}, fmt.Sprintf(words, "OpenCode", "claude")},
-		{"another, off", "antigravity", map[string]harness.Harness{"claude": newErrandHarness(), "codex": onlyErrands{}}, fmt.Sprintf(words, "Antigravity", "claude or codex")},
-		{"on", "opencode", map[string]harness.Harness{"claude": newErrandHarness(), "opencode": noDesk{}}, fmt.Sprintf(words, noDesk{}.Name(), "claude")},
-		{"and nothing else", "opencode", map[string]harness.Harness{"opencode": noDesk{}}, fmt.Sprintf(words, noDesk{}.Name(), "a harness that runs them, which none attn runs does")},
-		{"unknown", "nobodys", nil, `attn doesn't run "nobodys" here, the harness the chief runs on, so it runs no errands`},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			d := New(Options{
-				Setting: func() model.ChiefSetting { return model.ChiefSetting{Harness: tt.id, Errands: model.AllErrands} },
-				Harness: func(id string) (harness.Harness, bool) {
-					h, ok := tt.runs[id]
-					return h, ok
-				},
-			})
-			if run, err := d.errandsOf(); run != nil || err == nil || err.Error() != tt.want {
-				t.Errorf("%v, %v; want %q", run, err, tt.want)
+			if got := d.CantStart(); got != tt.want {
+				t.Errorf("%q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -377,7 +328,7 @@ func TestCantStartWritesNothing(t *testing.T) {
 // and the error says so. A folder holding no prompt is left as it is.
 func TestWriteMemoryWhereTheHarnessCantHost(t *testing.T) {
 	claude := &fakeHarness{}
-	hosts := map[string]harness.Harness{"claude": claude, "pi": noDesk{}}
+	hosts := map[string]harness.Harness{"claude": claude, "pi": noDesk{name: "Pi"}}
 	set := model.ChiefSetting{}
 	hm := home.Home{Path: t.TempDir()}
 	d := New(Options{
@@ -402,11 +353,11 @@ func TestWriteMemoryWhereTheHarnessCantHost(t *testing.T) {
 	if got := readFile(t, file); !strings.Contains(got, "zebracorn") {
 		t.Fatalf("the desk's prompt before:\n%s", got)
 	}
-	errands := filepath.Join(hm.Path, "chief-config", "pi")
-	if err := os.MkdirAll(errands, 0o700); err != nil {
+	other := filepath.Join(hm.Path, "chief-config", "pi")
+	if err := os.MkdirAll(other, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(errands, "card-errand.md"), []byte("an errand's prompt\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(other, "settings.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -420,10 +371,10 @@ func TestWriteMemoryWhereTheHarnessCantHost(t *testing.T) {
 	if got := readFile(t, file); got != withMemory(system, after) {
 		t.Errorf("the prompt after a forget with pi named:\n%s", got)
 	}
-	if got := readFile(t, filepath.Join(errands, "card-errand.md")); got != "an errand's prompt\n" {
-		t.Errorf("pi's errand prompt: %q", got)
+	if got := readFile(t, filepath.Join(other, "settings.json")); got != "{}\n" {
+		t.Errorf("pi's settings: %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(errands, "system-prompt.md")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(other, "system-prompt.md")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a desk's prompt written where none was: %v", err)
 	}
 

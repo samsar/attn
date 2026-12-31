@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/samsar/attn/internal/model"
@@ -161,7 +160,7 @@ func TestReadText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeTranscript{session: "s1", records: numbered(tt.records...), size: tt.size}
-			out, err := Read(t.Context(), f.page, Cursor{}, tt.budget, time.Time{})
+			out, err := Read(t.Context(), f.page, Cursor{}, tt.budget)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -206,7 +205,7 @@ func TestReadTextBackToTheStart(t *testing.T) {
 				var got []string
 				var from Cursor
 				for range 100 {
-					out, err := Read(t.Context(), f.page, from, budget, time.Time{})
+					out, err := Read(t.Context(), f.page, from, budget)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -240,7 +239,7 @@ func TestReadTextBackToTheStart(t *testing.T) {
 // grew since.
 func TestReadTextAsItGrows(t *testing.T) {
 	f := &fakeTranscript{session: "s1", records: numbered(prompt("one"), reply("two"), prompt("three"), reply("four")), size: 3}
-	first, err := Read(t.Context(), f.page, Cursor{}, 9, time.Time{})
+	first, err := Read(t.Context(), f.page, Cursor{}, 9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +251,7 @@ func TestReadTextAsItGrows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := Read(t.Context(), f.page, from, 9, time.Time{})
+	next, err := Read(t.Context(), f.page, from, 9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +273,7 @@ func TestReadTextRefuses(t *testing.T) {
 		{"a cursor's transcript replaced between the pages of one answer", Cursor{Session: "s1", Page: "c2"}, 2, ErrReplaced},
 	} {
 		f := &fakeTranscript{session: "s1", records: numbered(prompt("one"), reply("two"), prompt("three")), size: 1, replacedFrom: tt.replaced}
-		if _, err := Read(t.Context(), f.page, tt.from, 100, time.Time{}); !errors.Is(err, tt.want) {
+		if _, err := Read(t.Context(), f.page, tt.from, 100); !errors.Is(err, tt.want) {
 			t.Errorf("%s: %v, want %v", tt.name, err, tt.want)
 		}
 	}
@@ -287,7 +286,7 @@ func TestReadTextRefuses(t *testing.T) {
 
 func TestReadTextMissing(t *testing.T) {
 	f := &fakeTranscript{session: "s1", missing: true}
-	out, err := Read(t.Context(), f.page, Cursor{}, 100, time.Time{})
+	out, err := Read(t.Context(), f.page, Cursor{}, 100)
 	if err != nil || !out.Missing || out.Records == nil || len(out.Records) != 0 {
 		t.Errorf("%+v, %v; want missing, no records", out, err)
 	}
@@ -298,7 +297,7 @@ func TestReadTextMissing(t *testing.T) {
 func TestReadTextOutOfTime(t *testing.T) {
 	records := numbered(prompt("one"), reply("two"), prompt("three"), reply("four"), prompt("five"))
 	f := &fakeTranscript{session: "s1", records: records, size: 2, slowFrom: 2}
-	out, err := Read(t.Context(), f.page, Cursor{}, 1000, time.Time{})
+	out, err := Read(t.Context(), f.page, Cursor{}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +309,7 @@ func TestReadTextOutOfTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.slowFrom = 0
-	rest, err := Read(t.Context(), f.page, from, 1000, time.Time{})
+	rest, err := Read(t.Context(), f.page, from, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +317,7 @@ func TestReadTextOutOfTime(t *testing.T) {
 		t.Errorf("read on: %q, before %q; want the rest, to the start", got, rest.Before)
 	}
 	f.slowFrom = 1
-	if _, err := Read(t.Context(), f.page, Cursor{}, 1000, time.Time{}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := Read(t.Context(), f.page, Cursor{}, 1000); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("the first read out of time: %v, want its error", err)
 	}
 }
@@ -331,7 +330,7 @@ func TestReadTextPagesAreBounded(t *testing.T) {
 		records = append(records, notice(model.NoticeInfo, "nothing for the model"))
 	}
 	f := &fakeTranscript{session: "s1", records: numbered(append([]model.Record{prompt("the first")}, records...)...), size: 1}
-	out, err := Read(t.Context(), f.page, Cursor{}, 100, time.Time{})
+	out, err := Read(t.Context(), f.page, Cursor{}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,31 +347,13 @@ func TestFailedMark(t *testing.T) {
 	long := toolCall("Bash", strings.Repeat("y", 150))
 	long.Tool.Result.Error = true
 	f := &fakeTranscript{session: "s1", records: numbered(failed, long, toolCall("Read", "sync.go")), size: 10}
-	out, err := Read(t.Context(), f.page, Cursor{}, 1000, time.Time{})
+	out, err := Read(t.Context(), f.page, Cursor{}, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"tool Bash: go test ./sync/... · failed", "tool Bash: " + strings.Repeat("y", 100-len("Bash: ")-1) + "… · failed", "tool Read: sync.go"}
 	if got := texts(out); !slices.Equal(got, want) {
 		t.Errorf("records %q, want %q", got, want)
-	}
-}
-
-// A read since a time stops at the first record written before it, with
-// nothing to read on; records without a time don't stop it.
-func TestReadSince(t *testing.T) {
-	at := func(r model.Record, minute int) model.Record {
-		r.At = time.Date(2026, 10, 20, 12, minute, 0, 0, time.UTC)
-		return r
-	}
-	records := numbered(at(prompt("old"), 1), at(reply("older words"), 2), at(prompt("new"), 5), reply("undated"), at(reply("newest"), 6))
-	f := &fakeTranscript{session: "s1", records: records, size: 2}
-	out, err := Read(t.Context(), f.page, Cursor{}, 1000, time.Date(2026, 10, 20, 12, 4, 0, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := texts(out); !slices.Equal(got, []string{"prompt new", "reply undated", "reply newest"}) || out.Before != "" {
-		t.Errorf("records %q, before %q", got, out.Before)
 	}
 }
 

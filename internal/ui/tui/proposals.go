@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,10 +62,9 @@ func fetchProposals(ctx context.Context, api API) *proposalsMsg {
 
 // takeProposals takes in a fetch: none when the chief counts none, those
 // read, or why they couldn't be. A daemon that serves none (404) has none.
-// The chief view's selection stays on what it was on (reselect), and y and
-// x answer nothing a refresh put under them unseen (guardAnswer).
+// On an agent's Overview, y and x answer nothing a refresh put under them unseen
+// (guardAnswer); keepingCard sees to that in the chief's view.
 func (m *Model) takeProposals(msg *proposalsMsg) {
-	mark := m.chiefMark()
 	was, _, _ := m.answering()
 	switch {
 	case m.chief.ProposalsOpen() == 0:
@@ -74,7 +72,7 @@ func (m *Model) takeProposals(msg *proposalsMsg) {
 	case msg == nil:
 		// Not read this time: keep what was.
 	case msg.err != nil:
-		if apiErr, ok := errors.AsType[*client.APIError](msg.err); ok && apiErr.Status == http.StatusNotFound {
+		if notServed(msg.err) {
 			m.proposals.list, m.proposals.err = nil, ""
 		} else {
 			m.proposals.err = cleanErr(msg.err)
@@ -82,57 +80,9 @@ func (m *Model) takeProposals(msg *proposalsMsg) {
 	default:
 		m.proposals.list, m.proposals.err = cleanProposals(msg.proposals.Proposals), ""
 	}
-	m.errand.row = m.reselect(mark)
-	m.guardAnswer(was)
-}
-
-// chiefMark is what the chief view's cursor is on, for reselect to find
-// again: a proposal and the one below it, else a row below the before
-// proposals.
-type chiefMark struct {
-	proposal, next model.Proposal
-	before         int
-}
-
-func (m Model) chiefMark() chiefMark {
-	mark := chiefMark{before: len(m.proposals.list)}
-	if p, ok := m.proposalSelected(); ok {
-		mark.proposal = p
-		if i := m.errand.row + 1; i < len(m.proposals.list) {
-			mark.next = m.proposals.list[i]
-		}
+	if m.open.id != "" {
+		m.guardAnswer(was)
 	}
-	return mark
-}
-
-// reselect is the chief view's row once the proposals change under mark:
-// the proposal selected wherever the list now puts it, or the one that
-// superseded it (placeOf); else the one that was below it, or its
-// superseder; else the row in its place. A desk or errand below them stays
-// the same, and the top row stays the top, so the view opens on its first
-// proposal.
-func (m Model) reselect(mark chiefMark) int {
-	row := m.errand.row
-	switch {
-	case mark.proposal.ID != "":
-		for _, p := range []model.Proposal{mark.proposal, mark.next} {
-			if i := m.placeOf(p); p.ID != "" && i >= 0 {
-				return i
-			}
-		}
-	case row > 0:
-		row += len(m.proposals.list) - mark.before
-	}
-	return max(min(row, m.chiefRows()-1), 0)
-}
-
-// placeOf is where p is in the chief view's list, else where the one that
-// superseded it is (sameChange); -1 where neither is.
-func (m Model) placeOf(p model.Proposal) int {
-	if i := slices.IndexFunc(m.proposals.list, func(q model.Proposal) bool { return q.ID == p.ID }); i >= 0 {
-		return i
-	}
-	return slices.IndexFunc(m.proposals.list, func(q model.Proposal) bool { return sameChange(q, p) })
 }
 
 // sameChange reports whether p and q change the same thing, as one that
@@ -165,8 +115,10 @@ func (m Model) answerable() ([]model.Proposal, int) {
 		if m.agentKeyView() == model.KeyViewAgent {
 			return m.proposalsOf(m.open.id), 0
 		}
-	case m.chiefOpen && !m.mem.open:
-		return m.proposals.list, m.errand.row
+	case m.onCards():
+		if p, ok := m.proposalSelected(); ok {
+			return m.proposals.list, slices.IndexFunc(m.proposals.list, func(q model.Proposal) bool { return q.ID == p.ID })
+		}
 	}
 	return nil, 0
 }
@@ -229,6 +181,15 @@ func cleanValue(v model.FieldValue) model.FieldValue {
 	return model.FieldValue{Text: clean(v.Text), Items: cleanAll(v.Items)}
 }
 
+// cleanAll cleans each of ss.
+func cleanAll(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = clean(s)
+	}
+	return out
+}
+
 // proposalsOf is agent id's open proposals, oldest first: y and x answer
 // the first, which a new one never takes the place of.
 func (m Model) proposalsOf(id string) []model.Proposal {
@@ -269,6 +230,9 @@ func (m Model) proposalLines(a model.Agent, w int) []string {
 	}
 	var lines []string
 	for i, p := range mine {
+		if i > 0 && m.narrowAgent() {
+			lines = append(lines, "") // where no labels beside them tell them apart
+		}
 		lines = append(lines, m.proposalBlock(p, a.Harness, w, i == 0)...)
 	}
 	return lines
@@ -281,7 +245,11 @@ func (m Model) proposalLines(a model.Agent, w int) []string {
 func (m Model) proposalBlock(p model.Proposal, harness string, w int, first bool) []string {
 	text := lipgloss.NewStyle().Foreground(m.pal.text)
 	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	room := max(w-cardLabelWidth, 1)
+	indent := cardLabelWidth
+	if m.narrowAgent() {
+		indent = 0 // the label over it
+	}
+	room := max(w-indent, 1)
 	label, what := "status", wrapped(text, p.Does, room)
 	if f := p.Field; f != nil {
 		label = model.FieldLabel(f.Name)
@@ -302,7 +270,10 @@ func (m Model) proposalBlock(p model.Proposal, harness string, w int, first bool
 		}
 	}
 	body = append(body, made)
-	pad := strings.Repeat(" ", cardLabelWidth)
+	if indent == 0 {
+		return append([]string{faint.Render(label)}, body...)
+	}
+	pad := strings.Repeat(" ", indent)
 	lines := make([]string, len(body))
 	for i, l := range body {
 		lines[i] = pad + l
@@ -323,14 +294,16 @@ func (m Model) answerHints() string {
 	return lipgloss.NewStyle().Foreground(m.pal.subtle).Render(strings.Join(hints, " · "))
 }
 
-// whose names a field's writer as its value's owner: yours, the chief's, or,
-// for a title an agent of harness gave itself, its harness's (Claude's).
+// whose names a field's writer as its value's owner: yours, the chief's, the
+// agent's, or, for a title an agent of harness gave itself, its harness's (Claude's).
 func whose(a model.Author, harness string) string {
 	switch a {
 	case model.AuthorYou:
 		return "yours"
 	case model.AuthorChief:
 		return "the chief's"
+	case model.AuthorAgent:
+		return "the agent's"
 	case model.AuthorClaude:
 		return model.HarnessWordsOf(harness).Word + "'s"
 	}
@@ -343,79 +316,6 @@ func valueWords(v model.FieldValue) string {
 		return strings.Join(v.Items, "; ")
 	}
 	return v.Text
-}
-
-// The chief view's PROPOSALS, first while any are open: a row each, the
-// selection running through them before the earlier desks and the errands.
-
-// chiefRows is how many rows the chief view's selection runs through.
-func (m Model) chiefRows() int {
-	n := len(m.proposals.list) + len(m.chief.Desks)
-	if m.errands != nil {
-		n += len(m.errands.Errands)
-	}
-	return n
-}
-
-// proposalSelected is the proposal the chief view's cursor is on.
-func (m Model) proposalSelected() (model.Proposal, bool) {
-	if m.errand.row >= len(m.proposals.list) {
-		return model.Proposal{}, false
-	}
-	return m.proposals.list[m.errand.row], true
-}
-
-// proposalsSection is the chief view's PROPOSALS, w cells wide: how many
-// wait on you, a refusal past a cap today, then a row each; none while
-// nothing shows.
-func (m Model) proposalsSection(w int) []string {
-	faint := lipgloss.NewStyle().Foreground(m.pal.faint)
-	n := m.chief.ProposalsOpen()
-	var capped *model.ProposalsCapped
-	if c := m.chief.Proposals; c != nil {
-		capped = c.Capped
-	}
-	if n == 0 && capped == nil {
-		return nil
-	}
-	lines := []string{ansi.Truncate(m.sectionTitle("PROPOSALS")+faint.Render("  "+strconv.Itoa(n)+" wait on you"), w, "…")}
-	if capped != nil {
-		stuck := lipgloss.NewStyle().Foreground(m.pal.stuck)
-		lines = append(lines, wrapped(stuck, "refused past a cap at "+capped.At.Local().Format("15:04")+": "+clean(capped.Why), w)...)
-	}
-	if m.proposals.err != "" {
-		lines = append(lines, faint.Render(ansi.Truncate("can't read them: "+m.proposals.err, w, "…")))
-	}
-	for i, p := range m.proposals.list {
-		lines = append(lines, m.proposalRow(p, w, i == m.errand.row))
-	}
-	return append(lines, "")
-}
-
-// proposalRow is one proposal in the chief view, w cells wide: its agent's
-// title, what it would do, how long ago, and why; bright behind a bar when
-// selected.
-func (m Model) proposalRow(p model.Proposal, w int, selected bool) string {
-	subtle := lipgloss.NewStyle().Foreground(m.pal.subtle)
-	title := lipgloss.NewStyle().Foreground(m.pal.text)
-	if selected {
-		title = lipgloss.NewStyle().Foreground(m.pal.strong).Bold(true)
-	}
-	what := p.Does
-	if f := p.Field; f != nil {
-		what = model.FieldLabel(f.Name) + " → “" + valueWords(f.To) + "”"
-	}
-	cells := []string{
-		title.Render(fit(orDash(p.Title), 20)),
-		lipgloss.NewStyle().Foreground(m.pal.text).Render(fit(what, 34)),
-		subtle.Render(fitRight(model.FormatSince(m.now.Sub(p.MadeAt)), 4)),
-	}
-	line := ansi.Truncate(" "+strings.Join(cells, " ")+"  "+subtle.Render(p.Why), w, "…")
-	if !selected {
-		return line
-	}
-	bar := lipgloss.NewStyle().Foreground(m.pal.accent).Render("▌")
-	return bar + withBg(strings.TrimPrefix(line, " "), w-1, m.pal.selected)
 }
 
 // The answers.

@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search  7 library ──────────────────────────────────────────────── 
+                                                                                                                        
+                                                                                                                        
+                   The work                                                ◆ 2 for you  esc goes back                   
+                  ╭─────────  ╭─ Call off “bump protos in 4 repos”? ─────────────────────╮  ─────────╮                  
+                  │ bump pro  │                                                          │  ○ queued │                  
+                  │ after ro  │  No agent has started on it, and none will.              │           │                  
+                  │           │  “write the changelog” comes after it, and won't start   │           │                  
+                  │           │  by itself then.                                         │           │                  
+                  │           │                                                          │           │                  
+                  │           ├──────────────────────────────────────────────────────────┤           │                  
+                  │           │   enter  call it off                       esc  keep it  │           │                  
+                  │           ╰──────────────────────────────────────────────────────────╯           │                  
+                  │                                                                                  │                  
+                  │                                                                                  │                  
+                  │                                                                                  │                  
+                  │ You asked: “rotate the deploy keys, then bump protos everywhere”                 │                  
+                  │ protos                                                                           │                  
+                  ╰──────────────────────────────────────────────────────────────────────────────────╯                  
+                                                                                                                        
+                   The work                                                                                             
+                    ○ with chief find the importer's leak                   ━━━━━━━━━━━━ 4 of 5    4m                   
+                    ● running    fix the flaky import test                  ━━━━━━━━━━━━ 2 of 5   38m                   
+                    ◌ waiting    audit the dependencies                                            2h                   
+                    ○ queued     読み込みを速くする ⚡                                             3m                   
+                    ○ queued     write the changelog                                              20s                   
+                  ▌ ○ queued     bump protos in 4 repos                                           40m                   
+                                                                                                                        
+                   Finished                                                                                             
+                    · dark mode for the docs  dropped                                              1d                   
+                    ✓ upgrade the linter  merged as #412, with two rules off                       2d                   
+                    · upgrade the test runner  called off                                          2d                   
+                    ✖ upgrade the formatter  failed: Claude isn't logged in                        2d                   
+                    ✓ tidy the scripts                                                             3d                   
+                                                                                                                        
+                    5 of 5 agents at work: the next task starts as one ends                                             
+                                                                                                                        
+  ⏎  its page →   X  call off   ~  open the desk   d  desk details →   esc  for you ←           ?  keys    z  show less 

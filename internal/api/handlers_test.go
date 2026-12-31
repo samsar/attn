@@ -20,12 +20,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/samsar/attn/internal/config"
 	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/library"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -491,7 +493,19 @@ type fixture struct {
 	node   *fakeNode
 	log    *bytes.Buffer
 	config string
+	clock  *testClock
 }
+
+// testClock is the clock a fixture's server reads, from any goroutine, which its
+// test moves meanwhile.
+type testClock struct{ now atomic.Pointer[time.Time] }
+
+func (c *testClock) time() time.Time { return *c.now.Load() }
+
+func (c *testClock) set(now time.Time) { c.now.Store(&now) }
+
+// at has the server's clock say testNow and d.
+func (f *fixture) at(d time.Duration) { f.clock.set(testNow.Add(d)) }
 
 // nodeHealth is the health of a node observing Claude every interval.
 func nodeHealth(interval time.Duration, h node.HarnessHealth) node.Health {
@@ -515,21 +529,24 @@ func newFixture(t *testing.T, edit func(*Options), runs ...node.Run) *fixture {
 	t.Helper()
 	n := newFakeNode(runs...)
 	var logBuf bytes.Buffer
+	clock := new(testClock)
+	clock.set(testNow)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	opts := Options{
-		Node:   n,
-		State:  newTestState(t, sqlitetest.Open(t)),
-		Keys:   config.Load(path, keys.Defaults(state.Actions()), slog.New(slog.DiscardHandler), func() time.Time { return testNow }),
-		Health: testHealth,
-		Log:    slog.New(slog.NewJSONHandler(&logBuf, nil)),
-		Now:    func() time.Time { return testNow },
+		Node:    n,
+		State:   newTestState(t, sqlitetest.Open(t)),
+		Keys:    config.Load(path, keys.Defaults(state.Actions()), slog.New(slog.DiscardHandler), func() time.Time { return testNow }),
+		Health:  testHealth,
+		Log:     slog.New(slog.NewJSONHandler(&logBuf, nil)),
+		Now:     clock.time,
+		Library: library.Open(filepath.Join(t.TempDir(), "library"), func() time.Time { return testNow }),
 	}
 	if edit != nil {
 		edit(&opts)
 	}
 	srv := New(opts)
 	srv.Sync()
-	return &fixture{srv: srv, node: n, log: &logBuf, config: path}
+	return &fixture{srv: srv, node: n, log: &logBuf, config: path, clock: clock}
 }
 
 // newTestState is the state the fixture serves, over db.

@@ -27,6 +27,7 @@ import (
 	"github.com/samsar/attn/internal/executable"
 	attnhome "github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/library"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
 	"github.com/samsar/attn/internal/state"
@@ -110,6 +111,7 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 		desk = opts.Chief(attnhome.Home{Path: home})
 	}
 	db := sqlitetest.Open(t)
+	ks := config.Load(filepath.Join(home, "config.yaml"), keys.Defaults(state.Actions()), slog.New(slog.DiscardHandler), time.Now)
 	st, err := state.New(state.Options{
 		Start:   start,
 		NodeID:  "local",
@@ -122,6 +124,7 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 		Harnesses:       n.Info().Harnesses,
 		DefaultHarness:  cmp.Or(opts.Default, state.HarnessClaude),
 		ChiefHome:       chiefHome(desk),
+		ChiefSetting:    ks.Chief,
 		Scrub:           chief.Scrub,
 		Store:           db,
 		Log:             slog.New(slog.DiscardHandler),
@@ -129,8 +132,8 @@ func Start(t testing.TB, n *Node, opts Options) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ks := config.Load(filepath.Join(home, "config.yaml"), keys.Defaults(state.Actions()), slog.New(slog.DiscardHandler), time.Now)
-	apiOpts := api.Options{Node: n, State: st, Keys: ks, Health: health, Now: opts.Now, Log: slog.New(slog.DiscardHandler), Chief: desk}
+	apiOpts := api.Options{Node: n, State: st, Keys: ks, Health: health, Now: opts.Now, Log: slog.New(slog.DiscardHandler), Chief: desk,
+		Library: library.Open(attnhome.Home{Path: home}.Library(), time.Now)}
 	if desk != nil {
 		apiOpts.Memory = db
 	}
@@ -166,6 +169,7 @@ func (s *Server) Restart(t testing.TB) {
 	s.API.Sync()
 	go s.API.Follow(ctx)
 	go s.API.RunTimers(ctx)
+	go s.API.RunTasks(ctx)
 	go func() {
 		defer close(s.done)
 		if err := s.API.Serve(ln); err != nil && !errors.Is(err, net.ErrClosed) {

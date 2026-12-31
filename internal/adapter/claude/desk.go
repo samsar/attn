@@ -67,7 +67,10 @@ const (
 	internalEnv = "ATTN_INTERNAL"
 )
 
-var _ harness.Desk = (*Adapter)(nil)
+var (
+	_ harness.Desk         = (*Adapter)(nil)
+	_ harness.SessionTools = (*Adapter)(nil)
+)
 
 // Desk returns Claude's recipe for the desk. It is refused with a
 // *harness.NoDesk for a Claude older than DeskVersion or of unknown
@@ -122,7 +125,7 @@ func deskVersionOK(version string) error {
 // DeskRecipe returns the desk's arguments, environment and three files for
 // spec, with tui the user's renderer setting ("" for Claude's default).
 func DeskRecipe(spec harness.DeskSpec, tui string) (harness.DeskRecipe, error) {
-	mcp, err := deskMCPConfig(spec.MCP)
+	mcp, err := mcpConfig(deskServer, spec.MCP)
 	if err != nil {
 		return harness.DeskRecipe{}, err
 	}
@@ -166,11 +169,27 @@ func DeskEnv(env []string) []string {
 	return append(out, autoMemoryEnv+"=1")
 }
 
-// deskMCPConfig returns the desk's --mcp-config: attn mcp alone, by
+// SessionTools returns an --mcp-config of attn mcp alone, and the arguments that
+// add it to a session. Without --strict-mcp-config the person's own servers stay,
+// and --allowedTools adds to what their settings allow. Both options take every
+// argument up to the next option.
+func (*Adapter) SessionTools(server string, mcp harness.Command, path string, allow []string) ([]byte, []string, error) {
+	b, err := mcpConfig(server, mcp)
+	if err != nil {
+		return nil, nil, err
+	}
+	args := []string{"--mcp-config", path, "--allowedTools"}
+	for _, name := range allow {
+		args = append(args, "mcp__"+server+"__"+name)
+	}
+	return b, args, nil
+}
+
+// mcpConfig returns an --mcp-config of attn mcp alone, named server, by
 // absolute path with its arguments and ATTN_HOME from its environment.
-func deskMCPConfig(mcp harness.Command) ([]byte, error) {
+func mcpConfig(name string, mcp harness.Command) ([]byte, error) {
 	if len(mcp.Argv) == 0 || !filepath.IsAbs(mcp.Argv[0]) {
-		return nil, fmt.Errorf("the desk's attn mcp needs attn's absolute path, not %q", mcp.Argv)
+		return nil, fmt.Errorf("attn mcp needs attn's absolute path, not %q", mcp.Argv)
 	}
 	type server struct {
 		Command string            `json:"command"`
@@ -183,10 +202,10 @@ func deskMCPConfig(mcp harness.Command) ([]byte, error) {
 			env[name] = value
 		}
 	}
-	cfg := map[string]map[string]server{"mcpServers": {deskServer: {Command: mcp.Argv[0], Args: mcp.Argv[1:], Env: env}}}
+	cfg := map[string]map[string]server{"mcpServers": {name: {Command: mcp.Argv[0], Args: mcp.Argv[1:], Env: env}}}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("write the desk's MCP config: %w", err)
+		return nil, fmt.Errorf("write attn mcp's config: %w", err)
 	}
 	return append(b, '\n'), nil
 }

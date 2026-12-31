@@ -137,6 +137,9 @@ func cardWrite(e store.Event) (model.CardVersion, bool) {
 	if e.Source == store.SourceChief {
 		by = model.AuthorChief
 	}
+	if e.Source == store.SourceAgent {
+		by = model.AuthorAgent
+	}
 	return model.CardVersion{Version: p.Version, By: by, At: stamp(e.At), Fields: p.Fields}, true
 }
 

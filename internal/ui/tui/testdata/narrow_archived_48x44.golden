@@ -1,0 +1,44 @@
+ board › archived            ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ archived (5) ─────────────────────────────╮ 
+ │  ✓ fix token refresh race          14m ago │ 
+ │▌ ✓ meters: each card's context      2h ago │ 
+ │  · bump protos in every downstream… 3d ago │ 
+ │  · nightly import of the bookmark … 6d ago │ 
+ │  · why does the token refresh fla… 12d ago │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ meters: each card's context                │ 
+ │                                            │ 
+ │ how it left  ✓ you ended its session       │ 
+ │ goal         show each card's context      │ 
+ │              window as a gauge, and the…   │ 
+ │ done when    –                             │ 
+ │ folder       attn                          │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  u  how to pick it up   esc  board ←           

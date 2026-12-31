@@ -52,31 +52,19 @@ func (s *Server) chiefNow(ctx context.Context) (model.Chief, error) {
 	if desk.Run != nil && desk.Desk != nil {
 		running = desk.Desk.ID
 	}
-	desks, desksErr := s.desks(ctx)
-	var lines map[string]int
-	if desksErr == nil && len(desks) > 0 {
-		lines = s.handoffLines(ctx)
-	} else {
-		lines = map[string]int{}
-	}
-	sessions := map[string]string{}
-	sessionOf := func(agent string) string {
-		if sid, ok := sessions[agent]; ok {
-			return sid
-		}
-		sid := s.opts.State.SessionID(agent)
-		sessions[agent] = sid
-		return sid
-	}
+	desks, _ := s.desks(ctx) // logged there; the view goes without them
 	c := model.Chief{
 		Seq: s.opts.State.Seq(), Off: d.Off(), Harness: d.Harness(), Home: d.Home(), Config: d.Config(), CantStart: d.CantStart(),
-		Running: desk.Run != nil, Run: desk.Run, Desk: desk.Desk, Paused: s.errands.Paused(), Lifecycle: s.deskLifecycle(desk),
-		Memory: s.memoryNow(ctx), Desks: s.pastDesksFrom(ctx, running, desks, desksErr, lines, sessionOf),
+		Running: desk.Run != nil, Run: desk.Run, Desk: desk.Desk, Lifecycle: s.deskLifecycle(desk),
+		Memory: s.memoryNow(ctx), Desks: s.pastDesksFrom(ctx, running, desks),
 	}
 	proposals := s.opts.State.ProposalsNow(s.opts.Now())
 	c.Proposals = &proposals
-	if c.Lifecycle != nil {
-		c.Lifecycle.Shift = s.shiftFrom(desk, desks, desksErr, lines, sessionOf)
+	if !c.Off || c.Running {
+		c.Says = s.opts.State.ChiefSays()
+	}
+	if !c.Off {
+		c.News = s.opts.State.ChiefNews(s.opts.Now())
 	}
 	return c, nil
 }
@@ -98,23 +86,13 @@ func (s *Server) deskLifecycle(desk state.ChiefDesk) *model.ChiefLifecycle {
 	return l
 }
 
-// looked takes r in as a look of yours, unless the chief sent it: asking
-// for the desk and starting an agent are looks, as your acts are.
-func (s *Server) looked(r *http.Request) {
-	if actorOf(r) != chiefActor {
-		s.opts.State.Look(s.opts.Now())
-	}
-}
-
 // startChief is POST /v1/chief, under a required Idempotency-Key as POST
 // /v1/runs: 200 with the desk running, or 201 started, once its harness
 // lists it or after startWait. A new desk asked again under its key gets the
 // desk it began. A new desk asked for while one runs is 202 with the running
 // desk (the new one waits for its turn to end), or 201 with the new one if
 // the old was at its safe point (askNewDesk). Asking for the running desk
-// counts as you asking, so its next reload waits out no pause; every ask is
-// a look of yours, so a first look after you were away finds a shift change
-// due (shiftAtOnce).
+// counts as you asking, so its next reload waits out no pause.
 //
 // Refusals: 409 cant-start-chief saying why (chief: off, a harness that
 // can't keep its rules, or one installed too old); 409 cant-resume when its
@@ -143,7 +121,7 @@ func (s *Server) startChief(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
-	s.looked(r)
+	s.opts.State.WentToDesk(s.opts.Now())
 	// One desk at a time: a start waits for the one before, then finds its desk
 	// running.
 	s.chiefMu.Lock()
@@ -164,9 +142,6 @@ func (s *Server) startChief(w http.ResponseWriter, r *http.Request) {
 		}
 	case desk.Run != nil:
 		s.opts.State.AskDesk(s.opts.Now())
-		if s.shiftAtOnce(r.Context(), w, r) {
-			return
-		}
 		s.answerChief(w, r, http.StatusOK)
 		return
 	}
@@ -190,11 +165,7 @@ func (s *Server) startChief(w http.ResponseWriter, r *http.Request) {
 		resume = desk.Desk.ID
 	}
 	if resume == "" {
-		why := model.BeganAsked
-		if desk.Desk == nil {
-			why = model.BeganFirst
-		}
-		spec, err := s.startNewDesk(ctx, key, req.Env, why, "")
+		spec, err := s.startNewDesk(ctx, key, req.Env)
 		if err != nil {
 			s.chiefStartFailed(w, r, err, spec)
 			return
@@ -271,7 +242,7 @@ func (s *Server) resumeChief(ctx context.Context, w http.ResponseWriter, r *http
 }
 
 // resumedEarlier records that agent's earlier desk begins again now, as you
-// asked: its shift is judged from now.
+// asked.
 func (s *Server) resumedEarlier(ctx context.Context, agent string) {
 	if s.opts.Memory == nil {
 		return
@@ -281,30 +252,28 @@ func (s *Server) resumedEarlier(ctx context.Context, agent string) {
 	}
 }
 
-// startNewDesk starts a desk in a new conversation, begun for why, in env
-// (your login shell's when empty), recording the run and its conversation
-// first under the run id key makes. Its prompt's memory is the view of your
-// notes as it begins, with handoff, the line on how the desk before it
-// handed off where that didn't go. It returns the run, or the one it asked
-// for, and why it didn't start.
-func (s *Server) startNewDesk(ctx context.Context, key string, env []string, why model.BeganWhy, handoff string) (node.RunSpec, error) {
+// startNewDesk starts a desk in a new conversation, in env (your login
+// shell's when empty), recording the run and its conversation first under
+// the run id key makes. Its prompt has its open tasks, and the view of your
+// notes as it begins. It returns the run, or the one it asked for, and why it didn't
+// start.
+func (s *Server) startNewDesk(ctx context.Context, key string, env []string) (node.RunSpec, error) {
 	if len(env) == 0 {
 		var err error
 		if env, err = s.loginEnv(ctx); err != nil {
 			return node.RunSpec{}, &loginShellError{err: err}
 		}
 	}
-	desk := store.ChiefDesk{BeganWhy: why}
+	var desk store.ChiefDesk
 	mem := ""
 	if s.memory != nil {
 		desk.WakeThrough = s.youNotes(ctx)
-		mem = s.memory.DeskPrompt(ctx, desk.WakeThrough, handoff)
+		mem = s.deskBegins(ctx, desk)
 	}
 	spec, err := s.opts.Chief.Prepare(env, state.RunID(key), mem)
 	if err != nil {
 		return node.RunSpec{}, err
 	}
-	spec.Note = chief.ShiftNote(why)
 	starting, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
 	started, err := s.startChiefRun(starting, spec, &desk)
@@ -398,7 +367,7 @@ func (s *Server) chiefSpec(spec node.RunSpec, env []string, mem string) (node.Ru
 	if err != nil {
 		return node.RunSpec{}, err
 	}
-	spec.Harness, spec.Dir, spec.Args, spec.Env = desk.Harness, desk.Dir, desk.Args, desk.Env
+	spec.Harness, spec.Dir, spec.Args, spec.Env, spec.Typing = desk.Harness, desk.Dir, desk.Args, desk.Env, desk.Typing
 	return spec, nil
 }
 

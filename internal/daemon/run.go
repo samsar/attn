@@ -22,6 +22,7 @@ import (
 	"github.com/samsar/attn/internal/harness"
 	"github.com/samsar/attn/internal/home"
 	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/library"
 	"github.com/samsar/attn/internal/mcpserver"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -189,12 +190,16 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	// The chief's desk runs on this Mac's node and starts agents through its
 	// harnesses, never a host's; the fleet's starts are the local node's.
 	desk := newChief(opts, local, ks)
+	// Before any agent of its tasks starts again.
+	if err := desk.RenewTaskTools(); err != nil {
+		log.Warn("attn couldn't write again what gives the chief's agents their cards", "err", err)
+	}
 	opts.upgrades = &working{}
 	n, hosts, providers, err := withHosts(ctx, local, opts, db, started, log)
 	if err != nil {
 		return err
 	}
-	st, err := newState(opts, db, started, n, desk.Home(), log)
+	st, err := newState(opts, db, started, n, desk.Home(), ks.Chief, log)
 	if err != nil {
 		return err
 	}
@@ -229,6 +234,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	if index != nil {
 		found = index
 	}
+	yours := library.Open(h.Library(), time.Now)
 	srv = api.New(api.Options{
 		Node:      n,
 		Hosts:     hosts,
@@ -252,6 +258,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		Transcripts: kept,
 		Search:      found,
 		Memory:      db,
+		Library:     yours,
 		UserHome:    opts.UserHome,
 		Doctor:      api.Doctor{Path: opts.Executable.Path, Env: spawnEnv(os.Environ(), h.Path), Dir: h.Path, Run: procutil.Run},
 		Usage:       refresherOf(local),
@@ -277,7 +284,9 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	})
 	background.Go(func() { srv.Follow(nodeCtx) })
 	background.Go(func() { srv.RunTimers(nodeCtx) })
-	background.Go(func() { maintain(nodeCtx, db, counts, desk.Home(), log) })
+	background.Go(func() {
+		maintain(nodeCtx, db, func() (library.Backup, error) { return yours.DailyBackup(h.BackupsDir()) }, counts, desk.Home(), log)
+	})
 	background.Go(func() { ks.Watch(nodeCtx, configEvery, srv.Notify) })
 
 	if err := firstPoll(ctx, n); err != nil && ctx.Err() == nil {
@@ -291,16 +300,18 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 	// Restarts onto the installed Claude advance as their agents reach safe
 	// points, including those a previous daemon left in progress.
 	background.Go(func() { srv.RunRestarts(nodeCtx) })
+	// The agents of the chief's tasks start as their turns come, including those
+	// a previous daemon left starting.
+	background.Go(func() { srv.RunTasks(nodeCtx) })
+	// The chief's desk hears of those agents, including what a previous daemon
+	// hadn't told it.
+	background.Go(func() { srv.RunNews(nodeCtx) })
 	// Moves of user-started sessions into attn's tmux advance as their agents
 	// reach safe points, including those a previous daemon left in progress.
 	background.Go(func() { srv.RunMoves(nodeCtx) })
 	// What needs attention, on the status line of an agent a board shows in
 	// its own tab, from the first poll's agents on.
 	background.Go(func() { srv.RunHints(nodeCtx) })
-	// The chief's card errands, from the first poll's agents on. Those a
-	// previous daemon left running are failed first, re-arming their agents'
-	// triggers.
-	background.Go(func() { srv.RunErrands(nodeCtx) })
 	// Conversation tokens, from the first poll's conversations on.
 	background.Go(func() { reader.Run(nodeCtx) })
 	// Copies of the transcripts Claude is about to delete, from the first
@@ -314,8 +325,7 @@ func run(ctx context.Context, opts Options, log *slog.Logger) error {
 		background.Go(func() { index.Run(nodeCtx) })
 	}
 	// The chief's desk kept current, reloaded in place when attn's build, its
-	// recipe or Claude changes, and changing shift, from the first poll's desk
-	// on.
+	// recipe or Claude changes, from the first poll's desk on.
 	background.Go(func() { srv.RunDesk(nodeCtx) })
 	// attn.db's write-ahead log emptied after a forget a reader held up.
 	background.Go(func() { srv.RunMemory(nodeCtx) })
@@ -399,8 +409,9 @@ func harnessPaths(h node.Health) []any {
 }
 
 // newState builds the daemon's state over db, following the node whose
-// handshake is info, with the chief of staff's desk in chiefHome.
-func newState(opts Options, db *sqlite.DB, started time.Time, n node.Node, chiefHome string, log *slog.Logger) (*state.State, error) {
+// handshake is info, with the chief of staff's desk in chiefHome and its tasks
+// under chiefSetting's limits.
+func newState(opts Options, db *sqlite.DB, started time.Time, n node.Node, chiefHome string, chiefSetting func() model.ChiefSetting, log *slog.Logger) (*state.State, error) {
 	info := n.Info()
 	var carried func(string, []string) ([]string, bool)
 	if c, ok := n.(node.Carrier); ok {
@@ -420,19 +431,20 @@ func newState(opts Options, db *sqlite.DB, started time.Time, n node.Node, chief
 		DefaultHarness:  opts.DefaultHarness,
 		Carried:         carried,
 		ChiefHome:       chiefHome,
+		ChiefSetting:    chiefSetting,
 		Scrub:           chief.Scrub,
 		Store:           db,
 		Log:             log,
 	})
 }
 
-// maintain makes the daily backup, rolls up closed days' numbers, and
+// maintain makes the daily backups, attn.db's and the library's, rolls up closed days' numbers, and
 // prunes old events and idempotency keys, at once and then every
 // maintainEvery until ctx ends, keeping the runs that mark agents as the
 // chief's, in chiefHome. The roll-up comes first, so a day's numbers are
 // kept before its events go. Failures are logged and retried next time;
 // none stops the daemon.
-func maintain(ctx context.Context, db *sqlite.DB, counts *stats.Service, chiefHome string, log *slog.Logger) {
+func maintain(ctx context.Context, db *sqlite.DB, backUp func() (library.Backup, error), counts *stats.Service, chiefHome string, log *slog.Logger) {
 	tick := time.NewTicker(maintainEvery)
 	defer tick.Stop()
 	for {
@@ -443,6 +455,7 @@ func maintain(ctx context.Context, db *sqlite.DB, counts *stats.Service, chiefHo
 		case name != "":
 			log.Info("backed up attn.db", "backup", filepath.Base(name))
 		}
+		backUpLibrary(ctx, backUp, log)
 		switch days, err := counts.RollUp(ctx); {
 		case err != nil && ctx.Err() == nil:
 			log.Warn("rolling up the days' numbers failed", "err", err, "rolled_up", len(days))
@@ -457,6 +470,20 @@ func maintain(ctx context.Context, db *sqlite.DB, counts *stats.Service, chiefHo
 			return
 		case <-tick.C:
 		}
+	}
+}
+
+// backUpLibrary makes the library's daily backup, where one is due.
+func backUpLibrary(ctx context.Context, backUp func() (library.Backup, error), log *slog.Logger) {
+	made, err := backUp()
+	if err != nil && ctx.Err() == nil {
+		log.Warn("the library's daily backup failed", "err", err)
+	}
+	if made.Without > 0 {
+		log.Warn("the library's daily backup is without the files attn doesn't read", "files", made.Without)
+	}
+	if made.Path != "" {
+		log.Info("backed up the library", "backup", filepath.Base(made.Path))
 	}
 }
 

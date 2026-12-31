@@ -388,16 +388,16 @@ func TestChiefsNeedsClearedAsItGoesOn(t *testing.T) {
 	}
 }
 
-// An errand writes an agent's needs only if it still needs you when the write
-// lands; otherwise the rest of the write lands and the errand is told.
-func TestErrandNeedsOnlyWhileItNeedsYou(t *testing.T) {
+// The chief writes an agent's needs only if it still needs you when the write
+// lands; otherwise the rest of the write lands without them.
+func TestChiefsNeedsOnlyWhileItNeedsYou(t *testing.T) {
 	f := newFixture(t)
 	f.Apply(snapshot(run("a", model.ActivityNeedsYou, model.BecauseTurnDone), run("b", model.ActivityNeedsYou, model.BecauseTurnDone),
 		run("c", model.ActivityNeedsYou, model.BecauseTurnDone), run("d", model.ActivityNeedsYou, model.BecauseTurnDone)), t0)
 	if _, err := f.WriteCard(AgentID("local", "b"), model.AuthorYou, 0, model.CardPatch{Needs: new("my note to myself")}, t0); err != nil {
 		t.Fatal(err)
 	}
-	// The errands read a and c at version 0 and b at 1; then a and b move on.
+	// The chief reads a and c at version 0 and b at 1; then a and b move on.
 	f.Apply(snapshot(run("a", model.ActivityRunning, ""), run("b", model.ActivityRunning, ""),
 		run("c", model.ActivityNeedsYou, model.BecauseTurnDone), run("d", model.ActivityNeedsYou, model.BecauseTurnDone)), t0.Add(time.Minute))
 	for _, tt := range []struct {
@@ -414,34 +414,30 @@ func TestErrandNeedsOnlyWhileItNeedsYou(t *testing.T) {
 	} {
 		id := AgentID("local", tt.key)
 		p := model.CardPatch{Stands: new("tests pass"), Needs: new("a review of #482")}
-		wrote, err := f.WriteErrandCard(id, tt.version, p, "e-00000000000"+tt.key, 0, t0.Add(2*time.Minute))
-		if err != nil || !slices.Equal(wrote, tt.wrote) {
-			t.Errorf("%s: wrote %v, %v; want %v", tt.key, wrote, err, tt.wrote)
+		c, err := f.WriteCard(id, model.AuthorChief, tt.version, p, t0.Add(2*time.Minute))
+		if err != nil || !slices.Equal(c.Versions[0].Fields, tt.wrote) {
+			t.Errorf("%s: wrote %+v, %v; want %v", tt.key, c.Versions, err, tt.wrote)
 		}
-		c, err := f.Card(id, nil)
-		if err != nil || c.Stands.Value != "tests pass" || c.Needs.Value != tt.needs || c.Needs.By != tt.needsBy || c.Needs.Version != tt.needsSeen {
-			t.Errorf("%s's card: stands %+v, needs %+v, %v; want needs %q by %q at %d", tt.key, c.Stands, c.Needs, err, tt.needs, tt.needsBy, tt.needsSeen)
+		if c.Stands.Value != "tests pass" || c.Needs.Value != tt.needs || c.Needs.By != tt.needsBy || c.Needs.Version != tt.needsSeen {
+			t.Errorf("%s's card: stands %+v, needs %+v; want needs %q by %q at %d", tt.key, c.Stands, c.Needs, tt.needs, tt.needsBy, tt.needsSeen)
 		}
 	}
 	// A write of needs alone writes nothing once the agent has moved on.
 	id := AgentID("local", "a")
-	if wrote, err := f.WriteErrandCard(id, 1, model.CardPatch{Needs: new("a review")}, "e-000000000009", 0, t0.Add(3*time.Minute)); err != nil || len(wrote) != 0 {
-		t.Errorf("a's needs alone: wrote %v, %v; want nothing", wrote, err)
-	}
-	if c, err := f.Card(id, nil); err != nil || c.Version != 1 {
-		t.Errorf("a's card after its needs alone: version %d, %v; want 1", c.Version, err)
+	if c, err := f.WriteCard(id, model.AuthorChief, 1, model.CardPatch{Needs: new("a review")}, t0.Add(3*time.Minute)); err != nil || c.Version != 1 {
+		t.Errorf("a's needs alone: version %d, %v; want nothing written over 1", c.Version, err)
 	}
 	f.Apply(staleSnapshot(run("a", "", ""), run("b", "", ""), run("c", "", ""), run("d", "", "")), t0.Add(4*time.Minute))
-	if wrote, err := f.WriteErrandCard(AgentID("local", "d"), 0, model.CardPatch{Needs: new("a review")}, "e-00000000000d", 0, t0.Add(5*time.Minute)); err != nil ||
-		!slices.Equal(wrote, []string{model.FieldNeeds}) {
-		t.Errorf("d's needs while a poll can't tell what it does: wrote %v, %v; want them written", wrote, err)
+	if c, err := f.WriteCard(AgentID("local", "d"), model.AuthorChief, 0, model.CardPatch{Needs: new("a review")}, t0.Add(5*time.Minute)); err != nil ||
+		c.Needs.Value != "a review" {
+		t.Errorf("d's needs while a poll can't tell what it does: %+v, %v; want them written", c.Needs, err)
 	}
 }
 
 // So after a daemon's start too, of an agent you parked: what the chief said it
 // needs goes with the next such write once its run has ended, stays while attn
 // can't tell what the agent does, and at work it has gone with the look that saw it.
-func TestErrandNeedsAfterAStart(t *testing.T) {
+func TestChiefsNeedsAfterAStart(t *testing.T) {
 	r := run("a", model.ActivityNeedsYou, model.BecauseTurnDone)
 	for _, tt := range []struct {
 		name  string
@@ -460,7 +456,7 @@ func TestErrandNeedsAfterAStart(t *testing.T) {
 			f := newFixture(t)
 			id := AgentID("local", "a")
 			f.Apply(snapshot(r), t0)
-			if _, err := f.WriteErrandCard(id, 0, model.CardPatch{Needs: new("an answer")}, "e-000000000001", 0, t0); err != nil {
+			if _, err := f.WriteCard(id, model.AuthorChief, 0, model.CardPatch{Needs: new("an answer")}, t0); err != nil {
 				t.Fatal(err)
 			}
 			f.act("a", model.ActionPark, model.ActionRequest{}, t0.Add(time.Minute))
@@ -475,7 +471,7 @@ func TestErrandNeedsAfterAStart(t *testing.T) {
 			if err != nil || was.Needs.Value != tt.before {
 				t.Fatalf("before the write: needs %q, %v; want %q", was.Needs.Value, err, tt.before)
 			}
-			if _, err := f.WriteErrandCard(id, was.Version, model.CardPatch{Needs: new("a review")}, "e-000000000002", 0, t0.Add(5*time.Minute)); err != nil {
+			if _, err := f.WriteCard(id, model.AuthorChief, was.Version, model.CardPatch{Needs: new("a review")}, t0.Add(5*time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			if c, err := f.Card(id, nil); err != nil || c.Needs.Value != tt.after {
@@ -546,46 +542,6 @@ func TestChiefsNeedsClearedAfterARestart(t *testing.T) {
 	}
 	if c, err := f.Card(AgentID("local", "b"), nil); err != nil || c.Needs.Value != "a review of #482" {
 		t.Errorf("b's needs, still needing you: %+v, %v; want them kept", c.Needs, err)
-	}
-}
-
-// The health line is the chief's alone: it writes the line, you can clear but
-// not write it, and it is cleared when its agent leaves the board, archived or
-// its run ended.
-func TestHealthLine(t *testing.T) {
-	f := newFixture(t)
-	f.Apply(snapshot(run("a", model.ActivityRunning, ""), run("b", model.ActivityRunning, "")), t0)
-	stuck := model.HealthLine{Verdict: model.VerdictStuck, Why: "TestSync failed 4 times the same way\x1b[31m"}
-	for _, key := range []string{"a", "b"} {
-		c, err := f.WriteCard(AgentID("local", key), model.AuthorChief, 0, model.CardPatch{Health: &stuck}, t0)
-		if err != nil || c.Health.Value != (model.HealthLine{Verdict: model.VerdictStuck, Why: "TestSync failed 4 times the same way[31m"}) ||
-			c.Health.By != model.AuthorChief || !c.Health.Changed {
-			t.Fatalf("the chief's health line on %s: %+v, %v", key, c.Health, err)
-		}
-	}
-	id := AgentID("local", "a")
-	_, err := f.WriteCard(id, model.AuthorYou, 1, model.CardPatch{Health: &model.HealthLine{Verdict: model.VerdictFine}}, t0)
-	if !errors.Is(err, ErrInvalid) {
-		t.Errorf("you writing it: %v, want ErrInvalid", err)
-	}
-	_, err = f.WriteCard(id, model.AuthorChief, 1, model.CardPatch{Health: &model.HealthLine{Verdict: "great"}}, t0)
-	if !errors.Is(err, ErrInvalid) {
-		t.Errorf("a verdict of no kind: %v, want ErrInvalid", err)
-	}
-	if c, err := f.WriteCard(id, model.AuthorYou, 1, model.CardPatch{Health: &model.HealthLine{}}, t0.Add(time.Minute)); err != nil || !c.Health.Value.Empty() || c.Health.By != model.AuthorYou {
-		t.Errorf("you clearing it: %+v, %v", c.Health, err)
-	}
-	if c, err := f.WriteCard(id, model.AuthorChief, 2, model.CardPatch{Health: &stuck}, t0.Add(2*time.Minute)); err != nil || c.Health.Value.Verdict != model.VerdictStuck {
-		t.Errorf("the chief writing it again once you cleared it: %+v, %v", c.Health, err)
-	}
-
-	f.act("a", model.ActionDone, model.ActionRequest{}, t0.Add(3*time.Minute))
-	if c, err := f.Card(id, nil); err != nil || !c.Health.Value.Empty() || c.Health.By != model.AuthorChief {
-		t.Errorf("a's health line once done: %+v, %v; want it cleared", c.Health, err)
-	}
-	f.Apply(snapshot(), t0.Add(4*time.Minute))
-	if c, err := f.Card(AgentID("local", "b"), nil); err != nil || !c.Health.Value.Empty() {
-		t.Errorf("b's health line once its run ended: %+v, %v; want it cleared", c.Health, err)
 	}
 }
 

@@ -21,4 +21,4 @@
  ▌        that it worked.                                                       
  ▌        … 7 more lines; the rest is in the session                            
  ────────────────────────────────────────────────────────────────────────────── 
-  n N  next · previous match   /  edit   esc  clear           ctrl+z  show less 
+  n N  next · previous match   /  edit   esc  clear   F  follow    z  show less 

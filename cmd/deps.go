@@ -120,6 +120,8 @@ type deps struct {
 	// runShown runs argv with env added and its output shown to you, fed stdin,
 	// or your terminal for nil.
 	runShown func(ctx context.Context, argv []string, stdin []byte, env ...string) error
+	// runEditor runs argv, your editor, in this terminal until it ends.
+	runEditor func(ctx context.Context, argv []string) error
 }
 
 // defaultHookDeps builds only the minimal dependencies needed by `attn hook`,
@@ -163,6 +165,7 @@ func defaultDeps() deps {
 		inTerminal: func() bool { return platform.IsTerminal(os.Stdin.Fd()) },
 		toTerminal: func() bool { return platform.IsTerminal(os.Stdout.Fd()) && platform.IsTerminal(os.Stderr.Fd()) },
 		runTUI:     tui.Run,
+		runEditor:  tui.Edit,
 		self:       executable.Self,
 		install: func(ctx context.Context, h home.Home, spec loginitem.Spec) (string, int, error) {
 			agent, err := loginAgent(h)

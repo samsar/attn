@@ -1,0 +1,44 @@
+ hosts      chief replied    ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ hosts (8) ────────────────────────────────╮ 
+ │▌ ● local                ◆ 4  ● 2  ◌ 1  ‖ 2 │ 
+ │  ● box                            ◆ 1  ● 1 │ 
+ │  ○ lab                          offline 1h │ 
+ │  ○ gpu                             refused │ 
+╭─ Add a host ─────────────────────────────────╮
+│                                              │
+│  › name           lower-case letters, dig…   │
+│    machine       new at exe  ›               │
+│    standalone    [ ] billed by the second …  │
+│    hooks         [x] each turn reaches the…  │
+│                                              │
+│  exe makes <name>-<6 hex>, tagged as attn's  │
+│  (3 at most), and attn puts itself there.    │
+│                                              │
+│                                              │
+│                                              │
+├──────────────────────────────────────────────┤
+│   enter  add host               esc  cancel  │
+╰──────────────────────────────────────────────╯
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ local                                      │ 
+ │                                            │ 
+ │ status    ok                               │ 
+ │ state     connected                        │ 
+ │ agents    9 (◆ 4  ● 2  ◌ 1  ‖ 2)           │ 
+ │ system    darwin/arm64                     │ 
+ │ location  this machine                     │ 
+ │                                            │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  ⏎  its agents →   d  details →   esc  board ← 

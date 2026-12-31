@@ -96,10 +96,10 @@ func TestRestartSavesThenStarts(t *testing.T) {
 	f.node.mu.Lock()
 	f.node.snap.Prompts = map[string][]node.Prompt{r.Key: {took}}
 	f.node.mu.Unlock()
-	f.srv.opts.Now = func() time.Time { return testNow.Add(2 * time.Second) }
+	f.at(2 * time.Second)
 	f.node.set(working)
 	f.srv.Sync()
-	f.srv.opts.Now = func() time.Time { return testNow.Add(time.Minute) }
+	f.at(time.Minute)
 	f.node.set(done)
 	f.srv.Sync()
 

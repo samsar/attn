@@ -366,3 +366,13 @@ func Snapshot(f Frame, w, h int, now time.Time) string {
 	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	return ansi.Strip(next.(Model).render())
 }
+
+// Edit runs argv, your editor on a file, in the terminal attn runs in, as the
+// board does: ctrl+c there is the editor's alone.
+func Edit(ctx context.Context, argv []string) error {
+	h := terminal.NewEditor(ctx, argv)
+	h.SetStdin(os.Stdin)
+	h.SetStdout(os.Stdout)
+	h.SetStderr(os.Stderr)
+	return h.Run()
+}

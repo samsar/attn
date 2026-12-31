@@ -48,7 +48,9 @@ func (*Adapter) Name() string { return "Claude Code" }
 // Launch returns the poll's claude with spec's arguments, or for a resume
 // or fresh begin the arguments that do it plus those of spec's that carry
 // over (ResumeArgs), in spec's environment via LaunchEnv. Claude accepts
-// any id to begin under, so a Begin is never refused.
+// any id to begin under, so a Begin is never refused. A first message goes
+// last, after --, so that none is read as an option; a resume, whose
+// conversation has it, gets none.
 func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
 	path, err := a.ClaudePath()
 	if err != nil {
@@ -61,7 +63,11 @@ func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
 	case spec.Begin != "":
 		args = Begin(spec.Begin, ResumeArgs(spec.Args))
 	}
-	return harness.Command{Argv: append([]string{path}, args...), Env: LaunchEnv(spec.Env)}, nil
+	argv := append([]string{path}, args...)
+	if spec.Prompt != "" && spec.Resume == "" {
+		argv = append(argv, "--", spec.Prompt)
+	}
+	return harness.Command{Argv: argv, Env: LaunchEnv(spec.Env)}, nil
 }
 
 // Matches reports whether argv runs Claude: an executable named claude

@@ -270,6 +270,14 @@ func replyWords(typ string, p replyPayload, h model.HarnessWords) string {
 		what = "the save prompt"
 	case p.Command:
 		what = "your command"
+	case p.Of == replyWake && typ == store.EventReplySent:
+		return "attn told the chief news of its agents: it " + sent
+	case p.Of == replyWake:
+		what = "attn's news of its agents"
+	case p.Of == replyMessage && typ == store.EventReplySent:
+		return "the chief of staff wrote to it: attn " + sent + ", and waits for " + word + " to take it"
+	case p.Of == replyMessage:
+		what = "the chief's message"
 	}
 	switch typ {
 	case store.EventReplySent:
@@ -330,6 +338,9 @@ func cardWords(e store.Event) string {
 	who := "you"
 	if e.Source == store.SourceChief {
 		who = "the chief of staff"
+	}
+	if e.Source == store.SourceAgent {
+		who = "it"
 	}
 	var p cardPayload
 	if json.Unmarshal(e.Payload, &p) == nil && p.Version > 0 {

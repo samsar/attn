@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/samsar/attn/internal/mcpserver"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/version"
 )
 
@@ -56,11 +58,16 @@ The chief of staff's desk (attn chief) runs it as attn mcp --as chief,
 which says so with every request: the daemon serves it the chief's
 tools, and its log names the chief beside attn-mcp. It gets the same
 reads, its memory's tools beside them (memory_wake, memory_recall,
-memory_zoom, memory_note and memory_forget), and its change tools
-(write_card, propose and proposals), which no other attn mcp serves.`,
+memory_note and memory_forget), its change tools (write_card, propose
+and proposals) and those of its tasks (tasks, start_task, message_agent,
+end_task, leave_alone and tell_person), which no other attn mcp serves.
+
+An agent the chief starts gets one of its own, for its session alone, as
+attn mcp --as task:<id>, the task's id: the reads, and card, which writes
+the agent's own card and no other.`,
 		Args: func(_ *cobra.Command, _ []string) error {
-			if as != "" && as != chiefRef {
-				return fmt.Errorf("attn mcp --as takes chief, not %q", as)
+			if id, task := strings.CutPrefix(as, model.TaskActor); as != "" && as != chiefRef && (!task || id == "") {
+				return fmt.Errorf("attn mcp --as takes chief or task:<id>, not %q", as)
 			}
 			return nil
 		},
@@ -75,12 +82,16 @@ memory_zoom, memory_note and memory_forget), and its change tools
 				c = c.Acting(as)
 			}
 			o := mcpserver.Options{Version: version.Version, Now: d.now, Log: d.stderr, Home: d.getenv("HOME")}
-			if as == chiefRef {
-				o.Memory, o.Proposals = c, c
+			switch as {
+			case "":
+			case chiefRef:
+				o.Memory, o.Proposals, o.Tasks = c, c, c
+			default:
+				o.OwnCard = c
 			}
 			return mcpserver.Relay(ctx, c, c, o, d.stdin, d.stdout)
 		},
 	}
-	cmd.Flags().StringVar(&as, "as", "", "whom it serves, which chooses its tools and names it in the daemon's log: chief, for the chief of staff's desk, its memory's tools beside the reads")
+	cmd.Flags().StringVar(&as, "as", "", "whom it serves, which chooses its tools and names it in the daemon's log: chief, for the chief of staff's desk, or task:<id>, for the agent of that task of its")
 	return cmd
 }

@@ -11,8 +11,8 @@ import (
 	"github.com/samsar/attn/internal/keys"
 )
 
-// Search as you type, on the board, in Archived, in Search, on a table of agents
-// and in a transcript (docs/ui.md): / opens a box in the status bar, as in vim
+// Search as you type, on the board, in Archived, in Search, in the library, on a
+// table of agents and in a transcript (docs/ui.md): / opens a box in the status bar, as in vim
 // and less, and each key re-runs the search, selecting the first match, or a
 // transcript's nearest (find.go): on the daemon, or over a table's own rows.
 // ↑ and ↓ move through matches meanwhile, since ← and → edit the words. Enter
@@ -192,6 +192,10 @@ func (m Model) typing() (s search, count string, keeps, ok bool) {
 	case m.said.open:
 		if m.said.search.typing {
 			return m.said.search, m.saidTypingCount(), true, true
+		}
+	case m.library.open:
+		if m.library.search.typing {
+			return m.library.search, m.libraryTypingCount(), true, true
 		}
 	case m.archived.open:
 		if m.archived.search.typing {

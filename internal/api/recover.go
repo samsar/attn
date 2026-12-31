@@ -407,7 +407,7 @@ func (s *Server) startResumeRun(ctx context.Context, res state.Resume, env []str
 	}
 	spec := node.RunSpec{ID: res.Op.Run, Harness: res.Harness, Dir: res.Dir, Args: res.Args, Env: env, Resume: res.Session}
 	if afresh {
-		spec.Resume, spec.Begin = "", res.Session
+		spec.Resume, spec.Begin, spec.Prompt = "", res.Session, s.firstMessage(res)
 	}
 	if s.isChief(res.Dir) {
 		var err error

@@ -16,9 +16,9 @@ import (
 )
 
 // The look in every scheme: the board, an agent view, Archived and the
-// chief view with its errands, and the board's top line saying the desk
-// waits and errands pause, at each checked size, painted cell by cell and
-// compared with testdata/<frame>.paint (whose text is the frame's .golden).
+// chief view, and the board's top line saying the desk waits, at each
+// checked size, painted cell by cell and compared with
+// testdata/<frame>.paint (whose text is the frame's .golden).
 // One paint holds for dark, light, and auto over dark and light terminals:
 // each surface and edge plays the same role in all of them, whatever its
 // color.
@@ -97,16 +97,15 @@ func TestLook(t *testing.T) {
 		{"end_working", endWorking},
 		{"drop_hosted", dropHosted},
 		{"chief_needs_you", chiefWaitingModel},
-		{"chief_view", chiefViewModel},
-		{"chief_paused", func(t *testing.T, w, h int) Model {
-			desk := deskAgent(false)
-			m, _ := pausedModel(t, chiefOf(&desk, true), w, h)
+		{"chief_tasks", func(t *testing.T, w, h int) Model {
+			m, _ := tasksModel(t, tasksFixture(), w, h)
+			return press(t, m, "j")
+		}},
+		{"chief_task", func(t *testing.T, w, h int) Model {
+			m, _ := taskOpen(t, "find the importer's leak", w, h)
 			return m
 		}},
-		{"chief_view_errands", func(t *testing.T, w, h int) Model {
-			m, _ := errandsModel(t, someErrands(), w, h)
-			return m
-		}},
+		{"chief_desk", func(t *testing.T, w, h int) Model { return deskOpen(t, chiefViewModel(t, w, h)) }},
 		{"memory", func(t *testing.T, w, h int) Model {
 			m, _ := memoryModel(t, w, h)
 			return press(t, m, "j")
@@ -377,7 +376,7 @@ func TestLookColors(t *testing.T) {
 	shortOpened, cmd := pressCmd(t, press(t, short, "j", "j"), "d")
 	shortOpened = settle(t, shortOpened, cmd)
 	chief, _ := showing(t, viewChief, 120, 32)
-	fromChief := switchBy(t, chief, "g", "j", "enter")
+	fromChief := switchBy(t, chiefWithProposals(t, 120, 32), "enter")
 	hosts, _ := showing(t, viewHosts, 120, 32)
 	frames := []struct {
 		name  string

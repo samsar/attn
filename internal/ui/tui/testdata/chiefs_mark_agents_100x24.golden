@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                                                          ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                           claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search  7 library ──────────────────────────── 
+                                                                                                    
+ ╭─ agents (12) ──────────────────────────────────────────────────────────────────────────────────╮ 
+ │  TITLE                     STATE         FOLDER      NOW                       CONTEXT   SINCE │ 
+ │▌ M5 weekly digest ◇        ◆ needs you   curio       input needed                  63%     14m │ 
+ │  token refresh, safely ◇   ◆ needs you   atlas       approve Bash: git push…       41%     32m │ 
+ │  nightly import ◇          ✖ needs you   curio       failed                         3%      3h │ 
+ │  design attn ◇             ◆ needs you   attn        turn done                     61%      5m │ 
+ │  git-repos-q6 ◇            ◆ needs you   git-repos   turn done                       –      2h │ 
+ │  ingest pipeline perf      ● running     curio       busy                          88%      4h │ 
+ │  bump protos in 4 repos    ● running     atlas       busy                          88%     12m │ 
+ │  ~                         ● running     ~           busy                            –     45s │ 
+ │  curio M5 review           ◌ waiting     curio       waiting: review               38%      2h │ 
+ │  deploy atlas              ◌ waiting     atlas       waiting until 15:00            5%     20m │ 
+ │  SRE review notes          ‖ paused      attn        paused until Mon 09:00        54%      3d │ 
+ │  flaky test hunt           ‖ paused      atlas       paused · ended                  –      2d │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ │                                                                                                │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+  ⏎  go to its iTerm2 tab ↗   d  details →   /  search   esc  board ←       ?  keys    z  show less 

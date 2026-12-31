@@ -16,8 +16,8 @@ import (
 // daemon answers with every string cleaned; and sql, one read-only statement
 // over views of a copy of attn.db (GET /v1/sql).
 
-// statsIn is the input of every stats tool except stats_tokens and
-// stats_usage.
+// statsIn is the input of the stats tools whose rows are an agent's or a
+// project's, stats_tokens' aside.
 type statsIn struct {
 	model.StatsQuery
 }
@@ -36,14 +36,14 @@ func (tokensIn) constrain(s *jsonschema.Schema) {
 	constrainQuery(s, model.ByDay, model.ByProject, model.ByAgent, model.ByHarness, model.ByModel)
 }
 
-// usageIn is stats_usage's input: the account's windows belong to no agent
-// or project.
-type usageIn struct {
+// rangeIn is the input of stats_usage and stats_chief, which count nothing by
+// agent or project.
+type rangeIn struct {
 	From string `json:"from,omitempty" jsonschema:"the first day counted, a local date (YYYY-MM-DD); six days before to unless given"`
 	To   string `json:"to,omitempty" jsonschema:"the last day counted, a local date (YYYY-MM-DD); today unless given, and never after it"`
 }
 
-func (usageIn) constrain(s *jsonschema.Schema) { constrainDates(s) }
+func (rangeIn) constrain(s *jsonschema.Schema) { constrainDates(s) }
 
 // constrainQuery sets, in a stats tool's input schema, from and to as dates
 // and by to up to two of keys.
@@ -181,7 +181,7 @@ func (t tools) statsTokens(ctx context.Context, in tokensIn) (string, model.Toke
 	return statsText(out.StatsHead, lines), out, nil
 }
 
-func (t tools) statsUsage(ctx context.Context, in usageIn) (string, model.UsageStats, error) {
+func (t tools) statsUsage(ctx context.Context, in rangeIn) (string, model.UsageStats, error) {
 	var out model.UsageStats
 	if err := t.r.Stats(ctx, model.StatsUsage, model.StatsQuery{From: in.From, To: in.To}, &out); err != nil {
 		return "", model.UsageStats{}, err
@@ -307,22 +307,13 @@ func windowNamer(out *model.UsageStats) func(model.UsageKeys) string {
 	}
 }
 
-func (t tools) statsChief(ctx context.Context, in statsIn) (string, model.ChiefStats, error) {
+func (t tools) statsChief(ctx context.Context, in rangeIn) (string, model.ChiefStats, error) {
 	var out model.ChiefStats
-	if err := t.r.Stats(ctx, model.StatsChief, in.StatsQuery, &out); err != nil {
+	if err := t.r.Stats(ctx, model.StatsChief, model.StatsQuery{From: in.From, To: in.To}, &out); err != nil {
 		return "", model.ChiefStats{}, err
 	}
 	cleanHead(&out.StatsHead)
-	lines := make([]string, 0, len(out.Rows)+len(out.Desk)+1)
-	for i := range out.Rows {
-		r := &out.Rows[i]
-		cleanKeys(&r.StatsKeys)
-		lines = append(lines, rowText(r.StatsKeys,
-			num{"errands", r.Errands}, num{"done", r.Done}, num{"failed", r.Failed}, num{"stale", r.Stale},
-			num{"skipped", r.Skipped}, num{"for_turn", r.ForTurn}, num{"for_opened", r.ForOpened},
-			num{"for_tripwire", r.ForTripwire}, num{"tokens_in", r.TokensIn}, num{"tokens_out", r.TokensOut},
-			num{"tokens_cached", r.TokensCached}, num{"fields_written", r.FieldsWritten}, num{"fields_yours", r.FieldsYours})+fmt.Sprintf(", cost_usd %.2f", r.CostUSD))
-	}
+	lines := make([]string, 0, len(out.Desk)+len(out.Proposals)+2)
 	if len(out.Desk) > 0 {
 		lines = append(lines, "the desk's own tokens:")
 	}

@@ -11,7 +11,7 @@ import (
 )
 
 // The zen view (docs/ui.md) shows the least each screen can; full shows
-// everything, and the zen key (ctrl+z by default) toggles between them on any
+// everything, and the zen key (z by default) toggles between them on any
 // screen. Overlays look the same in both. The choice is config.yaml's view:,
 // which the daemon serves with the keys and saves as it saves the theme.
 

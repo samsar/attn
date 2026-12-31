@@ -302,6 +302,10 @@ func (p parser) user(raw rawLine) {
 // shell command (!) or memory (#) the user typed.
 const taggedNames = `local-command-stdout|local-command-stderr|bash-input|bash-stdout|bash-stderr|user-memory-input`
 
+// taskNotification begins what Claude Code says as the user as a background task
+// ends.
+const taskNotification = "<task-notification>"
+
 // commandName and the rest are the tags Claude Code writes non-prompt user
 // actions in, as of 2.1.292.
 var (
@@ -317,7 +321,7 @@ var (
 func (p parser) said(s string, system bool) {
 	t := strings.TrimSpace(s)
 	switch {
-	case strings.HasPrefix(t, "<task-notification>"):
+	case strings.HasPrefix(t, taskNotification):
 		p.task(t)
 	case system, strings.HasPrefix(t, "<local-command-caveat>"):
 	case strings.HasPrefix(t, "[Request interrupted"):
@@ -531,10 +535,10 @@ func (in callInput) line() string {
 	// bare value it has no name to recognize. Known tools' fields are their
 	// own context and stay off the line.
 	if !in.known && in.field != "" && first != "" {
-		// Quote the value so a secret with spaces is one value the errand's
-		// scrubber can take whole, not its first word. Cut inside the quotes
-		// if it would not fit, so the closing quote the scrubber needs is
-		// never the part that falls off.
+		// Quote the value so a secret with spaces is one value a scrubber
+		// can take whole, not its first word. Cut inside the quotes if it
+		// would not fit, so the closing quote a scrubber needs is never the
+		// part that falls off.
 		room := inputRunes - utf8.RuneCountInString(in.field) - 1
 		q := strconv.Quote(first)
 		if n := utf8.RuneCountInString(q); n > room {

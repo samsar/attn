@@ -27,14 +27,6 @@ type cardOut struct {
 	Needs        fieldOut[string]    `json:"needs" jsonschema:"what it needs from the user"`
 	Decisions    fieldOut[[]string]  `json:"decisions"`
 	Links        fieldOut[[]linkOut] `json:"links"`
-	Health       fieldOut[healthOut] `json:"health" jsonschema:"how it is going: the chief of staff's own verdict and why, which the chief alone writes; empty while there is none"`
-}
-
-// healthOut is a card's health line: the chief's verdict (fine, watch or
-// stuck) and why.
-type healthOut struct {
-	Verdict string `json:"verdict,omitempty" jsonschema:"fine, watch or stuck"`
-	Why     string `json:"why,omitempty"`
 }
 
 // fieldOut is a card field: its value, and who wrote it, when and at which
@@ -59,10 +51,6 @@ func cardOf(a model.Agent, c model.Card) cardOut {
 		Goal: fieldOf(c.Goal), DoneWhen: fieldOf(c.DoneWhen), Stands: fieldOf(c.Stands), NextStep: fieldOf(c.NextStep), Needs: fieldOf(c.Needs),
 		Decisions: fieldOut[[]string]{Value: []string{}, By: string(c.Decisions.By), At: c.Decisions.At, Version: c.Decisions.Version, Changed: c.Decisions.Changed},
 		Links:     fieldOut[[]linkOut]{Value: []linkOut{}, By: string(c.Links.By), At: c.Links.At, Version: c.Links.Version, Changed: c.Links.Changed},
-		Health: fieldOut[healthOut]{
-			Value: healthOut{Verdict: string(c.Health.Value.Verdict), Why: clean(c.Health.Value.Why)},
-			By:    string(c.Health.By), At: c.Health.At, Version: c.Health.Version, Changed: c.Health.Changed,
-		},
 	}
 	for _, d := range c.Decisions.Value {
 		out.Decisions.Value = append(out.Decisions.Value, clean(d))
@@ -92,9 +80,6 @@ func cardText(c cardOut, now time.Time) string {
 		if f.f.Value != "" {
 			fmt.Fprintf(&s, "%s: “%s” (%s)\n", f.name, f.f.Value, written(f.f.By, f.f.At, f.f.Version, f.f.Changed, now))
 		}
-	}
-	if h := c.Health; h.Value != (healthOut{}) {
-		fmt.Fprintf(&s, "how it's going: %s: “%s” (%s)\n", h.Value.Verdict, h.Value.Why, written(h.By, h.At, h.Version, h.Changed, now))
 	}
 	if d := c.Decisions; len(d.Value) > 0 {
 		fmt.Fprintf(&s, "decisions (%s):\n", written(d.By, d.At, d.Version, d.Changed, now))

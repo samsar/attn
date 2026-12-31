@@ -1,0 +1,24 @@
+ ┌┐┼┼┌┐                                                      ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                       claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── chief › task  fix the flaky import test ─────────────────────────────────── 
+                                                                        ?  keys 
+
+  you asked   “fix the flaky import test and look into the memory      58m ago  
+              leak”                                                             
+  state       ● running · Bash: go test ./importer -count=10 · 38m              
+                                                                                
+  stands    ▌ in review, round 2                                                
+                                                                                
+  steps     ▌ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2 of 5                          
+            ▌ ✓ Find why it fails                                               
+            ▌ ✓ Fix the race                                                    
+            ▌ ● Run it ten times in a row                                       
+            ▌ ○ Second review                                                   
+            ▌ ○ Open the pull request                                           
+ ▼ 19 more lines · j or ↓ scrolls down                                          
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────╮ 
+ │ folder    /Users/test/src/importer   harness   Claude Code 2.1.304         │ 
+ │ started   1h ago                     model     opus-5-5                    │ 
+ ╰────────────────────────────────────────────────────────────────────────────╯ 
+ ────────────────────────────────────────────────────────────────────────────── 
+  ⏎  open here   X  drop   esc  chief ←   j/k  ↓/↑                 z  show less 

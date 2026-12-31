@@ -57,12 +57,14 @@ var (
 	ErrProposalStale = errors.New("the proposal moved on")
 )
 
-// FromDesk is where a proposal or a card write of the chief's desk came
-// from: its conversation, and when its turn began, which the caps count
-// from (zero when it isn't running a turn).
+// FromDesk is where a proposal, a card write or a task of the chief's desk
+// came from: its conversation, and when its turn began, which the caps count
+// from (zero when it isn't running a turn). Prompt is when the prompt of yours
+// that the turn answers was written, zero where attn couldn't tell.
 type FromDesk struct {
-	Ref  string
-	Turn time.Time
+	Ref    string
+	Turn   time.Time
+	Prompt time.Time
 }
 
 // proposalPayload is a proposal event's payload: the proposal, its kind and
@@ -278,8 +280,6 @@ func proposable(name string) error {
 		return nil
 	case model.FieldLinks:
 		return refuse(ErrInvalid, "attn takes no proposals of links yet")
-	case model.FieldHealth:
-		return refuse(ErrInvalid, "how it's going is the card errands' alone")
 	}
 	return refuse(ErrInvalid, "a card has no field %q", textutil.Clean(name, 20))
 }
@@ -777,7 +777,7 @@ func (s *State) AcceptProposal(id string, process model.ProcessChoice, now time.
 		}
 		req := st.Request()
 		req.Process = process
-		res, err := s.act(store.SourceYou, p.AgentID, st.Action, req, "proposal:"+p.ID, now, &p)
+		res, err := s.act(p.AgentID, st.Action, req, "proposal:"+p.ID, now, acting{source: store.SourceYou, accepting: &p})
 		if err != nil {
 			return model.ProposalAnswer{}, err
 		}
@@ -963,6 +963,16 @@ func (s *State) Proposals(q model.ProposalsQuery) (model.Proposals, error) {
 	views, err := s.proposalViews(rows)
 	out.Proposals = append(out.Proposals, views...)
 	return out, err
+}
+
+// agentShown returns agent id as clients see it, zero when attn no longer keeps
+// it. Callers hold mu.
+func (s *State) agentShown(id string) model.Agent {
+	a, err := s.followed(id)
+	if err != nil {
+		return model.Agent{}
+	}
+	return s.view(a)
 }
 
 // proposalNow is p as clients show it. Callers hold mu, which it keeps.

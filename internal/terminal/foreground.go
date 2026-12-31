@@ -31,6 +31,8 @@ type foreground struct {
 	fd    uintptr
 	found *term.State
 	group int
+	// started, unless nil, is called once what run runs has started, as pid.
+	started func(pid int)
 }
 
 // foregroundOf is terminal r's foreground, if it is the board's; not where r
@@ -67,6 +69,9 @@ func (f foreground) run(cmd *exec.Cmd) (loud func() error, ran error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Foreground: true, Ctty: int(f.fd)}
 	if err := cmd.Start(); err != nil {
 		return f.back(), err
+	}
+	if f.started != nil {
+		f.started(cmd.Process.Pid)
 	}
 	err := tty.FromBackground(func() error { return f.lend(&q) })
 	if err != nil {

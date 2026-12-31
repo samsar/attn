@@ -1,6 +1,6 @@
  ┌┐┼┼┌┐                                                                               chief replied  ◆ 5  ● 3  ◌ 2  ‖ 2 
  └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
- ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search ─────────────────────────────────────────────────────────── 
+ ── 1 board  2 agents  3 hosts  4 chief  5 memory  6 search  7 library ──────────────────────────────────────────────── 
   /atlas                                                                                                                
  ╭─ agents (4 of 12) ─────────────────────────────────────────────────────────────────────────────────────────────────╮ 
  │  TITLE                 STATE         HOST    FOLDER      NOW                  HARNESS   MODEL      CONTEXT   SINCE │ 
@@ -29,4 +29,4 @@
  │                                                                                                                    │ 
  │                                                                                                                    │ 
  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
-  ⏎  go to its Ghostty tab ↗   d  details →   /  edit   esc  clear   p  park               ?  keys    ctrl+z  show less 
+  ⏎  go to its Ghostty tab ↗   d  details →   /  edit   esc  clear   p  park   w  waiting on…   ?  keys    z  show less 

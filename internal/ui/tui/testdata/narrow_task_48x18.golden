@@ -1,0 +1,18 @@
+ chief › find the importer's leak           ◆ 5 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ◆ needs you · turn done · 4m                   
+                                                
+ needs you                                      
+ ▌ which release the fix goes in                
+ ▌ ⏎ goes to it, to answer there                
+                                                
+ you asked                              58m ago 
+ ▌ “fix the flaky import test and look into the 
+ ▌ memory leak”                                 
+                                                
+ stands                                         
+ ▌ the leak is in the batch reader; the fix is  
+ ▌ ready                                        
+                                                
+ ▼ 32 more lines                                
+  ⏎  open here   X  drop   esc  chief ←         

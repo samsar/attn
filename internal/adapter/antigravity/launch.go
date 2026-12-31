@@ -38,11 +38,15 @@ const homeName = ".gemini"
 // agy names a conversation itself, so there is none to begin under an id
 // (RunSpec.Begin). It refuses, wrapping node.ErrCantStart, an agy it can't find (on a
 // host node.ErrNotInstalled), one from before those attn has looked at, and one that
-// would keep its conversations where attn doesn't look.
+// would keep its conversations where attn doesn't look; and a first message
+// (RunSpec.Prompt).
 //
 // Of its own it gives agy which conversation to open and noServer, and nothing that
 // has agy ask you less than your settings do.
 func (a *Adapter) Launch(spec node.RunSpec) (harness.Command, error) {
+	if err := spec.NoPrompt(a.Name()); err != nil {
+		return harness.Command{}, err
+	}
 	path := a.Path()
 	if err := a.cantRun(path); err != nil {
 		return harness.Command{}, err

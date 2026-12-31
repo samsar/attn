@@ -93,26 +93,34 @@ func (s *State) view(a agent) model.Agent {
 		Restart:     s.restartView(a),
 		Move:        s.moveView(a),
 		Parent:      s.parentOf(a),
+		Task:        s.taskOf[rec.ID],
 		Actions:     actionsFor(st, rec, a.activity != model.ActivityEnded, s.resumable(a)),
 		// Set only while its host doesn't answer and its machine isn't running.
 		Machine:      a.machine,
 		MachineSince: a.machineSince,
 	}
-	return withYourTitle(v, rec.Card.Title)
+	return withGivenTitle(v, rec.Card)
 }
 
 // leftOf returns how and when an agent in state st left the board, or nil while
-// on it. Done means you marked it, or its hooks said you ended its session;
-// only you drop one; ended while active means its process ended on its own.
+// on it. Done means you or the chief marked it, or its hooks said you ended its
+// session; ended while active means its process ended on its own.
 func leftOf(st model.State, rec store.Agent, since time.Time) *model.Left {
 	switch st {
 	case model.StateDone:
 		how := model.LeftMarkedDone
-		if rec.Intent.By == store.SourceHook {
+		switch rec.Intent.By {
+		case store.SourceHook:
 			how = model.LeftEndedSession
+		case store.SourceChief:
+			how = model.LeftChiefDone
+		case store.SourceYou, store.SourcePoll, store.SourceTimer, store.SourceAttn, store.SourceAgent:
 		}
 		return &model.Left{How: how, At: since}
 	case model.StateDropped:
+		if rec.Intent.By == store.SourceChief {
+			return &model.Left{How: model.LeftChiefDropped, At: since}
+		}
 		return &model.Left{How: model.LeftDropped, At: since}
 	case model.StateEnded:
 		return &model.Left{How: model.LeftProcessEnded, At: since}
@@ -121,14 +129,17 @@ func leftOf(st model.State, rec store.Agent, since time.Time) *model.Left {
 	return nil
 }
 
-// withYourTitle returns v with your title, when you gave one, in place of
-// Claude's, which it keeps as its session's title.
-func withYourTitle(v model.Agent, yours string) model.Agent {
-	if yours == "" {
+// withGivenTitle returns v with the title on card, when you or the chief gave
+// one, in place of Claude's, which it keeps as its session's title.
+func withGivenTitle(v model.Agent, card store.Card) model.Agent {
+	if card.Title == "" {
 		return v
 	}
 	v.SessionTitle, v.SessionTitleSource = v.Title, v.TitleSource
-	v.Title, v.TitleSource = yours, model.TitleFromYou
+	v.Title, v.TitleSource = card.Title, model.TitleFromYou
+	if card.TitleBy == model.AuthorChief {
+		v.TitleSource = model.TitleFromChief
+	}
 	return v
 }
 

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -31,7 +30,7 @@ func memoryServed(t *testing.T, w, h int) (Model, *fakeAPI) {
 	m, api, _ := chiefModel(t, chiefOf(&desk, true), w, h)
 	api.memory = model.Memory{
 		Scopes: []model.MemoryScope{{Scope: "you", Notes: 3, Forgotten: 1}, {Scope: "project:/Users/test/projects/attn", Notes: 1}},
-		Notes:  4, Due: 2, MergedAt: testNow.Add(-time.Hour), Waits: "it merges at 10:42, 10 minutes after the first came due",
+		Notes:  4,
 		Unreached: "a forget doesn't reach attn's backups of attn.db until they roll off (7 daily copies, 3 before a change), " +
 			"nor Claude's own transcripts of the desk's conversations, which are yours as any session's are",
 	}
@@ -123,9 +122,9 @@ func TestMemorySearch(t *testing.T) {
 }
 
 // The memory is a table in a box: memory and how many notes it holds in
-// its top edge, of which a search matched those read; the location bar has
-// what waits to be merged; under the rows, a forget's question in place of
-// what a forget can't reach; none read, how notes come.
+// its top edge, of which a search matched those read; under the rows, a
+// forget's question in place of what a forget can't reach; none read, how
+// notes come.
 func TestMemoryInABox(t *testing.T) {
 	m, _ := memoryModel(t, 120, 32)
 	screen := ansi.Strip(m.View().Content)
@@ -134,10 +133,7 @@ func TestMemoryInABox(t *testing.T) {
 			t.Errorf("the memory lacks %q:\n%s", want, screen)
 		}
 	}
-	if words := locationWords(m); !strings.HasPrefix(words, "2 to merge · merged") {
-		t.Errorf("the location bar %q", words)
-	}
-	if s := statusWords(m); !strings.HasSuffix(s, "? keys ctrl+z show less") {
+	if s := statusWords(m); !strings.HasSuffix(s, "? keys z show less") {
 		t.Errorf("the status bar %q, want ? keys at its right", s)
 	}
 	asked := ansi.Strip(press(t, m, "j", "x").View().Content)
@@ -162,39 +158,39 @@ func TestMemoryInABox(t *testing.T) {
 	}
 }
 
-// The chief's view says when the desk next changes shift, how the last
-// went and what memory holds; earlier desks are listed, Enter asking
-// before it resumes one.
-func TestChiefShiftAndEarlierDesks(t *testing.T) {
+// The desk's page says what a new desk keeps, and lists the earlier desks you can go
+// back to with the last thing you asked in each, Enter asking before it resumes one.
+func TestEarlierDesks(t *testing.T) {
 	desk := deskAgent(false)
 	c := chiefOf(&desk, true)
-	c.Lifecycle = &model.ChiefLifecycle{
-		Claude: "2.1.327", Installed: "2.1.327",
-		Shift: model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily, Waits: "you to leave it, or 2 minutes without a key",
-			Last: &model.ChiefShiftLast{At: testNow.Add(-9 * time.Hour), Why: model.BeganDaily, Handoff: model.HandoffDone, Lines: 5}},
-	}
-	c.Memory = &model.ChiefMemory{Notes: 412, Due: 3, MergedAt: testNow.Add(-20 * time.Minute)}
+	c.Lifecycle = &model.ChiefLifecycle{Claude: "2.1.327", Installed: "2.1.327"}
+	c.Memory = &model.ChiefMemory{Notes: 412}
 	c.Desks = []model.ChiefDeskPast{
-		{Agent: "a-0000000000d1", BeganAt: testNow.Add(-33 * time.Hour), BeganWhy: model.BeganFirst, EndedAt: testNow.Add(-9 * time.Hour),
-			Handoff: model.HandoffDone, Lines: 5, Resumable: true},
-		{Agent: "a-0000000000d2", BeganAt: testNow.Add(-80 * time.Hour), BeganWhy: model.BeganAsked, EndedAt: testNow.Add(-33 * time.Hour), Resumable: false},
+		{Agent: "a-0000000000d1", BeganAt: testNow.Add(-33 * time.Hour), EndedAt: testNow.Add(-9 * time.Hour), Resumable: true, Asked: "which cache design was simpler?"},
+		{Agent: "a-0000000000d2", BeganAt: testNow.Add(-80 * time.Hour), EndedAt: testNow.Add(-33 * time.Hour), Asked: "gone with its transcript"},
+		{Agent: "a-0000000000d3", BeganAt: testNow.Add(-81 * time.Hour), EndedAt: testNow.Add(-80 * time.Hour), Resumable: true},
 	}
 	m, api, _ := chiefModel(t, c, 120, 40)
 	m, _ = m.openChief()
-	screen := ansi.Strip(send(t, m, tea.WindowSizeMsg{Width: 120, Height: 40}).View().Content)
-	for _, want := range []string{
-		"shift change due · waits for you to leave it, or 2 minutes without a key",
-		"last shift   9h ago · you were away 6 hours · handoff 5 lines",
-		"memory       412 notes · 3 to merge · merged",
-		"EARLIER DESKS", "its transcript is gone",
-	} {
+	m = deskOpen(t, m)
+	screen := ansi.Strip(m.View().Content)
+	for _, want := range []string{deskPurpose, "n begins one with an empty context. It keeps your 412 notes.", "earlier", "“which cache design was simpler?”", "you asked nothing there"} {
 		if !strings.Contains(screen, want) {
-			t.Errorf("the chief's view lacks %q:\n%s", want, screen)
+			t.Errorf("the desk's page lacks %q:\n%s", want, screen)
 		}
 	}
+	if strings.Contains(screen, "gone with its transcript") || len(m.chief.Desks) != 2 {
+		t.Errorf("the desk's page has a desk it can't go back to:\n%s", screen)
+	}
+	if narrow := statusWords(send(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})); !strings.Contains(narrow, "n new desk") {
+		t.Errorf("80 columns wide, the desk's page doesn't name n: %q", narrow)
+	}
 	m = press(t, m, "enter")
-	if m.resuming == nil || !strings.Contains(ansi.Strip(m.View().Content), "y resumes it") {
+	if m.resuming == nil || !strings.Contains(ansi.Strip(m.View().Content), "Resume the desk begun ") {
 		t.Fatalf("Enter on an earlier desk didn't ask:\n%s", ansi.Strip(m.View().Content))
+	}
+	if kept := press(t, m, "n"); kept.resuming != nil || kept.opening != nil || kept.chiefIn != chiefDesk {
+		t.Errorf("n: resuming %v, opening %v, level %v", kept.resuming, kept.opening, kept.chiefIn)
 	}
 	m, cmd := pressCmd(t, m, "y")
 	if cmd == nil || m.opening == nil {
@@ -205,40 +201,8 @@ func TestChiefShiftAndEarlierDesks(t *testing.T) {
 	if len(api.chiefStarts) != 1 || api.chiefStarts[0].Desk != "a-0000000000d1" {
 		t.Errorf("asked %+v", api.chiefStarts)
 	}
-	m = press(t, m, "j")
-	if m = press(t, m, "enter"); m.resuming != nil {
-		t.Error("Enter asked to resume a desk whose transcript is gone")
-	}
 	if !slices.ContainsFunc(m.paletteItems(), func(it paletteItem) bool { return it.name == memoryRow }) {
 		t.Error("the palette has no Memory")
-	}
-}
-
-// ~ while a shift change is due says so, and, while its handoff runs, waits
-// for the new desk, asking again, before it opens one.
-func TestChiefKeyWaitsForTheShift(t *testing.T) {
-	synctest.Test(t, chiefKeyWaitsForTheShift)
-}
-
-func chiefKeyWaitsForTheShift(t *testing.T) {
-	desk := deskAgent(false)
-	c := chiefOf(&desk, true)
-	c.Lifecycle = &model.ChiefLifecycle{Shift: model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily}}
-	m, api, _ := chiefModel(t, c, 120, 32)
-	handing := c
-	handing.Lifecycle = &model.ChiefLifecycle{Shift: model.ChiefShift{Rule: model.RotateDaily, Due: model.BeganDaily, HandingOff: time.Now()}}
-	api.startedChief = handing
-	newDesk := deskAgent(false)
-	newDesk.ID = "a-0000000000ee"
-	api.chief = chiefOf(&newDesk, true)
-	m, cmd := pressCmd(t, m, "~")
-	if m.opening == nil || m.opening.what != "Changing the chief's shift" {
-		t.Fatalf("~ with a shift due: opening %v", m.opening)
-	}
-	start, _ := opens(t, cmd)
-	got := start().(chiefStartedMsg)
-	if got.err != nil || got.chief.Desk == nil || got.chief.Desk.ID != "a-0000000000ee" {
-		t.Errorf("waited for %+v, %v; want the new desk", got.chief.Desk, got.err)
 	}
 }
 
@@ -290,7 +254,7 @@ func TestMemoryReadsAgainAsItMoves(t *testing.T) {
 	update := func(notes int) {
 		t.Helper()
 		c := m.chief
-		c.Memory = &model.ChiefMemory{Notes: notes, MergedAt: testNow}
+		c.Memory = &model.ChiefMemory{Notes: notes}
 		next, cmd := m.Update(dataMsg{board: api.f.Board, status: api.f.Status, usage: &api.f.Usage, chief: &c, at: testNow})
 		m = next.(Model)
 		if cmd != nil {
@@ -358,10 +322,5 @@ func TestMemoryReadsAgainWithNoDesk(t *testing.T) {
 	}
 	if screen := ansi.Strip(m.View().Content); strings.Contains(screen, "zebracorn") || len(m.mem.notes) != 0 {
 		t.Errorf("the Memory view after the forget still shows %d notes:\n%s", len(m.mem.notes), screen)
-	}
-	m = press(t, m, "esc")
-	m, _ = m.openChief()
-	if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, "memory       0 notes") {
-		t.Errorf("the chief's view with no desk says nothing of memory:\n%s", screen)
 	}
 }

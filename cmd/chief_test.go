@@ -204,10 +204,10 @@ func TestChiefRefused(t *testing.T) {
 	}
 }
 
-// attn mcp --as takes only chief.
+// attn mcp --as takes only chief and a task.
 func TestMCPAs(t *testing.T) {
 	c := &testCLI{t: t}
-	if code := c.run("mcp", "--as", "boss"); code == 0 || !strings.Contains(c.stderr.String(), `attn mcp --as takes chief, not "boss"`) {
+	if code := c.run("mcp", "--as", "boss"); code == 0 || !strings.Contains(c.stderr.String(), `attn mcp --as takes chief or task:<id>, not "boss"`) {
 		t.Errorf("exit %d, said %q", code, c.stderr.String())
 	}
 }

@@ -1,6 +1,9 @@
-view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts, search
-view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts, search
+view_chief (Chief's view): 4; default 4; in board, agents, archived, chief, memory, hosts, search, library
+view_memory (Chief's memory): 5; default 5; in board, agents, archived, chief, memory, hosts, search, library
 chief (Chief of staff): ~ K, yours; default ~ `; in board, chief
+open_chief_item (Open what is selected in the chief's view): enter; default enter; in chief
+answer_chief (Answer the chief in your own words): r; default r; in chief
+first_in_chief (First in the chief's view): home; default home; in chief
 new_chief (New chief desk): n; default n; in chief
 accept_proposal (Accept the chief's proposal): y; default y; in agent, chief
 decline_proposal (Decline the chief's proposal): x; default x; in agent, chief
@@ -33,7 +36,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -52,7 +56,8 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief",
         "memory",
         "hosts",
-        "search"
+        "search",
+        "library"
       ]
     },
     {
@@ -71,6 +76,45 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
         "chief"
       ],
       "yours": true
+    },
+    {
+      "defaults": [
+        "enter"
+      ],
+      "keys": [
+        "enter"
+      ],
+      "label": "Open what is selected in the chief's view",
+      "name": "open_chief_item",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "r"
+      ],
+      "keys": [
+        "r"
+      ],
+      "label": "Answer the chief in your own words",
+      "name": "answer_chief",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
+        "home"
+      ],
+      "keys": [
+        "home"
+      ],
+      "label": "First in the chief's view",
+      "name": "first_in_chief",
+      "views": [
+        "chief"
+      ]
     },
     {
       "defaults": [

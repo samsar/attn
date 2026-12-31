@@ -1,0 +1,32 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── chief › task  find the importer's leak ──────────────────────────────────────────────────────────────────────────── 
+                                                                                                                ?  keys 
+
+  you asked   “fix the flaky import test and look into the memory leak”                                        58m ago  
+  state       ◆ needs you · turn done · 4m                                                                              
+                                                                                                                        
+  needs you ▌ which release the fix goes in                                                                             
+            ▌ ⏎ goes to it, to answer there                                                                             
+  stands    ▌ the leak is in the batch reader; the fix is ready                                                         
+  steps     ▌ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 of 5                                                                  
+            ▌ ✓ Reproduce the leak                                                                                      
+            ▌ ✓ Find what holds the memory                                                                              
+            ▌ ✓ Stream the rows                                                                                         
+            ▌ ✓ Run it for two hours                                                                                    
+            ▌ ● Put it in a release                                                                                     
+  next      ▌ open the pull request                                                                                     
+  done when ▌ the tests pass ten times in a row and the change is in review                                             
+  the chief ▌ Find why importing a large file holds on to its memory.                                           1h ago  
+            ▌                                                                                                           
+            ▌ • Start from the heap profile in docs/leak.md.                                                            
+            ▌ • Don't change the file format.                                                                           
+            ▌                                                                                                           
+            ▌ Put the fix up for review before you merge it.                                                            
+                                                                                                                        
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ folder    /Users/test/src/importer                       harness   Claude Code 2.1.304                             │ 
+ │ started   1h ago                                         model     opus-5-5                                        │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ⏎  open here   X  drop   esc  chief ←                                                                    z  show less 

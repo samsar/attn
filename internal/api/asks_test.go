@@ -73,7 +73,7 @@ func TestAskStar(t *testing.T) {
 	if f.asksStar(t) {
 		t.Error("asked, it asks again")
 	}
-	f.srv.opts.Now = func() time.Time { return testNow.Add(time.Hour) }
+	f.at(time.Hour)
 	if ask := f.askedStar(t); !ask.AskedAt.Equal(testNow) {
 		t.Errorf("asked again: %+v, want the first ask", ask)
 	}

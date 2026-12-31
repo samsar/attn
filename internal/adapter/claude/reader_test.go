@@ -565,7 +565,7 @@ func TestCallInput(t *testing.T) {
 	}
 }
 
-// A long unknown tool's value is cut inside its quotes, so the errand's
+// A long unknown tool's value is cut inside its quotes, so a
 // scrubber still sees a closing quote to take it whole.
 func TestCallInputKeepsALongQuotedValueClosed(t *testing.T) {
 	long := strings.Repeat("a", 300)

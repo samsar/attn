@@ -149,8 +149,8 @@ func TestEventsForWindowMatchesFullReplay(t *testing.T) {
 	if len(winEvents) >= len(fullEvents) {
 		t.Errorf("expected EventsForWindow (%d) to load fewer events than full EventsSince (%d)", len(winEvents), len(fullEvents))
 	}
-	want := Count(fullEvents, nil, span)
-	got := Count(winEvents, nil, span)
+	want := Count(fullEvents, span)
+	got := Count(winEvents, span)
 	if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
 		t.Errorf("Count mismatch:\n got %+v\nwant %+v", got, want)
 	}

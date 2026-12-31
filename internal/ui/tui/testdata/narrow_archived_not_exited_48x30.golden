@@ -1,0 +1,30 @@
+ board › archived            ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ ╭─ archived (5) ─────────────────────────────╮ 
+ │▌ ✓ fix token refresh race          14m ago │ 
+ │  ✓ meters: each card's context      2h ago │ 
+ │  · bump protos in every downstream… 3d ago │ 
+ │  · nightly import of the bookmark … 6d ago │ 
+ │  · why does the token refresh fla… 12d ago │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ │                                            │ 
+ ├────────────────────────────────────────────┤ 
+ │ fix token refresh race                     │ 
+ │                                            │ 
+ │ how it left  ✓ you marked it done · its    │ 
+ │              Claude hasn't exited:         │ 
+ │              kill -9 4242                  │ 
+ │ folder       atlas                         │ 
+ │                                            │ 
+ ╰────────────────────────────────────────────╯ 
+  u  back to the board   esc  board ←           

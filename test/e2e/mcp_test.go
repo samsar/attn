@@ -285,7 +285,7 @@ func TestMCP(t *testing.T) {
 			t.Errorf("the daemon served %s to %q, not attn mcp's, attn doctor's nor a check of the daemon", request, rec.Client)
 		}
 	}
-	if want := []string{"GET /v1/chief", "GET /v1/chief/errands", "GET /v1/hosts", "GET /v1/status"}; !slices.Equal(slices.Sorted(maps.Keys(doctored)), want) {
+	if want := []string{"GET /v1/chief", "GET /v1/hosts", "GET /v1/status"}; !slices.Equal(slices.Sorted(maps.Keys(doctored)), want) {
 		t.Errorf("attn doctor, as the daemon ran it, read %v, want %q", doctored, want)
 	}
 	if asked < 2 {

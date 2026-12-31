@@ -134,6 +134,10 @@ func PromptHash(text string) string {
 // UserPromptSubmit's prompt: Claude took a prompt, but which is unknown.
 const PromptUnreadable = "unreadable"
 
+// PromptNotTyped is the PromptHash of a prompt a harness gave itself, with nobody
+// typing it: a background task's end, say.
+const PromptNotTyped = "not-typed"
+
 // Operation kinds: a reply sent to a hosted agent, a conversation resumed in
 // attn's runtime, a hosted Claude restarted onto the installed version, and a
 // session you started moved into attn's runtime.

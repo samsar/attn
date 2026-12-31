@@ -8,11 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -22,46 +20,20 @@ import (
 	"github.com/samsar/attn/internal/runtime/tmux"
 )
 
-// What memory's e2e tests plant: a note's word that a forget must take from
-// every byte, and the line the fake's handoff answers.
-const (
-	plantedNote  = "zebracornword"
-	handoffLine  = "open: the e2e sync PR waits on review"
-	compactedAs  = "merged by the e2e fake"
-	memoryConfig = "chief:\n  errands: [memory]\n"
-)
+// plantedNote is a note's word that a forget must take from every byte.
+const plantedNote = "zebracornword"
 
-// summaryID is a summary's id in a compaction's packet.
-var summaryID = regexp.MustCompile(`(?m)^(n[0-9]+) \(`)
-
-// memoryAnswer is the fake Claude's answer to one of memory's errands, by
-// its packet: a line for each summary a compaction lists, or a handoff's
-// one note; false for any other packet.
-func memoryAnswer(packet string) (string, bool) {
-	switch {
-	case strings.Contains(packet, "Write each summary below"):
-		ids := summaryID.FindAllStringSubmatch(packet, -1)
-		lines := make([]string, 0, len(ids))
-		for _, m := range ids {
-			lines = append(lines, fmt.Sprintf(`{"id":%q,"text":%q}`, m[1], compactedAs))
-		}
-		return `{"lines":[` + strings.Join(lines, ",") + `]}`, true
-	case strings.Contains(packet, "# The conversation since the last handoff"):
-		return `{"notes":[{"scope":"you","text":"` + handoffLine + `"}]}`, true
-	}
-	return "", false
-}
-
-// memoryEnv is the environment memory's e2e tests run attn in: memory's
-// errands on, the fake Claude installed as 2.1.304 in attn's tmux.
+// memoryEnv is the environment memory's e2e tests run attn in: the fake
+// Claude installed as 2.1.304 in attn's tmux, its runs noted, and config.yaml
+// with the settings that had the chief run models.
 func memoryEnv(t *testing.T, self string, h home.Home) (env []string, bin, configDir string) {
 	t.Helper()
 	bin = filepath.Join(t.TempDir(), "bin", "attn")
-	build(t, bin, "-X github.com/samsar/attn/internal/chief.errandTimeoutAt="+errandTimeout.String())
-	if err := os.WriteFile(h.Config(), []byte(fullView+memoryConfig), 0o600); err != nil {
+	build(t, bin, "")
+	if err := os.WriteFile(h.Config(), []byte(fullView+unusedChief), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	claudeDir, hostedDir, notes := t.TempDir(), t.TempDir(), t.TempDir()
+	claudeDir, hostedDir := t.TempDir(), t.TempDir()
 	configDir = t.TempDir()
 	installVersion(t, self, claudeDir, "2.1.304")
 	env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
@@ -80,7 +52,7 @@ func memoryEnv(t *testing.T, self string, h home.Home) (env []string, bin, confi
 		modeEnv+"=claude",
 		agentsEnv+"="+writeAgents(t, nil),
 		hostedEnv+"="+hostedDir,
-		errandsEnv+"="+notes,
+		runsEnv+"="+filepath.Join(t.TempDir(), "runs"),
 		"TERM=xterm-256color",
 		"GORACE=atexit_sleep_ms=0",
 	)
@@ -89,9 +61,9 @@ func memoryEnv(t *testing.T, self string, h home.Home) (env []string, bin, confi
 
 // TestMemory runs the chief's memory end to end: notes of yours in the
 // desk's prompt as it begins; through attn mcp --as chief a note kept,
-// recalled, a summary zoomed, and a note forgotten, gone from attn.db's and
-// its WAL's bytes and from the desk's prompt file; past 32 summaries due,
-// a compaction the fake answers at once; the log names no note's words.
+// recalled, and a note forgotten, gone from attn.db's and its WAL's bytes and
+// from the desk's prompt file; no model run for any of it; the log names no
+// note's words.
 func TestMemory(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -145,9 +117,6 @@ func TestMemory(t *testing.T) {
 	if got := tool("memory_recall", map[string]any{"words": "zebra"}); !strings.Contains(got, "you #0") {
 		t.Errorf("memory_recall: %q", got)
 	}
-	if got := tool("memory_zoom", map[string]any{"scope": "you", "level": 1, "idx": 0}); !strings.Contains(got, "you #1") {
-		t.Errorf("memory_zoom: %q", got)
-	}
 	if got := tool("memory_forget", map[string]any{"scope": "you", "pos": 0}); !strings.HasPrefix(got, "Forgotten.") {
 		t.Errorf("memory_forget: %q", got)
 	}
@@ -164,30 +133,16 @@ func TestMemory(t *testing.T) {
 		}
 	}
 
-	// Past 32 summaries due, the compactor merges them at once.
-	for i := range 40 {
-		if _, err := c.AddNote(t.Context(), model.NoteRequest{Text: fmt.Sprintf("a filler note %d", i)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	waitUntil(t, "a compaction", func() bool {
-		e, err := c.ChiefErrands(t.Context(), "", 0)
-		return err == nil && slices.ContainsFunc(e.Errands, func(x model.Errand) bool { return x.Kind == model.ErrandCompact && x.State == model.ErrandDone })
-	})
-	m, err := c.Memory(t.Context())
-	if err != nil || m.MergedAt.IsZero() {
-		t.Errorf("memory after the compaction: %+v, %v", m, err)
-	}
+	noModelRun(t, env)
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
-	checkLog(t, h, []string{plantedNote, "ship on tuesday", "the canary lives", compactedAs})
+	checkLog(t, h, []string{plantedNote, "ship on tuesday", "the canary lives"})
 }
 
-// TestShiftChange begins a new desk on memory end to end: a new desk asked
-// for while one runs hands the last one's conversation into memory first
-// (the fake answering a note), its prompt holding that line; the old desk
-// ends, listed as an earlier desk with its handoff, and resumes from the
-// chief's list; with memory's errands off a new desk hands nothing off.
-func TestShiftChange(t *testing.T) {
+// TestNewDesk begins a new desk while one runs: its prompt has memory's newest
+// notes, what the last one was told not among them; the old desk ends, listed as
+// an earlier desk, and resumes from the chief's list, reading the notes it began
+// with. No model runs for any of it.
+func TestNewDesk(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -210,46 +165,37 @@ func TestShiftChange(t *testing.T) {
 		t.Fatalf("start the chief: %v", err)
 	}
 	first := awaitChief(t, c, "the desk listed", func(ch model.Chief) bool { return ch.Running && ch.Desk != nil && ch.Desk.RunID == ch.Run.ID })
-	writeErrandTranscript(t, configDir, session{cwd: h.Chief(), sessionID: first.Desk.SessionID}, "chief", time.Now().Add(-time.Minute), false)
-	t.Cleanup(func() {
-		if t.Failed() {
-			b, _ := os.ReadFile(h.DaemonLog())
-			for line := range strings.SplitSeq(string(b), "\n") {
-				if strings.Contains(line, "desk") || strings.Contains(line, "resume") || strings.Contains(line, "memory") {
-					t.Log(line)
-				}
-			}
+	writeTranscript(t, configDir, session{cwd: h.Chief(), sessionID: first.Desk.SessionID}, "chief")
+	for i := range 100 {
+		if _, err := c.AddNote(t.Context(), model.NoteRequest{Text: fmt.Sprintf("filler note %d.", i)}); err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
 
 	if _, err := c.StartChief(t.Context(), model.ChiefRequest{Env: env, New: true}, client.NewIdempotencyKey()); err != nil {
 		t.Fatalf("a new desk: %v", err)
 	}
-	second := awaitChief(t, c, "the new desk", func(ch model.Chief) bool {
-		return ch.Running && ch.Desk != nil && ch.Desk.ID != first.Desk.ID && ch.Desk.RunID == ch.Run.ID
-	})
-	prompt := filepath.Join(h.ChiefConfig(), "claude", "system-prompt.md")
-	if b, err := os.ReadFile(prompt); err != nil || !bytes.Contains(b, []byte(handoffLine)) {
-		t.Errorf("the new desk's prompt lacks the handoff's line: %v\n%s", err, b)
-	}
-	second = awaitChief(t, c, "the old desk ended, its handoff recorded", func(ch model.Chief) bool {
+	second := awaitChief(t, c, "the new desk, and the old one ended", func(ch model.Chief) bool {
 		i := slices.IndexFunc(ch.Desks, func(d model.ChiefDeskPast) bool { return d.Agent == first.Desk.ID })
-		return i >= 0 && ch.Desks[i].Handoff == model.HandoffDone && !ch.Desks[i].EndedAt.IsZero()
+		return ch.Running && ch.Desk != nil && ch.Desk.ID != first.Desk.ID && ch.Desk.RunID == ch.Run.ID &&
+			i >= 0 && !ch.Desks[i].EndedAt.IsZero() && ch.Desks[i].Resumable
 	})
-	if i := slices.IndexFunc(second.Desks, func(d model.ChiefDeskPast) bool { return d.Agent == first.Desk.ID }); second.Desks[i].Lines != 1 ||
-		!second.Desks[i].Resumable {
-		t.Errorf("the earlier desks: %+v", second.Desks)
+	prompt := func() string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(h.ChiefConfig(), "claude", "system-prompt.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if p := prompt(); !strings.Contains(p, "filler note 99.") || strings.Contains(p, "filler note 0.") {
+		t.Errorf("the new desk's prompt, of 100 notes, hasn't the newest or has the oldest:\n%s", p)
 	}
 	waitUntil(t, "the old desk's Claude ended", func() bool {
 		a, err := c.Agent(t.Context(), first.Desk.ID)
 		return err == nil && a.Agent.Activity == model.ActivityEnded
 	})
-	if l := second.Lifecycle; l == nil || l.Shift.Last == nil || l.Shift.Last.Why != model.BeganAsked || l.Shift.Last.Lines != 1 {
-		t.Errorf("the last shift: %+v", second.Lifecycle)
-	}
 
-	// The earlier desk resumes from the list, the one running handing off
-	// first, with nothing left to hand.
 	// Its Claude ending as done ends it takes a moment, which a resume waits
 	// out by being asked again.
 	waitUntil(t, "the earlier desk resumable", func() bool {
@@ -259,31 +205,10 @@ func TestShiftChange(t *testing.T) {
 	awaitChief(t, c, "the earlier desk resumed", func(ch model.Chief) bool {
 		return ch.Running && ch.Desk != nil && ch.Desk.ID == first.Desk.ID && ch.Desk.RunID == ch.Run.ID
 	})
-
-	// With memory's errands off, a new desk hands nothing off.
-	if err := os.WriteFile(h.Config(), []byte(fullView), 0o600); err != nil {
-		t.Fatal(err)
+	if p := prompt(); strings.Contains(p, "filler note") {
+		t.Errorf("the earlier desk's prompt has notes from after it began:\n%s", p)
 	}
-	waitUntil(t, "memory's errands off", func() bool {
-		m, err := c.Memory(t.Context())
-		return err == nil && m.Off != ""
-	})
-	before, err := c.ChiefErrands(t.Context(), "", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.StartChief(t.Context(), model.ChiefRequest{Env: env, New: true}, client.NewIdempotencyKey()); err != nil {
-		t.Fatalf("a new desk with memory's errands off: %v", err)
-	}
-	third := awaitChief(t, c, "a third desk", func(ch model.Chief) bool {
-		return ch.Running && ch.Desk != nil && ch.Desk.ID != first.Desk.ID && ch.Desk.ID != second.Desk.ID && ch.Desk.RunID == ch.Run.ID
-	})
-	if l := third.Lifecycle; l == nil || l.Shift.Last == nil || l.Shift.Last.Handoff != model.HandoffOff || l.Shift.Off == "" {
-		t.Errorf("a shift with memory's errands off: %+v", third.Lifecycle)
-	}
-	if after, err := c.ChiefErrands(t.Context(), "", 0); err != nil || after.Today.Memory != before.Today.Memory {
-		t.Errorf("memory's errands ran while off: %d, then %d, %v", before.Today.Memory, after.Today.Memory, err)
-	}
+	noModelRun(t, env)
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
-	checkLog(t, h, []string{handoffLine, first.Desk.SessionID, second.Desk.SessionID, h.Chief()})
+	checkLog(t, h, []string{"filler note", first.Desk.SessionID, second.Desk.SessionID, h.Chief()})
 }

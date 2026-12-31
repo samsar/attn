@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -28,6 +29,21 @@ import (
 // mcp --as chief and gets memory's tools beside the reads.
 const Chief = "chief"
 
+// taskAgent is the list of every agent the chief started, whichever task it acts
+// as (model.TaskActor).
+const taskAgent = "task"
+
+// listOwner is whose list actor is served.
+func listOwner(actor string) string {
+	if id, ok := strings.CutPrefix(actor, model.TaskActor); ok && id != "" {
+		return taskAgent
+	}
+	if actor == taskAgent {
+		return "none" // no actor's own name
+	}
+	return actor
+}
+
 // callTimeout bounds a call in the daemon; sql's own 20s fits within it.
 const callTimeout = 25 * time.Second
 
@@ -35,15 +51,27 @@ const callTimeout = 25 * time.Second
 // in-memory session to the tool, whose reads send it (client.WithRequestID).
 const requestMeta = "attn/request_id"
 
+// actorMeta is the _meta key under which whom a call acts for crosses it, for the
+// one server of every agent the chief started (client.ActingIn).
+const actorMeta = "attn/actor"
+
 // ErrNoTool is a call of a tool the actor's list doesn't have.
 var ErrNoTool = errors.New("no such tool in its list")
 
 // ChiefReader is how the chief's tools reach attn: the reads, its memory's
-// calls, and its proposals'.
+// calls, its proposals' and its tasks'.
 type ChiefReader interface {
 	Reader
 	Memory
 	Proposals
+	Tasks
+}
+
+// AgentReader is how the tools of the chief's agents reach attn: the reads, and
+// each one's write of its own card.
+type AgentReader interface {
+	Reader
+	OwnCard
 }
 
 // Catalog is attn mcp's tools for each actor as the daemon runs them. It
@@ -77,16 +105,17 @@ type List struct {
 func (l List) Has(name string) bool { return l.names[name] }
 
 // NewCatalog builds each actor's server: yours ("") reading through r, the
-// chief's through chief, with its memory's and change tools. o's Log is unused: a
-// failure reaches the relay in its answer.
-func NewCatalog(ctx context.Context, r Reader, chief ChiefReader, o Options) (*Catalog, error) {
-	o.Log = nil
-	yours, chiefs := o, o
-	yours.Memory, chiefs.Memory = nil, chief
-	yours.Proposals, chiefs.Proposals = nil, chief
+// chief's through chief, with its memory's, change and task tools, and that of
+// the chief's agents through r, with card. o's Log is unused: a failure reaches
+// the relay in its answer.
+func NewCatalog(ctx context.Context, r AgentReader, chief ChiefReader, o Options) (*Catalog, error) {
+	o.Log, o.Memory, o.Proposals, o.Tasks, o.OwnCard = nil, nil, nil, nil, nil
+	yours, chiefs, agents := o, o, o
+	chiefs.Memory, chiefs.Proposals, chiefs.Tasks = chief, chief, chief
+	agents.OwnCard = r
 	c := &Catalog{actors: map[string]*actorTools{}}
-	for actor, s := range map[string]*mcp.Server{"": New(r, yours), Chief: New(chief, chiefs)} {
-		s.AddReceivingMiddleware(carryRequestID)
+	for actor, s := range map[string]*mcp.Server{"": New(r, yours), Chief: New(chief, chiefs), taskAgent: New(r, agents)} {
+		s.AddReceivingMiddleware(carryMeta)
 		a, err := listen(ctx, s, o.Version)
 		if err != nil {
 			return nil, errors.Join(fmt.Errorf("attn mcp's tools for %q: %w", actor, err), c.Close())
@@ -96,13 +125,16 @@ func NewCatalog(ctx context.Context, r Reader, chief ChiefReader, o Options) (*C
 	return c, nil
 }
 
-// carryRequestID gives a call's handler the request id its _meta carries,
-// for the tool's reads to send.
-func carryRequestID(next mcp.MethodHandler) mcp.MethodHandler {
+// carryMeta gives a call's handler the request id its _meta carries, and whom it
+// acts for, for the tool's requests to send.
+func carryMeta(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
 			if id, ok := call.Params.Meta[requestMeta].(string); ok && id != "" {
 				ctx = client.WithRequestID(ctx, id)
+			}
+			if actor, ok := call.Params.Meta[actorMeta].(string); ok && actor != "" {
+				ctx = client.ActingIn(ctx, actor)
 			}
 		}
 		return next(ctx, method, req)
@@ -158,7 +190,7 @@ func listOf(instructions string, tools []listed) List {
 // List is actor's list without the tools named in without, its fingerprint
 // its own; false for an actor the catalog serves none.
 func (c *Catalog) List(actor string, without ...string) (List, bool) {
-	a, ok := c.actors[actor]
+	a, ok := c.actors[listOwner(actor)]
 	switch {
 	case !ok:
 		return List{}, false
@@ -172,7 +204,7 @@ func (c *Catalog) List(actor string, without ...string) (List, bool) {
 // Destructive is actor's tools marked destructive, by name: those a client
 // asks the person about before each call.
 func (c *Catalog) Destructive(actor string) []string {
-	a, ok := c.actors[actor]
+	a, ok := c.actors[listOwner(actor)]
 	if !ok {
 		return nil
 	}
@@ -192,15 +224,19 @@ func (c *Catalog) Destructive(actor string) []string {
 // (client.WithRequestID). A tool not in actor's list is ErrNoTool; any
 // other error means no answer.
 func (c *Catalog) Call(ctx context.Context, actor, name string, args json.RawMessage) (json.RawMessage, error) {
-	a, ok := c.actors[actor]
+	a, ok := c.actors[listOwner(actor)]
 	if !ok || !a.list.Has(name) {
 		return nil, ErrNoTool
 	}
 	cut, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	params := &mcp.CallToolParams{Name: name, Arguments: args}
+	params.Meta = mcp.Meta{}
 	if id := client.RequestID(ctx); id != "" {
-		params.Meta = mcp.Meta{requestMeta: id}
+		params.Meta[requestMeta] = id
+	}
+	if listOwner(actor) == taskAgent {
+		params.Meta[actorMeta] = actor
 	}
 	res, err := a.session.CallTool(cut, params)
 	if err != nil && ctx.Err() == nil && errors.Is(cut.Err(), context.DeadlineExceeded) {

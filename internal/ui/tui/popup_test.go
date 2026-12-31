@@ -103,8 +103,10 @@ func TestPopupsKeepOneSize(t *testing.T) {
 			m, _, attn := keyModel(t, w, h)
 			return asksKey(t, m, attn, "N")
 		}, keys("l a b", ". e x a m p l e", "ctrl+u", long)},
+		{"new in the library", func(t *testing.T, w, h int) Model { m, _ := libraryModel(t, libraryFiles(t), w, h, "n"); return m },
+			keys("right", "right", "tab", "a / b", "enter", "ctrl+u", long, "ctrl+u s c o p e")},
 	} {
-		for _, size := range [][2]int{{200, 50}, {120, 32}, {80, 24}, {60, 20}} {
+		for _, size := range [][2]int{{200, 50}, {120, 32}, {80, 24}, {60, 20}, {phoneW, phoneH}, {phoneW, 26}} {
 			t.Run(fmt.Sprintf("%s/%dx%d", tc.name, size[0], size[1]), func(t *testing.T) {
 				m := tc.open(t, size[0], size[1])
 				top, height, width := popupAt(t, m)
@@ -231,7 +233,7 @@ func TestSqueezed(t *testing.T) {
 			m.w, m.h = w, h
 			box := m.popup(p)
 			lines := strings.Split(ansi.Strip(box), "\n")
-			if len(lines) > h || lipgloss.Width(box) > w-2*popMoat {
+			if len(lines) > h || lipgloss.Width(box) > w-2*m.moat() {
 				t.Errorf("%dx%d: the popup is %dx%d", w, h, lipgloss.Width(box), len(lines))
 			}
 			for _, l := range lines {
@@ -344,7 +346,11 @@ func popupAt(t *testing.T, m Model) (top, height, width int) {
 func popupOn(screen string) (box []string, top int) {
 	left, right := 0, 0
 	for y, l := range strings.Split(screen, "\n") {
-		// The popup's corners are the only ones its moat keeps apart.
+		// The popup's corners are the only ones its moat keeps apart, or, on a narrow
+		// screen, at the screen's edges.
+		if strings.HasPrefix(l, "╭─ ") && strings.HasSuffix(l, "─╮") && box == nil {
+			left, right, top = 0, lipgloss.Width(l), y
+		}
 		if i := strings.Index(l, "  ╭─ "); i >= 0 && box == nil {
 			left, right, top = lipgloss.Width(l[:i+2]), lipgloss.Width(l[:strings.LastIndex(l, "╮")])+1, y
 		}

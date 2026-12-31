@@ -46,7 +46,7 @@ func hostedModel(t *testing.T, app model.Terminal, w, h int) (Model, *fakeAPI, *
 }
 
 // b opens the board's split with the daemon-served status line setting and
-// the board's current view, which decide the split's line: after ctrl+z's
+// the board's current view, which decide the split's line: after z's
 // switch, the next split's line follows it.
 func TestSplitWithTheStatusLine(t *testing.T) {
 	m, api, here := hostedModel(t, model.TerminalITerm2, 120, 32)

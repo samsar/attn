@@ -19,7 +19,7 @@ operations#hooks (Operations › Hooks), without vulnerability
   …uiet hooks:** a session that begins a turn with no hook heard for 30 s shows `? unknown: no hook events since …` until a hook reports again. Usually attn isn't on that session's PATH, a link dangles, or the project sets `disableAllHooks`.
 
 operations#searching-conversations (Operations › Hosted agents › Searching conversations), without vulnerability
-  …r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk and errands; not what you took back with a rewind …
+  …r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk; not what you took back with a rewind or a revert.…
   … copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them. What was said on a host is read again once attn is connected to it.
 
 architecture#harnesses (Architecture › Harnesses), without vulnerability
@@ -88,7 +88,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
       {
         "id": "operations#searching-conversations",
         "lines": [
-          "…r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk and errands; not what you took back with a rewind …",
+          "…r prompts, the agent's replies, and the report each subagent ended on. Not tool calls or their output, thinking or attachments; not `claude -p` and `codex exec` runs, nor the chief's desk; not what you took back with a rewind or a revert.…",
           "… copy left is lost with it, so it says how many those are and asks first. So are the reports of subagents in a conversation attn has only a copy of, as a copy lacks them. What was said on a host is read again once attn is connected to it."
         ],
         "missing": [

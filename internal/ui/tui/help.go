@@ -86,9 +86,10 @@ type keyRef struct{ section, name string }
 // four views: the board, Agents, Archived and the agent view), Agents' own
 // (its sorting), switching views (everywhere but an agent's view),
 // transcript, Archived, Hosts, Conversations tab and Search, Background tab, agent
-// view, reserved keys, the keys' own, and the chief's proposals' (on an
-// agent's Overview and in the chief's view). A binding shows in each section whose view it acts in;
-// Agents takes the board's keys, so its section has only its sorting.
+// view, reserved keys, the keys' own, the chief's view, the chief's proposals'
+// (on an agent's Overview and in the chief's view), and the library's. A binding shows in each
+// section whose view it acts in; Agents takes the board's keys, so its section
+// has only its sorting.
 // helpColumns lays them out.
 func (m Model) keySections() []keySection {
 	board := keySection{"ON THE BOARD", []keyRow{
@@ -103,10 +104,14 @@ func (m Model) keySections() []keySection {
 	views := keySection{"OUTSIDE AN AGENT'S VIEW", []keyRow{
 		{name: keys.ViewBoard, does: "the board"}, {name: keys.ViewAgents, does: "every agent"}, {name: keys.ViewHosts, does: "the hosts"},
 		{name: keys.ViewChief, does: "the chief's view"}, {name: keys.ViewMemory, does: "the chief's memory"},
-		{name: keys.ViewSearch, does: "search conversations"},
+		{name: keys.ViewSearch, does: "search conversations"}, {name: keys.ViewLibrary, does: "your library"},
 	}}
+	opens := "open here, zoom, go to ↗"
+	if m.narrow() {
+		opens = "open here, or transcript →"
+	}
 	shared := keySection{"ON THE AGENT, IN ALL FOUR VIEWS", []keyRow{
-		{name: keys.GoToTab, does: "open here, zoom, go to ↗"},
+		{name: keys.GoToTab, does: opens},
 		{name: keys.OpenTab, does: "open in a tab ↗"},
 		{name: keys.Split, does: "open beside the board ↗"}, {name: keys.Shell, does: "shell beside the board ↗"},
 	}}
@@ -151,6 +156,8 @@ func (m Model) keySections() []keySection {
 		{name: keys.Timestamps, does: "timestamps"}, {name: keys.First, does: "first"}, {name: keys.Last, does: "last, following"},
 	}}
 	conversations := keySection{"ON CONVERSATIONS, IN SEARCH", []keyRow{{name: keys.OpenConversation, does: "its transcript →"}}}
+	library := keySection{"IN THE LIBRARY", []keyRow{{name: keys.OpenItem, does: "read it →"}, {name: keys.EditItem, does: "open it in your editor"},
+		{name: keys.NewItem, does: "a new one"}, {name: keys.RemoveItem, does: "remove it (asks first)"}}}
 	background := keySection{"ON THE BACKGROUND TAB", []keyRow{{name: keys.OpenWork, does: "transcript or output →"}}}
 	anywhere := keySection{"ANYWHERE", []keyRow{
 		{name: keys.Help, does: "these keys"}, {name: keys.Palette, does: "the command palette"},
@@ -158,8 +165,11 @@ func (m Model) keySections() []keySection {
 		{reserved: keys.Esc, does: "back ←, always"}, {reserved: keys.CtrlC, does: "quit, always"},
 	}}
 	here := keySection{"IN THE KEYS VIEW", []keyRow{{name: keys.Rebind, does: "rebind the one selected"}, {name: keys.Reset, does: "back to default"}}}
+	chief := keySection{"IN THE CHIEF'S VIEW", []keyRow{{name: keys.OpenChiefItem, does: "go to the task's agent"}, {name: keys.OpenTask, does: "the task's page →"}, {name: keys.AnswerChief, does: "answer it in your own words"},
+		{name: keys.CallOffTask, does: "call it off, or drop it (asks first)"},
+		{name: keys.FirstInChief, does: "first"}, {name: keys.Details, does: "the desk's details →"}, {name: keys.NewChief, does: "a new desk, in its details"}}}
 	proposal := keySection{"ON THE CHIEF'S PROPOSALS", []keyRow{{name: keys.AcceptProposal, does: "accept it"}, {name: keys.DeclineProposal, does: "decline it"}}}
-	return []keySection{board, shared, agents, views, transcript, archived, hosts, conversations, background, agent, anywhere, here, proposal}
+	return []keySection{board, shared, agents, views, transcript, archived, hosts, conversations, background, agent, anywhere, here, chief, proposal, library}
 }
 
 // helpColumns splits the sections, in order, into n columns of about equal
@@ -169,7 +179,7 @@ func helpColumns(sections []keySection, n int) [][]keySection {
 	case 3:
 		return [][]keySection{sections[:3], sections[3:9], sections[9:]}
 	case 2:
-		return [][]keySection{sections[:4], sections[4:]}
+		return [][]keySection{sections[:5], sections[5:]}
 	}
 	return [][]keySection{sections}
 }
@@ -233,7 +243,7 @@ func synonymsOf(name string) []string {
 // view.
 var bindingViews = map[string]string{
 	keys.ViewBoard: viewBoard, keys.ViewAgents: viewAgents, keys.ViewHosts: viewHosts, keys.ViewChief: viewChief,
-	keys.ViewMemory: memoryRow, keys.ViewSearch: viewSearch, keys.Archived: viewArchived, keys.Help: viewKeys,
+	keys.ViewMemory: memoryRow, keys.ViewSearch: viewSearch, keys.ViewLibrary: viewLibrary, keys.Archived: viewArchived, keys.Help: viewKeys,
 }
 
 // openHelp opens the keys with the first row selected.
@@ -704,10 +714,11 @@ func (m Model) helpKeys(p *pop) {
 
 // helpWidth is the keys panel's width, its edges included.
 func (m Model) helpWidth() int {
-	if m.w-4 >= wideHelpWidth {
+	room := m.w - 2*m.moat()
+	if room >= wideHelpWidth {
 		return wideHelpWidth
 	}
-	return min(maxHelpWidth, m.w-4)
+	return min(maxHelpWidth, room)
 }
 
 // helpInner is the cells the keys and the note have in the panel.

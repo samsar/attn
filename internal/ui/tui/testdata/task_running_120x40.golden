@@ -1,0 +1,40 @@
+ ┌┐┼┼┌┐                                                                                              ◆ 5  ● 3  ◌ 2  ‖ 2 
+ └┴└└┘└                                                               claude 5h ▰▰▰▱▱ 61% resets in 2 hrs  7d ▰▰▱▱▱ 34% 
+ ── chief › task  fix the flaky import test ─────────────────────────────────────────────────────────────────────────── 
+                                                                                                                ?  keys 
+
+  you asked   “fix the flaky import test and look into the memory leak”                                        58m ago  
+  state       ● running · Bash: go test ./importer -count=10 · 38m                                                      
+                                                                                                                        
+  stands    ▌ in review, round 2                                                                                        
+                                                                                                                        
+  steps     ▌ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2 of 5                                                                  
+            ▌ ✓ Find why it fails                                                                                       
+            ▌ ✓ Fix the race                                                                                            
+            ▌ ● Run it ten times in a row                                                                               
+            ▌ ○ Second review                                                                                           
+            ▌ ○ Open the pull request                                                                                   
+                                                                                                                        
+  next      ▌ answer the second review                                                                                  
+                                                                                                                        
+  done when ▌ the tests pass ten times in a row and the change is in review                                             
+                                                                                                                        
+  under it  ▌ ● review the change  subagent · 6m                                                                        
+            ▌ ● run the soak test  subagent · 3m                                                                        
+                                                                                                                        
+  the chief ▌ The import test fails about one run in five.                                                      1h ago  
+            ▌                                                                                                           
+            ▌ Find out why, fix the cause rather than the test, and put it up for review.                               
+                                                                                                                        
+  the chief ▌ The person says the old fixture can go.                                                          20m ago  
+                                                                                                                        
+  the chief ▌ Hold the merge until the release is cut.                                                          2m ago  
+            ▌ it didn't get this: its terminal is waiting on an approval                                                
+                                                                                                                        
+                                                                                                                        
+ ╭─ Runtime ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮ 
+ │ folder    /Users/test/src/importer                       harness   Claude Code 2.1.304                             │ 
+ │ started   1h ago                                         model     opus-5-5                                        │ 
+ ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯ 
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 
+  ⏎  open here   X  drop   esc  chief ←                                                                    z  show less 
