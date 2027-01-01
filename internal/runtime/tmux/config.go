@@ -30,6 +30,11 @@ set -s extended-keys-format csi-u
 set -s escape-time 0
 set -s focus-events on
 
+# A key is a key however fast it follows another. tmux takes keys less
+# than 1 ms apart for a paste, and passes ctrl+\ on to the agent: over ssh,
+# keys often arrive together.
+set -g assume-paste-time 0
+
 # The agent's own sequences reach the terminal, and its title is the
 # terminal's.
 set -g allow-passthrough on

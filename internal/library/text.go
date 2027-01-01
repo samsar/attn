@@ -25,14 +25,15 @@ var (
 	marks = regexp.MustCompile("\\*\\*|__|`+")
 )
 
-// title is text's first heading, "" for none.
-func title(text string) string {
+// Title is the title of an item called name whose text is text: its first heading,
+// else its name.
+func Title(name, text string) string {
 	for l := range prose(text) {
 		if h := heading.FindStringSubmatch(l); h != nil && plain(h[1], maxTitle) != "" {
 			return plain(h[1], maxTitle)
 		}
 	}
-	return ""
+	return name
 }
 
 // about is text's first paragraph on one line, or, of a list, its first item;

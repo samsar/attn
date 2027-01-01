@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/node"
@@ -24,6 +25,7 @@ type Search interface {
 	Status() model.SearchStatus
 	Find(ctx context.Context, query string, limit int) (model.Found, error)
 	Best(ctx context.Context, query string) (map[store.ConversationKey]search.Hit, error)
+	PromptsSince(ctx context.Context, since time.Time, limit int) ([]store.SaidPrompt, error)
 	In(ctx context.Context, c store.ConversationKey) (store.SaidIn, error)
 	Said(ctx context.Context, c store.ConversationKey, item string, q store.SaidQuery) (store.SaidPage, error)
 	Rebuild() error

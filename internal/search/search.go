@@ -366,6 +366,18 @@ func (ix *Index) find(ctx context.Context, wait time.Duration, query string, eac
 	return hits, total, err
 }
 
+// PromptsSince returns what you typed in every conversation at or after since, the
+// newest first, up to limit.
+func (ix *Index) PromptsSince(ctx context.Context, since time.Time, limit int) (out []store.SaidPrompt, err error) {
+	ctx, cancel := context.WithTimeout(ctx, findWait)
+	defer cancel()
+	err = ix.read(func(index store.SearchIndex) error {
+		out, err = index.PromptsSince(ctx, since, limit)
+		return err
+	})
+	return out, err
+}
+
 // In returns what the index holds of c, or store.ErrNotFound.
 func (ix *Index) In(ctx context.Context, c store.ConversationKey) (in store.SaidIn, err error) {
 	err = ix.read(func(index store.SearchIndex) error {

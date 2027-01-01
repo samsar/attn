@@ -56,7 +56,7 @@ func (s *Server) chiefNow(ctx context.Context) (model.Chief, error) {
 	c := model.Chief{
 		Seq: s.opts.State.Seq(), Off: d.Off(), Harness: d.Harness(), Home: d.Home(), Config: d.Config(), CantStart: d.CantStart(),
 		Running: desk.Run != nil, Run: desk.Run, Desk: desk.Desk, Lifecycle: s.deskLifecycle(desk),
-		Memory: s.memoryNow(ctx), Desks: s.pastDesksFrom(ctx, running, desks),
+		Memory: s.memoryNow(ctx), Instructions: s.instructionsNow(ctx), Desks: s.pastDesksFrom(ctx, running, desks),
 	}
 	proposals := s.opts.State.ProposalsNow(s.opts.Now())
 	c.Proposals = &proposals
@@ -367,6 +367,7 @@ func (s *Server) chiefSpec(spec node.RunSpec, env []string, mem string) (node.Ru
 	if err != nil {
 		return node.RunSpec{}, err
 	}
+	s.keepInstructions()
 	spec.Harness, spec.Dir, spec.Args, spec.Env, spec.Typing = desk.Harness, desk.Dir, desk.Args, desk.Env, desk.Typing
 	return spec, nil
 }

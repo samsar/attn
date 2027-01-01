@@ -69,6 +69,7 @@ type API interface {
 	Providers(ctx context.Context) (model.Providers, error)
 	AskedStar(ctx context.Context) (model.Ask, error)
 	Proposals(ctx context.Context, q model.ProposalsQuery) (model.Proposals, error)
+	UndoInstructions(ctx context.Context, version int64) (model.Chief, error)
 	AcceptProposal(ctx context.Context, id string, req model.AcceptRequest) (model.ProposalAnswer, error)
 	DeclineProposal(ctx context.Context, id string) (model.ProposalAnswer, error)
 	Tasks(ctx context.Context) (model.Tasks, error)

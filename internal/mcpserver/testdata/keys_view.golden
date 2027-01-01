@@ -18,13 +18,14 @@ open_task (The task's page): g; default g; in chief
 call_off_task (Call off the task, or drop its agent): X; default X; in chief
 first_in_chief (First in the chief's view): home; default home; in chief
 new_chief (New chief desk): n; default n; in chief
+take_back_instructions (Take back the change to the chief's instructions): u; default u; in chief
 accept_proposal (Accept the chief's proposal): y; default y; in agent, chief
 decline_proposal (Decline the chief's proposal): x; default x; in agent, chief
 back (Back): q; default q; in archived, agents, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
 help (Keys): ?; default ?; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
 palette (Command palette): : ctrl+k; default : ctrl+k; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
 zen (Show more or less): z; default z; in board, agents, archived, agent, transcript, conversations, events, background, keys, chief, memory, hosts, search, library
-free there: a b c e f h i l m o p s t u v w A B C D E F H I J L M N O P Q R S T U V W Y Z 0 8 9 ! " # $ % & ' ( ) * + , - . / ; < = > @ [ \ ] ^ _ ` { | } tab shift+tab backspace space delete insert left right f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl+a ctrl+d ctrl+e ctrl+g ctrl+h ctrl+j ctrl+l ctrl+n ctrl+o ctrl+p ctrl+q ctrl+r ctrl+s ctrl+t ctrl+u ctrl+v ctrl+w ctrl+x ctrl+y ctrl+z
+free there: a b c e f h i l m o p s t v w A B C D E F H I J L M N O P Q R S T U V W Y Z 0 8 9 ! " # $ % & ' ( ) * + , - . / ; < = > @ [ \ ] ^ _ ` { | } tab shift+tab backspace space delete insert left right f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl+a ctrl+d ctrl+e ctrl+g ctrl+h ctrl+j ctrl+l ctrl+n ctrl+o ctrl+p ctrl+q ctrl+r ctrl+s ctrl+t ctrl+u ctrl+v ctrl+w ctrl+x ctrl+y ctrl+z
 reserved: ctrl+c Quit, esc Back
 mouse wheel, theme auto, status_line on, view zen
 config.yaml: ~/.attn/config.yaml, which sets 1 binding
@@ -428,6 +429,19 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     },
     {
       "defaults": [
+        "u"
+      ],
+      "keys": [
+        "u"
+      ],
+      "label": "Take back the change to the chief's instructions",
+      "name": "take_back_instructions",
+      "views": [
+        "chief"
+      ]
+    },
+    {
+      "defaults": [
         "y"
       ],
       "keys": [
@@ -587,7 +601,6 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
     "p",
     "s",
     "t",
-    "u",
     "v",
     "w",
     "A",

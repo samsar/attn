@@ -23,7 +23,7 @@ func TestTitleAndAbout(t *testing.T) {
 		{"line ends of Windows", "# T\r\n\r\nOne\r\ntwo\r\n", "T", "One two"},
 		{"control characters", "# T\x1b[31mred\n\na\x07b\u202ec", "T[31mred", "abc"},
 	} {
-		if got := title(c.text); got != c.title {
+		if got := Title("", c.text); got != c.title {
 			t.Errorf("%s: title %q, want %q", c.name, got, c.title)
 		}
 		if got := about(c.text); got != c.about {

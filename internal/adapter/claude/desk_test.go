@@ -67,7 +67,7 @@ func TestDeskArgsAreClaude2_1_304s(t *testing.T) {
 	}
 	want := []string{
 		"--restricted",
-		"--tools", "Read,Edit,Write,Glob,Grep,NotebookEdit,Skill,AskUserQuestion",
+		"--tools", "Read,Edit,Write,Glob,Grep,NotebookEdit,Skill,AskUserQuestion,WebSearch",
 		"--strict-mcp-config", "--mcp-config", "/Users/test/.attn/chief-config/claude/mcp.json",
 		"--settings", "/Users/test/.attn/chief-config/claude/settings.json",
 		"--system-prompt-file", "/Users/test/.attn/chief-config/claude/system-prompt.md",
@@ -309,11 +309,15 @@ func TestDeskMemoryNeedsNoSnapshot(t *testing.T) {
 	}
 	var set struct {
 		Permissions struct {
-			Ask []string `json:"ask"`
+			Allow []string `json:"allow"`
+			Ask   []string `json:"ask"`
 		} `json:"permissions"`
 	}
 	if err := json.Unmarshal(r.Files[2].Data, &set); err != nil || !slices.Equal(set.Permissions.Ask, []string{"mcp__attn__memory_forget"}) {
 		t.Errorf("permissions %+v, %v: want a forget always asked", set.Permissions, err)
+	}
+	if !slices.Equal(set.Permissions.Allow, []string{"WebSearch"}) {
+		t.Errorf("allowed %q: want searches of the web alone", set.Permissions.Allow)
 	}
 }
 

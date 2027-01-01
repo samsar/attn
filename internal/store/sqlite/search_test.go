@@ -156,6 +156,46 @@ func TestPutSaid(t *testing.T) {
 	}
 }
 
+// What you typed since a time comes newest first, no reply, no subagent's words and
+// nothing older, up to the limit.
+func TestPromptsSince(t *testing.T) {
+	ctx := context.Background()
+	d, err := OpenSearch(ctx, filepath.Join(t.TempDir(), "search.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	words := said(searchT0, 0, "first", "a reply", "third")
+	words[1].Kind = model.RecordText
+	put(t, d, "a", "", harness.SaidPart{Said: words, Folder: "/p/app", Title: "the app"}, false)
+	put(t, d, "a", "sub", harness.SaidPart{Said: said(searchT0.Add(time.Hour), 0, "a subagent's")}, false)
+	put(t, d, "b", "", harness.SaidPart{Said: said(searchT0.Add(time.Minute), 0, "second")}, false)
+	read := func(since time.Time, limit int) string {
+		t.Helper()
+		got, err := d.PromptsSince(ctx, since, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, len(got))
+		for i, p := range got {
+			out[i] = p.Session + " " + p.Text
+		}
+		return strings.Join(out, ", ")
+	}
+	if got := read(searchT0, 10); got != "a third, b second, a first" {
+		t.Errorf("all: %s", got)
+	}
+	if got := read(searchT0.Add(time.Second), 1); got != "a third" {
+		t.Errorf("one: %s", got)
+	}
+	if got := read(searchT0.Add(time.Hour), 10); got != "" {
+		t.Errorf("none: %s", got)
+	}
+	if got, err := d.PromptsSince(ctx, searchT0, 1); err != nil || got[0].Folder != "/p/app" || got[0].Title != "the app" || got[0].Harness != model.HarnessClaude || got[0].Record == "" {
+		t.Errorf("%+v, %v", got, err)
+	}
+}
+
 // The index knows where each conversation can be read, how much it holds, and
 // when it was whole, and keeps it all when opened again.
 func TestSearchStats(t *testing.T) {

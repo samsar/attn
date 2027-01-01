@@ -700,6 +700,7 @@ func TestOpenAPIResponsesMatchSchemas(t *testing.T) {
 	exchanges = append(exchanges, libraryExchanges(t)...)
 	// The chief's proposals.
 	exchanges = append(exchanges, proposalExchanges(t)...)
+	exchanges = append(exchanges, lessonExchanges(t)...)
 	// The chief's tasks.
 	exchanges = append(exchanges, taskExchanges(t)...)
 	exchanges = append(exchanges, hearingExchanges(t)...)
@@ -868,7 +869,7 @@ func (specTranscripts) Read(_ context.Context, q node.TranscriptQuery) (model.Tr
 		return model.Transcript{SessionID: q.SessionID, Records: []model.Record{huge}, Updates: []model.Record{call}, End: "c.3", Reset: true}, nil
 	}
 	return model.Transcript{SessionID: q.SessionID, Start: "c.1", End: "c.2", Records: []model.Record{
-		{ID: "1.0", At: testNow, Kind: model.RecordPrompt, Text: "fix the parser", Cut: true},
+		{ID: "1.0", At: testNow, Kind: model.RecordPrompt, Text: "fix the parser", Cut: true, Suggested: true},
 		{ID: "2.0", At: testNow, Kind: model.RecordNotice, Notice: model.NoticeCompacted, Text: "Conversation compacted"},
 		{ID: "3.0", At: testNow, Kind: model.RecordTool, Tool: &model.ToolCall{Name: "Bash", Input: "git status", Result: &model.ToolResult{Lines: 1, Head: []string{"clean"}}}},
 	}}, nil

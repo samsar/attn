@@ -177,7 +177,7 @@ func TestCreate(t *testing.T) {
 	}
 	for option, want := range map[string]string{
 		"prefix": "None", "prefix2": "None", "status": "off", "mouse": "off", "extended-keys": "on", "extended-keys-format": "csi-u",
-		"escape-time": "0", "focus-events": "on", "allow-passthrough": "on", "set-titles": "on", "set-titles-string": "#{pane_title}",
+		"escape-time": "0", "assume-paste-time": "0", "focus-events": "on", "allow-passthrough": "on", "set-titles": "on", "set-titles-string": "#{pane_title}",
 		"history-limit": "10000", "default-terminal": "tmux-256color", "update-environment": "", "message-limit": "0",
 		"destroy-unattached": "off", "remain-on-exit": "off", "exit-unattached": "off", "exit-empty": "off",
 	} {

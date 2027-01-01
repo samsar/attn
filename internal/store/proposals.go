@@ -8,7 +8,8 @@ import (
 )
 
 // ProposalRetention is how long an ended proposal is kept: as long as
-// events. An open one is kept until it ends.
+// events. An open one is kept until it ends, and a lesson you answered for good,
+// so that it isn't proposed again.
 const ProposalRetention = EventRetention
 
 // EventProposal* are a proposal's events, on its agent: made and
@@ -74,6 +75,9 @@ type Proposals interface {
 	// Declined returns when you last declined a proposal with hash at or
 	// after since, zero if you didn't.
 	Declined(ctx context.Context, hash string, since time.Time) (time.Time, error)
+	// Answered returns how you last answered a proposal with hash, accepted or
+	// declined, and when; "" and zero where you never did.
+	Answered(ctx context.Context, hash string) (model.ProposalState, time.Time, error)
 	// ProposalTallies counts the proposals made in [from, to), by kind and
 	// state.
 	ProposalTallies(ctx context.Context, from, to time.Time) ([]ProposalTally, error)

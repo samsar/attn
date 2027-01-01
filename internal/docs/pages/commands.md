@@ -219,8 +219,9 @@ attn chief [flags]
 Open the chief of staff's desk in this terminal, as attn attach opens an
 agent attn started, starting it first if none runs: a Claude session attn
 hosts in its tmux, in its own home ($ATTN_HOME/chief), that reads attn
-through attn mcp and can't act. It can't run a command, fetch a page or
-search the web, reads and writes files in its home alone, and loads none
+through attn mcp and starts an agent for each task you give it. It can
+search the web, but not run a command or open a page. It reads and writes
+files in its home alone, and loads none
 of your instruction files, hooks, plugins, skills, MCP servers, claude.ai
 connectors or auto memory. It is on no column of the board: the board's
 top right says when it waits on you, and its key (~ by default, and `
@@ -234,7 +235,8 @@ by itself: when attn's build, its prompt or the Claude installed changes,
 it restarts the desk at its next safe point, resuming the same
 conversation in the same tmux session, the chief's view saying so. attn
 writes its prompt, prompt.md, in its home at each start; yours,
-prompt.local.md beside it, comes after it, and attn never writes it; then
+prompt.local.md beside it, comes after it, and attn writes it only where you
+accept a change the chief proposes (attn chief instructions); then
 the newest notes of its memory, which it keeps across conversations (attn
 chief forget forgets them). The first time, Claude asks whether to trust
 the desk's folder: answer in the desk. It runs on Claude alone yet, and
@@ -274,6 +276,28 @@ Flags:
 
 ```text
       --all   forget every note, yours and every project's
+```
+
+## attn chief instructions
+
+Show the chief's own instructions, or take back the last change
+
+```text
+attn chief instructions [flags]
+```
+
+```text
+Show your part of the chief of staff's instructions: the file
+$ATTN_HOME/chief/prompt.local.md, which comes after attn's own part. You may
+edit it at any time. attn writes it only where you accept a change that the
+chief proposes, and keeps each version. --undo puts the version before the
+last back. The desk goes by them from its next safe point.
+```
+
+Flags:
+
+```text
+      --undo   put the version before the last change back
 ```
 
 ## attn daemon

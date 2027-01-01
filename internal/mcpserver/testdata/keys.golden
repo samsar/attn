@@ -58,6 +58,7 @@ open_task (The task's page): g
 call_off_task (Call off the task, or drop its agent): X
 first_in_chief (First in the chief's view): home
 new_chief (New chief desk): n
+take_back_instructions (Take back the change to the chief's instructions): u
 forget_note (Forget the note): x
 open_item (Read the library's item): enter
 edit_item (Edit the library's item): e
@@ -522,6 +523,13 @@ To rebind: On the board, ? lists the keys: select the binding, press r, then the
       ],
       "label": "New chief desk",
       "name": "new_chief"
+    },
+    {
+      "keys": [
+        "u"
+      ],
+      "label": "Take back the change to the chief's instructions",
+      "name": "take_back_instructions"
     },
     {
       "keys": [

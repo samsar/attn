@@ -99,6 +99,9 @@ type Options struct {
 	Search Search
 	// Memory keeps the chief's memory and desks; nil keeps none.
 	Memory store.Memory
+	// Instructions keeps the versions of the chief's instructions; nil keeps none,
+	// and takes no change to them.
+	Instructions store.Instructions
 	// Library is your rules, workflows and notes.
 	Library *library.Library
 	// UserHome is the person's home folder, which attn mcp's tools write as
@@ -176,6 +179,12 @@ type Server struct {
 	// (memory.go).
 	memory  *chief.Memory
 	forgets deskForgets
+	// instructionsMu orders the writes of the chief's instructions: their file's,
+	// and attn.db's versions of them (lessons.go).
+	instructionsMu sync.Mutex
+	// reviewLook is when RunNews next looks whether there is a week of what you
+	// typed for the chief to go through (review.go).
+	reviewLook time.Time
 	// resumables is whether each earlier desk's transcript is there and what you
 	// asked last in it, as last
 	// read (desks.go).

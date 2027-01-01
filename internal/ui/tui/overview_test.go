@@ -67,7 +67,12 @@ Want me to do either of these next, or open the pull request as it is?`},
 // which facts are what was said.
 func finishedModel(t *testing.T, w, h int, facts model.Facts) (Model, model.Agent) {
 	t.Helper()
-	f := cardFixture(t)
+	return finishedOn(t, cardFixture(t), w, h, facts)
+}
+
+// finishedOn is finishedModel on the board f.
+func finishedOn(t *testing.T, f fixture, w, h int, facts model.Facts) (Model, model.Agent) {
+	t.Helper()
 	a := &f.Board.Columns[0].Rows[1]
 	a.Because, a.Detail, a.Goal = model.BecauseTurnDone, "turn done", ""
 	a.Display = model.DisplayFor(a.State, a.Because)

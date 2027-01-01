@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,15 @@ type fakeProposals struct {
 	proposed []model.ProposeRequest
 	writes   []model.CardPatch
 	refuse   bool
+	review   model.SessionsReview
+	asked    []string // of sessions_review: days and folder
+}
+
+func (f *fakeProposals) SessionsReview(_ context.Context, days int, folder string) (model.SessionsReview, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, strconv.Itoa(days)+" "+folder)
+	return f.review, nil
 }
 
 // planted is a value with an escape and an invisible character, which no
@@ -106,6 +116,35 @@ func TestProposalTools(t *testing.T) {
 	}
 }
 
+// sessions_review is a week of what you typed unless asked for more, every text
+// cleaned; and propose_library asks for the draft as it is.
+func TestReviewTools(t *testing.T) {
+	p := &fakeProposals{review: model.SessionsReview{
+		Since: testTime, Prompts: 9, Older: 2, Note: "box isn't searched yet",
+		Conversations: []model.ReviewedConversation{{Harness: "claude", Host: "box", Title: "fix " + planted, Folder: "/p/app", Said: []model.YourLine{{At: testTime, Text: "Keep it " + planted}}}},
+		Repeats:       []model.Repeated{{Text: "Review " + planted, Times: 7, Conversations: 5, Folders: []string{"/p/app"}, First: testTime, Last: testTime}},
+	}}
+	cs := connectWith(t, fixture(), "", Options{Proposals: p})
+	text := textOfResult(t, call(t, cs, "sessions_review", map[string]any{}))
+	for _, want := range []string{"9 prompts since 2026-10-02 (the 2 oldest left out).", "box isn't searched yet", "in 5 conversations, 7 times, last on 2026-10-02: “Review tests fail”",
+		"/p/app · fix tests fail · claude on box", ": Keep it tests fail"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	call(t, cs, "sessions_review", map[string]any{"days": 30, "folder": "/p/app"})
+	if want := []string{"7 ", "30 /p/app"}; !slices.Equal(p.asked, want) {
+		t.Errorf("asked %q, want %q", p.asked, want)
+	}
+	if res := call(t, cs, "propose_library", map[string]any{"kind": "note", "name": "x", "text": "x", "why": "x"}); !res.IsError {
+		t.Error("took a note")
+	}
+	call(t, cs, "propose_library", map[string]any{"kind": "rule", "name": "x", "text": "# X\n\n- y", "why": "z"})
+	if len(p.proposed) != 1 || p.proposed[0].Library == nil || *p.proposed[0].Library != (model.LibraryDraft{Kind: "rule", Name: "x", Text: "# X\n\n- y"}) {
+		t.Errorf("proposed %+v", p.proposed)
+	}
+}
+
 // The change tools are the chief's alone, each with an output schema and
 // the data note; neither write is destructive, propose is idempotent and
 // write_card isn't; proposals reads alone.
@@ -119,11 +158,11 @@ func TestProposalToolsAnnotations(t *testing.T) {
 	for _, tool := range list.Tools {
 		byName[tool.Name] = tool
 	}
-	if want := len(yourTools) + 7; len(list.Tools) != want {
+	if want := len(yourTools) + 11; len(list.Tools) != want {
 		t.Errorf("the chief's %d tools, want %d", len(list.Tools), want)
 	}
 	for name, want := range map[string]struct{ readOnly, idempotent bool }{
-		"proposals": {true, false}, "propose": {false, true}, "write_card": {false, false},
+		"proposals": {true, false}, "propose": {false, true}, "propose_lesson": {false, true}, "propose_instructions": {false, true}, "propose_library": {false, true}, "sessions_review": {true, false}, "write_card": {false, false},
 	} {
 		tool := byName[name]
 		if tool == nil {
@@ -138,7 +177,7 @@ func TestProposalToolsAnnotations(t *testing.T) {
 	}
 	plain, err := connect(t, fixture(), "").ListTools(t.Context(), nil)
 	if err != nil || slices.ContainsFunc(plain.Tools, func(tool *mcp.Tool) bool {
-		return slices.Contains([]string{"proposals", "propose", "write_card"}, tool.Name)
+		return slices.Contains([]string{"proposals", "propose", "propose_library", "sessions_review", "write_card"}, tool.Name)
 	}) {
 		t.Errorf("an attn mcp not the chief's has a change tool: %v", err)
 	}

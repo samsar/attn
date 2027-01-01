@@ -1,8 +1,11 @@
 package chief
 
 import (
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 // What the chief writes, on a card, in a proposal or in memory, may repeat
@@ -155,7 +158,62 @@ var (
 // and how many it replaced. Authorization headers and settings run before
 // the bare issuer tokens, so a token in one is counted once; the key and
 // .env rules then see removed and leave it.
-func Scrub(s string) (string, int) {
+func Scrub(s string) (string, int) { return scrub(s, nil) }
+
+// ScrubRead is Scrub for what the chief reads of its agents, which it judges their
+// work by: after a colon it leaves a link, a test's result and a sentence as they
+// are ("PR URL: https://…", "--- PASS: TestLeak", "Token: the parser …"), where
+// what the chief writes loses them.
+func ScrubRead(s string) (string, int) { return scrub(s, plain) }
+
+// plain reports whether value, after a name and a colon in prefix, reads as text and
+// not as a secret, for the names that prose and test runs have too.
+func plain(prefix, value string) bool {
+	name, colon := strings.CutSuffix(strings.TrimSpace(prefix), ":")
+	if !colon {
+		return false
+	}
+	name = strings.ToLower(name[strings.LastIndexFunc(name, func(r rune) bool { return !isNameRune(r) })+1:])
+	first, _, more := strings.Cut(strings.TrimSpace(value), " ")
+	first = strings.TrimRight(first, ",;.")
+	switch name {
+	case "url", "uri":
+		return plainURL(first)
+	case "pass":
+		return strings.HasPrefix(first, "Test") || !tokenLike(first)
+	case "token", "signature":
+		return more && !strings.ContainsAny(first, `"'`) && !tokenLike(first)
+	}
+	return false
+}
+
+func isNameRune(r rune) bool {
+	return r == '_' || r == '-' || r == '.' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// tokenLike reports whether a word may be a password or a token: letters and digits
+// together, or very long.
+func tokenLike(w string) bool {
+	return len(w) >= 20 || len(w) >= 6 && strings.ContainsFunc(w, unicode.IsLetter) && strings.ContainsFunc(w, unicode.IsDigit)
+}
+
+// plainURL reports whether s is a web link with no credentials in it: no user, and no
+// part that looks made up of random letters, as a webhook's has. A commit's hash and
+// an id in hex are no such part.
+func plainURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return false
+	}
+	_, rest, _ := strings.Cut(s, u.Host)
+	return !slices.ContainsFunc(strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune("/?&=#", r) }), func(part string) bool {
+		return len(part) >= 20 && strings.ContainsFunc(part, unicode.IsUpper) && strings.ContainsFunc(part, unicode.IsLower) && strings.ContainsFunc(part, unicode.IsDigit)
+	})
+}
+
+// scrub is Scrub, but for the values after a name that keep, where given, says to
+// leave.
+func scrub(s string, keep func(prefix, value string) bool) (string, int) {
 	if s == "" {
 		return s, 0
 	}
@@ -166,45 +224,45 @@ func Scrub(s string) (string, int) {
 	hasColon := strings.IndexByte(s, ':') >= 0
 	hasEq := strings.IndexByte(s, '=') >= 0
 	if hasColon {
-		s = scrubSubmatch(s, digestHeader, removed, false, &n)
-		s = scrubSubmatch(s, authHeader, removed, false, &n)
-		s = scrubSubmatch(s, authColon, removed, true, &n)
+		s = scrubSubmatch(s, digestHeader, removed, false, nil, &n)
+		s = scrubSubmatch(s, authHeader, removed, false, nil, &n)
+		s = scrubSubmatch(s, authColon, removed, true, nil, &n)
 	}
 	if hasEq {
-		s = scrubSubmatch(s, authAssign, removed, true, &n)
+		s = scrubSubmatch(s, authAssign, removed, true, nil, &n)
 	}
 	if hasColon || hasEq {
-		s = scrubSubmatch(s, authSetting, removed, false, &n)
+		s = scrubSubmatch(s, authSetting, removed, false, nil, &n)
 	}
 	if hasColon {
-		s = scrubSubmatch(s, keyAuthHeader, removed, false, &n)
-		s = scrubSubmatch(s, keyHeader, removed, true, &n)
-		s = scrubSubmatch(s, cookieValue, removed, true, &n)
+		s = scrubSubmatch(s, keyAuthHeader, removed, false, nil, &n)
+		s = scrubSubmatch(s, keyHeader, removed, true, nil, &n)
+		s = scrubSubmatch(s, cookieValue, removed, true, nil, &n)
 	}
 	if hasEq {
-		s = scrubSubmatch(s, keyAssign, removed, true, &n)
+		s = scrubSubmatch(s, keyAssign, removed, true, nil, &n)
 	}
 	if hasColon {
-		s = scrubSubmatch(s, keyColon, removed, true, &n)
+		s = scrubSubmatch(s, keyColon, removed, true, keep, &n)
 	}
 	if hasEq {
-		s = scrubSubmatch(s, keyCamelAssign, removed, true, &n)
+		s = scrubSubmatch(s, keyCamelAssign, removed, true, nil, &n)
 	}
 	if hasColon {
-		s = scrubSubmatch(s, keyCamelColon, removed, true, &n)
+		s = scrubSubmatch(s, keyCamelColon, removed, true, keep, &n)
 	}
 	if hasColon || hasEq {
-		s = scrubSubmatch(s, envLine, removed, true, &n)
+		s = scrubSubmatch(s, envLine, removed, true, keep, &n)
 	}
 	if hasEq {
-		s = scrubSubmatch(s, envLower, removed, true, &n)
-		s = scrubSubmatch(s, envLowerAmbiguous, removed, true, &n)
+		s = scrubSubmatch(s, envLower, removed, true, nil, &n)
+		s = scrubSubmatch(s, envLowerAmbiguous, removed, true, nil, &n)
 	}
 	if hasColon || hasEq {
-		s = scrubSubmatch(s, authLine, removed, true, &n)
+		s = scrubSubmatch(s, authLine, removed, true, nil, &n)
 	}
 	if hasColon && strings.Contains(s, "://") && strings.IndexByte(s, '@') >= 0 {
-		s = scrubSubmatch(s, urlCred, removed+"@", false, &n)
+		s = scrubSubmatch(s, urlCred, removed+"@", false, nil, &n)
 	}
 	s = scrubWhole(s, tokens, &n)
 	s = scrubWhole(s, bearer, &n)
@@ -233,8 +291,8 @@ func scrubWhole(s string, re *regexp.Regexp, n *int) string {
 // scrubSubmatch replaces every match of re in s with capture group 1 + repl
 // using FindAllStringSubmatchIndex (running the regex once instead of twice).
 // When skipRemoved is true, matches whose capture group 2 already contains
-// removed are kept verbatim.
-func scrubSubmatch(s string, re *regexp.Regexp, repl string, skipRemoved bool, n *int) string {
+// removed are kept verbatim, as are those keep, where given, says of groups 1 and 2.
+func scrubSubmatch(s string, re *regexp.Regexp, repl string, skipRemoved bool, keep func(prefix, value string) bool, n *int) string {
 	locs := re.FindAllStringSubmatchIndex(s, -1)
 	if len(locs) == 0 {
 		return s
@@ -244,6 +302,9 @@ func scrubSubmatch(s string, re *regexp.Regexp, repl string, skipRemoved bool, n
 	changed := false
 	for _, loc := range locs {
 		if skipRemoved && len(loc) >= 6 && loc[4] >= 0 && strings.Contains(s[loc[4]:loc[5]], removed) {
+			continue
+		}
+		if keep != nil && len(loc) >= 6 && loc[4] >= 0 && keep(s[loc[2]:loc[3]], s[loc[4]:loc[5]]) {
 			continue
 		}
 		if !changed {

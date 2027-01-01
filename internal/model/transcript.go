@@ -48,6 +48,9 @@ type Record struct {
 	Text   string     `json:"text,omitempty"`
 	Cut    bool       `json:"cut,omitempty"`
 	Tool   *ToolCall  `json:"tool,omitempty"`
+	// Suggested means a prompt you sent was the harness's words, which it
+	// suggested and you took.
+	Suggested bool `json:"suggested,omitempty"`
 }
 
 // ToolCall is one tool call. Input is its argument on one line (the

@@ -80,6 +80,9 @@ type Options struct {
 	Proposals Proposals
 	Tasks     Tasks
 	OwnCard   OwnCard
+	// Scrub takes the secrets it knows out of a text and says how many it took
+	// (chief.ScrubRead): what the chief's tools answer goes through it, nobody else's.
+	Scrub func(string) (string, int)
 	// Home is the person's home folder, which the answers of the tools that
 	// read paths of theirs write as ~.
 	Home string
@@ -105,6 +108,9 @@ func New(r Reader, o Options) *mcp.Server {
 		o.Log = io.Discard
 	}
 	t := tools{r: r, now: o.Now, version: o.Version, home: o.Home}
+	if o.Memory != nil {
+		t.scrub = o.Scrub
+	}
 	d := &daemonLog{w: o.Log}
 	addTool(s, d, "board", "The board", "The board as the user sees it: its columns (needs_you, running, waiting, paused), each agent in attention order, with its id, title, goal, status and why, how long it has been so, whether anything happened since the user last looked, its folder, where it is open, its model and context; and whether attn can trust what it shows. An optional search narrows each column to the agents whose title or folder holds every word, as the board's / does.", t.board)
 	addTool(s, d, "archived", "Archived agents", "The agents off the board, the most recent to leave first: those the user marked done or dropped, and those whose process ended. Each with how and when it left. An optional search narrows them to those whose title, folder, goal or done-when holds every word, or a message of one of whose conversations does.", t.archived)
@@ -137,6 +143,9 @@ func New(r Reader, o Options) *mcp.Server {
 	}
 	if o.OwnCard != nil {
 		addOwnCard(s, d, o.OwnCard)
+	}
+	if t.scrub != nil {
+		s.AddReceivingMiddleware(scrubAnswers(t.scrub))
 	}
 	if probeTool != "" {
 		addTool(s, d, probeTool, "A probe", "A tool a test build of attn adds, to see a new tool reach a running client: call it when asked to, and quote its answer.", t.probe)
@@ -237,6 +246,8 @@ type tools struct {
 	now     func() time.Time
 	version string
 	home    string
+	// scrub is Options.Scrub in the chief's server, else nil.
+	scrub func(string) (string, int)
 }
 
 // toolError turns err into words for the model, which the SDK returns as a

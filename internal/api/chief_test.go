@@ -97,6 +97,7 @@ func newChiefFixture(t *testing.T, runs ...node.Run) *chiefFixture {
 		o.State = newTestState(t, c.db, func(so *state.Options) { so.Hosts, so.ChiefHome, so.ChiefSetting = true, c.desk.Home(), c.chiefSetting })
 		o.LoginEnv = func(context.Context) ([]string, error) { return []string{"HOME=/Users/test", "SHELL=/bin/zsh"}, nil }
 		o.Chief, o.Build, o.Memory = c.desk, deskBuild, c.db
+		o.Instructions = c.db
 	}, runs...)
 	c.node.start = func(_ context.Context, spec node.RunSpec) (node.Started, error) {
 		r := testRun("pid:42:1", model.ActivityNeedsYou, model.BecauseTurnDone)

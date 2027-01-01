@@ -41,6 +41,9 @@ type SearchIndex interface {
 	// conversations (0 for all), the last spoken in first; and how many
 	// conversations match.
 	FindSaid(ctx context.Context, match string, each, limit int) ([]SaidHit, int, error)
+	// PromptsSince returns what you typed in every conversation at or after since,
+	// the newest first, up to limit.
+	PromptsSince(ctx context.Context, since time.Time, limit int) ([]SaidPrompt, error)
 	// SaidIn returns what the index holds of c, or ErrNotFound.
 	SaidIn(ctx context.Context, c ConversationKey) (SaidIn, error)
 	// SaidAround returns a page of what was said in c, or in item, a subagent of its: up to limit messages before one, after one, or around
@@ -118,6 +121,16 @@ type SaidHit struct {
 	Matches int
 	Score   float64
 	Item    string
+	harness.Said
+}
+
+// SaidPrompt is a prompt of yours, with its conversation.
+type SaidPrompt struct {
+	ConversationKey
+	Harness string
+	Title   string
+	Folder  string
+	Source  model.SaidSource
 	harness.Said
 }
 

@@ -3,9 +3,12 @@ package model
 import "time"
 
 // A proposal is a change the chief of staff may not make itself: a field
-// you wrote, a card's title or done-when, or an agent's status. It waits on
-// you to accept it (y), which makes the change as you, or decline it (x);
-// it expires once what it was made against moves on, or after a day.
+// you wrote, a card's title or done-when, or an agent's status; or, about no
+// agent, a lesson to keep for future work, a change to its own instructions, or a
+// rule or a workflow for your library.
+// It waits on you to accept it (y), which makes the change as you, or decline it
+// (x); it expires once what it was made against moves on, or after a day, and one
+// about no agent after a week.
 
 // ProposalKind is what a proposal changes.
 type ProposalKind string
@@ -16,7 +19,46 @@ const (
 	ProposalField ProposalKind = "field"
 	// ProposalStatus sets an agent's status: done, drop, or waiting.
 	ProposalStatus ProposalKind = "status"
+	// ProposalLesson keeps a line in the chief's memory for future work.
+	ProposalLesson ProposalKind = "lesson"
+	// ProposalInstructions changes the chief's own instructions
+	// (prompt.local.md).
+	ProposalInstructions ProposalKind = "instructions"
+	// ProposalLibrary adds a rule or a workflow to your library.
+	ProposalLibrary ProposalKind = "library"
 )
+
+// OfNoAgent reports whether a proposal of kind k is about no agent.
+func (k ProposalKind) OfNoAgent() bool {
+	return k == ProposalLesson || k == ProposalInstructions || k == ProposalLibrary
+}
+
+// Lesson is a line the chief asks to keep for future work: its words, the
+// project it holds in (Folder, "" for everywhere), and the task it came of.
+// Yours says that the words are your own, as you wrote them, which may allow
+// something; any others only advise.
+type Lesson struct {
+	Text   string `json:"text"`
+	Folder string `json:"folder,omitempty"`
+	Task   string `json:"task,omitempty"`
+	Yours  bool   `json:"yours,omitempty"`
+}
+
+// LibraryDraft is an item the chief would add to your library: a rule or a workflow
+// (Kind), what its file is called, and its text, markdown.
+type LibraryDraft struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// InstructionsChange is a change to the chief's own instructions: the lines it
+// takes out, as they stand there ("" for none), and those it puts in their
+// place, or at the end ("" for none).
+type InstructionsChange struct {
+	Out string `json:"out,omitempty"`
+	In  string `json:"in,omitempty"`
+}
 
 // ProposalState is where a proposal stands: open until you answer it, it
 // expires, or another takes its place.
@@ -108,16 +150,22 @@ type Evidence struct {
 // the agent's title, its kind and target, what it would do (Does, and the
 // change itself), the chief's why and the events it names, who made it,
 // when, when it expires, and where it stands; Detail is attn's words for
-// why it ended.
+// why it ended. A lesson's title is its task's.
 type Proposal struct {
-	ID        string        `json:"id"`
-	Agent     string        `json:"agent"`
-	Title     string        `json:"title"`
-	Kind      ProposalKind  `json:"kind"`
-	Target    string        `json:"target"`
-	Does      string        `json:"does"`
-	Field     *FieldChange  `json:"field,omitempty"`
-	Status    *StatusChange `json:"status,omitempty"`
+	ID     string        `json:"id"`
+	Agent  string        `json:"agent"`
+	Title  string        `json:"title"`
+	Kind   ProposalKind  `json:"kind"`
+	Target string        `json:"target"`
+	Does   string        `json:"does"`
+	Field  *FieldChange  `json:"field,omitempty"`
+	Status *StatusChange `json:"status,omitempty"`
+	// Lesson, Instructions and Library are those kinds' alone; a lesson whose words
+	// were forgotten has none, nor has a draft your library has.
+	Lesson       *Lesson             `json:"lesson,omitempty"`
+	Instructions *InstructionsChange `json:"instructions,omitempty"`
+	Library      *LibraryDraft       `json:"library,omitempty"`
+
 	Why       string        `json:"why"`
 	Evidence  []Evidence    `json:"evidence"`
 	By        Author        `json:"by"`
@@ -154,7 +202,8 @@ const (
 
 // ProposeRequest is POST /v1/proposals, the chief's alone: a change to an
 // agent's field (Field, with Value, or Items for decisions) or its status,
-// why, and up to 5 of the agent's events that show it.
+// why, and up to 5 of the agent's events that show it; or, of no agent, a lesson,
+// a change to its instructions or a draft for your library, and why.
 type ProposeRequest struct {
 	Agent  string        `json:"agent"`
 	Kind   ProposalKind  `json:"kind"`
@@ -162,8 +211,13 @@ type ProposeRequest struct {
 	Value  *string       `json:"value,omitempty"`
 	Items  []string      `json:"items,omitzero"`
 	Status *StatusChange `json:"status,omitempty"`
-	Why    string        `json:"why"`
-	Events []int64       `json:"events,omitempty"`
+
+	Lesson       *Lesson             `json:"lesson,omitempty"`
+	Instructions *InstructionsChange `json:"instructions,omitempty"`
+	Library      *LibraryDraft       `json:"library,omitempty"`
+
+	Why    string  `json:"why"`
+	Events []int64 `json:"events,omitempty"`
 }
 
 // Proposed is what a proposal asked for became: the proposal, Repeat
@@ -175,9 +229,11 @@ type Proposed struct {
 }
 
 // AcceptRequest is POST /v1/proposals/{id}/accept: for done or drop of an
-// agent attn hosts, what becomes of its Claude.
+// agent attn hosts, what becomes of its Claude; for a lesson, your own words in
+// place of those proposed.
 type AcceptRequest struct {
 	Process ProcessChoice `json:"process,omitempty"`
+	Text    string        `json:"text,omitempty"`
 }
 
 // ProposalAnswer is what an answer to a proposal did: the proposal, and

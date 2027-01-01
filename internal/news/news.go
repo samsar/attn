@@ -15,6 +15,17 @@ type Release struct {
 // Releases are the releases there is something to say of, newest first.
 var Releases = []Release{
 	{
+		Version:  "v0.7.0",
+		Headline: "a chief that learns how you work",
+		Lines: []string{
+			"As a task ends, the chief (~) may suggest a lesson to keep, as a card in its view (4): y keeps it, r changes the words, x says no for good.",
+			"Once a week it goes through what you typed in all your sessions, and suggests lessons, or rules and workflows for your library (7). This goes to Claude on your plan; chief: review: off stops it.",
+			"It may propose changes to its own instructions. You see them line by line, and can take them back.",
+			"It searches the web, and tells you of a task that has gone quiet.",
+			"On Linux, attn opens tabs and windows in Ghostty 1.4, and brings them forward on Hyprland.",
+		},
+	},
+	{
 		Version:  "v0.6.1",
 		Headline: "a chief that runs your tasks, and a board that fits a phone",
 		Lines: []string{

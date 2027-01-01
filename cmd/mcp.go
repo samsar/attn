@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/samsar/attn/internal/chief"
 	"github.com/samsar/attn/internal/mcpserver"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/version"
@@ -81,7 +82,7 @@ the agent's own card and no other.`,
 			if as != "" {
 				c = c.Acting(as)
 			}
-			o := mcpserver.Options{Version: version.Version, Now: d.now, Log: d.stderr, Home: d.getenv("HOME")}
+			o := mcpserver.Options{Version: version.Version, Now: d.now, Log: d.stderr, Home: d.getenv("HOME"), Scrub: chief.ScrubRead}
 			switch as {
 			case "":
 			case chiefRef:

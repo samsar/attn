@@ -66,7 +66,11 @@ func (t tools) agentText(ctx context.Context, in textIn) (string, textOut, error
 		}
 	}
 	fetch := func(ctx context.Context, session, before string) (model.Transcript, error) {
-		return t.r.Transcript(ctx, in.ID, model.TranscriptQuery{Session: session, Before: before, Limit: agenttext.PageRecords})
+		tr, err := t.r.Transcript(ctx, in.ID, model.TranscriptQuery{Session: session, Before: before, Limit: agenttext.PageRecords})
+		if t.scrub != nil {
+			scrubRecords(tr.Records, t.scrub)
+		}
+		return tr, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, textTimeout)
 	defer cancel()

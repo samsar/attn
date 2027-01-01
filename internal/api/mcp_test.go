@@ -60,7 +60,7 @@ func (f *fixture) callOf(t *testing.T, actor, name, body string) *httptest.Respo
 }
 
 // yourTools counts the tools of every attn mcp; the chief's adds memory's
-// four, its three change tools and its six task tools.
+// four, its change tools' seven and its six task tools.
 const yourTools = 20
 
 // Each actor is served its list: yours the reads, the chief's those and
@@ -74,7 +74,7 @@ func TestMCPToolsList(t *testing.T) {
 	if len(yourNames) != yourTools || slices.ContainsFunc(yourNames, func(n string) bool { return strings.HasPrefix(n, "memory_") }) {
 		t.Errorf("your tools %q, want the reads", yourNames)
 	}
-	if len(chiefNames) != yourTools+13 || !slices.Contains(chiefNames, "memory_forget") || !slices.Contains(chiefNames, "propose") || !slices.Contains(chiefNames, "start_task") || !slices.IsSorted(chiefNames) {
+	if len(chiefNames) != yourTools+17 || !slices.Contains(chiefNames, "memory_forget") || !slices.Contains(chiefNames, "propose") || !slices.Contains(chiefNames, "start_task") || !slices.IsSorted(chiefNames) {
 		t.Errorf("the chief's tools %q, want the reads, memory's, its change tools and its task tools, in name order", chiefNames)
 	}
 	if yours.Relay != model.Relay || yours.Fingerprint == "" || yours.Fingerprint == chiefs.Fingerprint ||
@@ -397,7 +397,7 @@ func TestMCPChiefsUnasked(t *testing.T) {
 
 	c.startedBeforeRelay(t)
 	c.rebuilt(deskBuild)
-	if names := served(); slices.Contains(names, "memory_forget") || len(names) != yourTools+12 {
+	if names := served(); slices.Contains(names, "memory_forget") || len(names) != yourTools+16 {
 		t.Errorf("the chief's tools %q, its desk asking nothing: want memory_forget left out", names)
 	}
 	if rec := c.callOf(t, "chief", "memory_forget", `{"scope":"you","pos":0}`); rec.Code != http.StatusNotFound {

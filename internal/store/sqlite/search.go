@@ -507,6 +507,36 @@ func (d *SearchDB) FindSaid(ctx context.Context, match string, each, limit int) 
 	return out, total, nil
 }
 
+func (d *SearchDB) PromptsSince(ctx context.Context, since time.Time, limit int) ([]store.SaidPrompt, error) {
+	const what = "read what you typed"
+	rows, err := d.reader.QueryContext(ctx, `
+		SELECT c.host, c.harness, c.session, COALESCE(NULLIF(c.named, ''), c.title), c.folder, c.source, m.record, m.at, m.text
+		FROM conversations c JOIN messages m ON m.conversation = c.id AND m.item = ''
+		WHERE c.last_at >= ?1 AND m.kind = ?2 AND m.at >= ?1 ORDER BY m.at DESC, m.id DESC LIMIT ?3`,
+		sinceEpoch(since), string(model.RecordPrompt), limit)
+	if err != nil {
+		return nil, searchErr(what, err)
+	}
+	defer rows.Close()
+	var out []store.SaidPrompt
+	for rows.Next() {
+		var (
+			p      store.SaidPrompt
+			source string
+			at     int64
+		)
+		if err := rows.Scan(&p.Host, &p.Harness, &p.Session, &p.Title, &p.Folder, &source, &p.Record, &at, &p.Text); err != nil {
+			return nil, searchErr(what, err)
+		}
+		p.Source, p.Kind, p.At = model.SaidSource(source), model.RecordPrompt, fromEpoch(at)
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, searchErr(what, err)
+	}
+	return out, nil
+}
+
 func (d *SearchDB) SaidIn(ctx context.Context, c store.ConversationKey) (store.SaidIn, error) {
 	var (
 		in     store.SaidIn

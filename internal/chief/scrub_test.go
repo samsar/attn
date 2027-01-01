@@ -158,3 +158,39 @@ func BenchmarkScrubMixedSecrets(b *testing.B) {
 		_, _ = Scrub(in)
 	}
 }
+
+// What the chief judges an agent's work by reads as it was; a secret in the same
+// place doesn't.
+func TestScrubRead(t *testing.T) {
+	random := "Ab1" + strings.Repeat("xY9", 8)
+	for _, s := range []string{
+		"PR URL: https://github.com/acme/app/pull/482",
+		"Preview URL: https://app-git-fix-acme.example.app/a?b=c, then merge",
+		"URL: https://github.com/acme/app/commit/0123456789abcdef0123456789abcdef01234567",
+		"--- PASS: TestLeak (0.02s)",
+		"--- PASS: TestSha256Sum (0.02s)",
+		"PASS: 412, FAIL: 3",
+		"Pass: 45 of 47, two flaked",
+		"Token: the parser now returns one",
+		"New Signature: `func Foo(ctx context.Context) error`",
+	} {
+		if got, n := ScrubRead(s); got != s || n != 0 {
+			t.Errorf("%q reads %q", s, got)
+		}
+	}
+	for _, s := range []string{
+		"Webhook URL: https://hooks.example.com/services/T0/B0/" + random,
+		"URL: https://me:" + "hunter22@example.com/x",
+		"PASS: " + "hunter22",
+		"db_pass: " + "swordfish",
+		"Token: " + random,
+		"Token: " + random + " expires soon",
+		"accessToken: " + "swordfish, // mine",
+		"DATABASE_URL=https://example.com/x",
+		"API_KEY: " + random,
+	} {
+		if got, n := ScrubRead(s); n == 0 || strings.Contains(got, random) || strings.Contains(got, "hunter22") || strings.Contains(got, "swordfish") {
+			t.Errorf("%q reads %q", s, got)
+		}
+	}
+}

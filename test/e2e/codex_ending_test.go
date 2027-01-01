@@ -545,16 +545,23 @@ func (c codexTest) noted(t *testing.T) {
 	})
 }
 
+// unread reports whether a new process of run's has yet to read its file, which it
+// does as it begins.
+func (c codexTest) unread(t *testing.T, run string) bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(c.attnHome.Tmux(), "runs", run+"-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(files) > 0
+}
+
 // replacing reports whether a new process of run's waits in attn's tmux for the
 // one that it replaces to end, or has yet to begin that. It reads its file as it
 // begins; one that gave up shows no command line, though a frozen tmux hasn't heard.
 func (c codexTest) replacing(t *testing.T, run string) bool {
 	t.Helper()
-	unread, err := filepath.Glob(filepath.Join(c.attnHome.Tmux(), "runs", run+"-*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(unread) > 0 {
+	if c.unread(t, run) {
 		return true
 	}
 	out, err := exec.CommandContext(t.Context(), "ps", "-axww", "-o", "command=").Output()
@@ -599,6 +606,9 @@ func TestCodexHungUpLate(t *testing.T) {
 	} {
 		a, command := tt.agent, tt.command
 		c.ending(t, a, tt.restart)
+		// As it begins in a terminal, attn asks tmux for its colors (lipgloss, which
+		// runs tmux info), and would wait for a frozen one before all else.
+		waitUntil(t, "its new Codex to have begun waiting", func() bool { return !c.unread(t, a.RunID) })
 		if err := syscall.Kill(server, syscall.SIGSTOP); err != nil {
 			t.Fatal(err)
 		}

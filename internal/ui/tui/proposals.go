@@ -86,9 +86,10 @@ func (m *Model) takeProposals(msg *proposalsMsg) {
 }
 
 // sameChange reports whether p and q change the same thing, as one that
-// supersedes the other does: an agent's field, or its status.
+// supersedes the other does: an agent's field, its status, or the chief's
+// instructions. Lessons stand side by side.
 func sameChange(p, q model.Proposal) bool {
-	return p.Agent == q.Agent && p.Kind == q.Kind && p.Target == q.Target
+	return p.Kind != model.ProposalLesson && p.Agent == q.Agent && p.Kind == q.Kind && p.Target == q.Target
 }
 
 // answering is the proposal y and x answer where you are, and the one next
@@ -117,7 +118,9 @@ func (m Model) answerable() ([]model.Proposal, int) {
 		}
 	case m.onCards():
 		if p, ok := m.proposalSelected(); ok {
-			return m.proposals.list, slices.IndexFunc(m.proposals.list, func(q model.Proposal) bool { return q.ID == p.ID })
+			if i := slices.IndexFunc(m.proposals.list, func(q model.Proposal) bool { return q.ID == p.ID }); i >= 0 {
+				return m.proposals.list, i
+			} // it left while you type in its box
 		}
 	}
 	return nil, 0
@@ -136,6 +139,16 @@ func (m *Model) guardAnswer(was model.Proposal) {
 	m.proposals.moved = now.ID
 }
 
+// proposalMoved points out, once, that a refresh put p under you.
+func (m *Model) proposalMoved(p model.Proposal) bool {
+	if p.ID != m.proposals.moved {
+		return false
+	}
+	m.proposals.moved = ""
+	m.addToast(toastInfo, "the proposal here just changed: read it, then answer")
+	return true
+}
+
 // answer is y (accept) or x on the proposal where you are (answering). One a
 // refresh just put there is pointed out instead, once.
 func (m Model) answer(accept bool) (tea.Model, tea.Cmd) {
@@ -143,9 +156,10 @@ func (m Model) answer(accept bool) (tea.Model, tea.Cmd) {
 	switch {
 	case !ok:
 		return m, nil
-	case p.ID == m.proposals.moved:
-		m.proposals.moved = ""
-		m.addToast(toastInfo, "the proposal here just changed: read it, then answer")
+	case m.proposalMoved(p):
+		return m, nil
+	case accept && m.onCards() && m.changeUnread(p):
+		m.addToast(toastInfo, "there is more of it than fits here: "+m.keys.says(keys.OpenChiefItem, "reads on"))
 		return m, nil
 	}
 	m.proposals.pressed = answerMark{id: p.ID, next: next.ID}
@@ -166,6 +180,15 @@ func cleanProposals(ps []model.Proposal) []model.Proposal {
 			c := *s
 			c.Action, c.Note = clean(c.Action), clean(c.Note)
 			p.Status = &c
+		}
+		if l := p.Lesson; l != nil {
+			p.Lesson = &model.Lesson{Text: clean(l.Text), Folder: clean(l.Folder), Task: clean(l.Task), Yours: l.Yours}
+		}
+		if c := p.Instructions; c != nil {
+			p.Instructions = &model.InstructionsChange{Out: cleanText(c.Out), In: cleanText(c.In)}
+		}
+		if d := p.Library; d != nil {
+			p.Library = &model.LibraryDraft{Kind: clean(d.Kind), Name: clean(d.Name), Text: strings.TrimSpace(cleanText(d.Text))}
 		}
 		evidence := make([]model.Evidence, len(p.Evidence))
 		for j, e := range p.Evidence {
@@ -336,11 +359,11 @@ func (m Model) answerProposal(p model.Proposal, accept bool) (tea.Model, tea.Cmd
 		return m, m.declineCmd(p)
 	}
 	if p.Status == nil {
-		return m, m.acceptCmd(p, "")
+		return m, m.acceptCmd(p, model.AcceptRequest{})
 	}
 	i := slices.IndexFunc(m.actions, func(a model.Action) bool { return a.Name == p.Status.Action })
 	if i < 0 {
-		return m, m.acceptCmd(p, "")
+		return m, m.acceptCmd(p, model.AcceptRequest{})
 	}
 	a, ok := m.agentNow(p.Agent)
 	if !ok {
@@ -349,21 +372,21 @@ func (m Model) answerProposal(p model.Proposal, accept bool) (tea.Model, tea.Cmd
 	f := confirming(m.actions[i], a)
 	f.req, f.proposal = p.Status.Request(), &p
 	if !f.advance(m.now) {
-		return m, m.acceptCmd(p, "")
+		return m, m.acceptCmd(p, model.AcceptRequest{})
 	}
 	m.form = f
 	return m, nil
 }
 
-// acceptCmd accepts p, process saying what becomes of a hosted agent's
-// Claude.
-func (m Model) acceptCmd(p model.Proposal, process model.ProcessChoice) tea.Cmd {
+// acceptCmd accepts p as req says: what becomes of a hosted agent's Claude, or a
+// lesson in your own words.
+func (m Model) acceptCmd(p model.Proposal, req model.AcceptRequest) tea.Cmd {
 	ctx, api := m.ctx, m.api
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 		defer cancel()
-		a, err := api.AcceptProposal(ctx, p.ID, model.AcceptRequest{Process: process})
-		return proposalAnsweredMsg{p: p, accepted: true, process: process, answer: a, err: err}
+		a, err := api.AcceptProposal(ctx, p.ID, req)
+		return proposalAnsweredMsg{p: p, accepted: true, process: req.Process, answer: a, err: err}
 	}
 }
 
@@ -404,7 +427,12 @@ func (m Model) onProposalAnswered(msg proposalAnsweredMsg) (tea.Model, tea.Cmd) 
 	if msg.p.ID == m.proposals.pressed.id {
 		m.proposals.answered = m.proposals.pressed
 	}
+	if r := m.deck.reply; r != nil && r.card.proposal != nil && r.card.proposal.ID == msg.p.ID {
+		m.deck.reply = nil
+	}
 	switch {
+	case msg.p.Kind.OfNoAgent():
+		m.addToast(toastOK, ownAnswered(msg))
 	case !msg.accepted:
 		m.addToast(toastOK, "declined")
 	case msg.p.Field != nil:

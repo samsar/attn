@@ -147,6 +147,9 @@ type made struct {
 // its event, superseding the open one for its agent and target; a repeat of
 // that one writes nothing. Callers hold mu.
 func (s *State) propose(b *batch, req model.ProposeRequest, from FromDesk, now time.Time) (made, error) {
+	if req.Kind.OfNoAgent() {
+		return s.proposeOwn(b, req, from, now)
+	}
 	a, err := s.onBoard(req.Agent)
 	if err != nil {
 		return made{}, err
@@ -174,8 +177,10 @@ func (s *State) propose(b *batch, req model.ProposeRequest, from FromDesk, now t
 			p.ExpiresAt = st.Until
 		}
 		payload = st
+	case model.ProposalLesson, model.ProposalInstructions, model.ProposalLibrary: // proposeOwn's
+		fallthrough
 	default:
-		return made{}, refuse(ErrInvalid, "attn takes field and status proposals, not %q, for now", textutil.Clean(string(req.Kind), 20))
+		return made{}, refuse(ErrInvalid, "attn takes field, status, lesson and instructions proposals, not %q", textutil.Clean(string(req.Kind), 20))
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -183,11 +188,9 @@ func (s *State) propose(b *batch, req model.ProposeRequest, from FromDesk, now t
 	}
 	p.Payload = string(raw)
 	p.Hash = proposalHash(p)
-	why, scrubbed := s.scrub(req.Why)
-	if p.Why = textutil.Clean(why, maxWhyRunes); p.Why == "" {
-		return made{}, refuse(ErrInvalid, "a proposal says why, in a line")
+	if err := s.sayWhy(&p, req.Why); err != nil {
+		return made{}, err
 	}
-	p.Scrubbed += scrubbed
 	if p.Evidence, err = s.evidence(rec.ID, req.Events); err != nil {
 		return made{}, err
 	}
@@ -211,6 +214,16 @@ func (s *State) propose(b *batch, req model.ProposeRequest, from FromDesk, now t
 	}
 	b.proposals = append(b.proposals, p)
 	return out, b.event(rec, now, store.SourceChief, store.EventProposalMade, proposalEvent(p, doesWords(p)))
+}
+
+// sayWhy gives p its why, scrubbed and cut to a line.
+func (s *State) sayWhy(p *store.Proposal, why string) error {
+	why, scrubbed := s.scrub(why)
+	if p.Why = textutil.Clean(why, maxWhyRunes); p.Why == "" {
+		return refuse(ErrInvalid, "a proposal says why, in a line")
+	}
+	p.Scrubbed += scrubbed
+	return nil
 }
 
 // onBoard returns agent id where it is on the board and isn't the chief's
@@ -575,10 +588,13 @@ func (s *State) openFor(b *batch, id string, kind model.ProposalKind, target str
 }
 
 // endProposal ends p in state, with attn's words why, by source, on rec, to
-// b with its event.
+// b with its event, which one of no agent has none of.
 func endProposal(b *batch, rec store.Agent, p store.Proposal, state model.ProposalState, detail string, source store.Source, now time.Time) error {
 	p.State, p.Detail, p.EndedAt = state, detail, now
 	b.proposals = append(b.proposals, p)
+	if p.Kind.OfNoAgent() {
+		return nil
+	}
 	words := detail
 	switch state {
 	case model.ProposalAccepted:
@@ -661,6 +677,9 @@ func (s *State) observedProposals(b *batch, next map[string]agent, now time.Time
 		merged[m.from] = m.into
 	}
 	for _, p := range s.openNow(b) {
+		if p.Kind.OfNoAgent() {
+			continue
+		}
 		if into, ok := merged[p.AgentID]; ok {
 			p.AgentID = into
 		}
@@ -711,6 +730,10 @@ func (s *State) expireProposals(now time.Time) bool {
 	var orphans []store.Proposal
 	for _, p := range s.openNow(b) {
 		if p.ExpiresAt.After(now) {
+			continue
+		}
+		if p.Kind.OfNoAgent() {
+			_ = endProposal(b, store.Agent{}, p, model.ProposalExpired, agedWords(p), store.SourceAttn, now) // it writes no event, so it can't fail
 			continue
 		}
 		a, err := s.followed(p.AgentID)
@@ -767,6 +790,9 @@ func (s *State) AcceptProposal(id string, process model.ProcessChoice, now time.
 	if err != nil || p.State != model.ProposalOpen {
 		return s.answered(p, err)
 	}
+	if p.Kind.OfNoAgent() {
+		return model.ProposalAnswer{}, refuse(ErrInvalid, "proposal %s is about no agent", p.ID)
+	}
 	if err := s.stillBound(p, now); err != nil {
 		return model.ProposalAnswer{}, err
 	}
@@ -806,9 +832,11 @@ func (s *State) DeclineProposal(id string, now time.Time) (model.ProposalAnswer,
 	if err != nil || p.State != model.ProposalOpen {
 		return s.answered(p, err)
 	}
-	a, err := s.followed(p.AgentID)
-	if err != nil {
-		return model.ProposalAnswer{}, err
+	var a agent
+	if !p.Kind.OfNoAgent() {
+		if a, err = s.followed(p.AgentID); err != nil {
+			return model.ProposalAnswer{}, err
+		}
 	}
 	b := newBatch()
 	if err := endProposal(b, a.rec, p, model.ProposalDeclined, "", store.SourceYou, now); err != nil {
@@ -1024,6 +1052,14 @@ func (s *State) viewsOf(rows []store.Proposal, agent func(string) model.Agent) (
 	shown := map[string]model.Agent{}
 	out := make([]model.Proposal, 0, len(rows))
 	for _, p := range rows {
+		if p.Kind.OfNoAgent() {
+			v, err := s.ownView(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+			continue
+		}
 		if _, ok := shown[p.AgentID]; !ok {
 			shown[p.AgentID] = agent(p.AgentID)
 		}
@@ -1062,6 +1098,7 @@ func proposalView(p store.Proposal, a model.Agent, was map[string]store.CardFiel
 		}
 		st.Until = stamp(st.Until)
 		v.Status, v.Does = &st, st.Does()
+	case model.ProposalLesson, model.ProposalInstructions, model.ProposalLibrary: // ownView's
 	}
 	for _, e := range events {
 		if slices.Contains(p.Evidence, e.Seq) {
@@ -1074,8 +1111,19 @@ func proposalView(p store.Proposal, a model.Agent, was map[string]store.CardFiel
 // doesWords is what p would do, in attn's words, never its value: "a new
 // title", "mark it done", "waiting on CI".
 func doesWords(p store.Proposal) string {
-	if p.Kind == model.ProposalField {
+	switch p.Kind {
+	case model.ProposalField:
 		return fieldDoes(p.Target)
+	case model.ProposalLesson:
+		return "keep a lesson for future work"
+	case model.ProposalInstructions:
+		return "change the chief's instructions"
+	case model.ProposalLibrary:
+		if strings.HasPrefix(p.Target, model.LibraryFolder(model.LibraryRule)+"/") {
+			return "add a rule to your library"
+		}
+		return "add a workflow to your library"
+	case model.ProposalStatus:
 	}
 	var st model.StatusChange
 	if json.Unmarshal([]byte(p.Payload), &st) != nil {
@@ -1144,6 +1192,9 @@ func statusWords(rec store.Agent) string {
 // agedWords says p expired by age: a day unanswered, or the time it would
 // wait until came first.
 func agedWords(p store.Proposal) string {
+	if p.Kind.OfNoAgent() {
+		return "a week passed unanswered"
+	}
 	if p.ExpiresAt.Before(p.MadeAt.Add(proposalLife)) {
 		return "the time it would wait until came"
 	}

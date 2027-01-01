@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -153,9 +154,17 @@ func scanSay(s scanner) (store.ChiefSay, error) {
 }
 
 func (d *DB) OpenSays(ctx context.Context) ([]store.ChiefSay, error) {
-	const what = "load the lines the chief has for you"
-	rows, err := d.reader.QueryContext(ctx, `SELECT `+sayColumns+` FROM chief_says
-		WHERE seen_at IS NULL OR (answered_at IS NOT NULL AND heard_at IS NULL) ORDER BY id`)
+	return d.says(ctx, "load the lines the chief has for you", `seen_at IS NULL OR (answered_at IS NOT NULL AND heard_at IS NULL)`)
+}
+
+func (d *DB) SaysAnswered(ctx context.Context, task string) ([]store.ChiefSay, error) {
+	return d.says(ctx, "load your answers about task "+task, `task_id = ? AND answered_at IS NOT NULL`, task)
+}
+
+// says is the lines the chief had for you where cond holds, oldest first; what names
+// the read in errors.
+func (d *DB) says(ctx context.Context, what, cond string, args ...any) ([]store.ChiefSay, error) {
+	rows, err := d.reader.QueryContext(ctx, `SELECT `+sayColumns+` FROM chief_says WHERE `+cond+` ORDER BY id`, args...) //nolint:gosec // G202: cond is this file's own, its values arguments
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
@@ -212,6 +221,23 @@ func (t txn) PutWake(w store.Wake) error {
 func (t txn) PutDeskPrompt(p store.DeskPrompt) error {
 	_, err := t.exec("save when the desk took a prompt", `INSERT INTO desk_prompt (one, run, at, yours_at) VALUES (1, ?, ?, ?)
 		ON CONFLICT (one) DO UPDATE SET run = excluded.run, at = excluded.at, yours_at = excluded.yours_at`, p.Run, ms(p.At), nullMS(p.Yours))
+	return err
+}
+
+func (d *DB) ReviewedAt(ctx context.Context) (time.Time, error) {
+	var at int64
+	switch err := d.reader.QueryRowContext(ctx, `SELECT at FROM sessions_review`).Scan(&at); {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, nil
+	case err != nil:
+		return time.Time{}, fmt.Errorf("read when the chief last went through your sessions: %w", err)
+	}
+	return fromMS(at), nil
+}
+
+func (t txn) PutReviewed(at time.Time) error {
+	_, err := t.exec("save when the chief went through your sessions", `INSERT INTO sessions_review (one, at) VALUES (1, ?)
+		ON CONFLICT (one) DO UPDATE SET at = excluded.at`, ms(at))
 	return err
 }
 

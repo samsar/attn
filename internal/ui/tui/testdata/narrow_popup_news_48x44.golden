@@ -1,44 +1,44 @@
-╭─ What's new  v0.6.1 ─────────────────────────╮
+ board                                          
+ claude 5h 61% resets in 2 hrs  7d 34%          
+ Needs you 5   Running 3   Waiting 2   Parked 2 
+ ━━━━━━━━━━━─────────────────────────────────── 
+  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁  
+ ▕ ◆ M5 weekly digest                     14m ▏ 
+ ▕   curio                                    ▏ 
+╭─ What's new  v0.7.0 ─────────────────────────╮
 │                                              │
-│  A chief that runs your tasks, and a board   │
-│  that fits a phone                           │
+│  A chief that learns how you work            │
 │                                              │
-│  · Tell the chief (~) what you want done:    │
-│    it starts an agent for each task, hears   │
-│    from them, and brings you what only you   │
-│    can settle.                               │
+│  · As a task ends, the chief (~) may         │
+│    suggest a lesson to keep, as a card in    │
+│    its view (4): y keeps it, r changes the   │
+│    words, x says no for good.                │
 │                                              │
-│  · Its view (4) shows one card at a time.    │
-│    Answer a decision there with 1 to 4, or   │
-│    r in your own words.                      │
+│  · Once a week it goes through what you      │
+│    typed in all your sessions, and suggests  │
+│    lessons, or rules and workflows for your  │
+│    library (7). This goes to Claude on your  │
+│    plan; chief: review: off stops it.        │
 │                                              │
-│  · Your library (7) keeps your rules,        │
-│    workflows and notes, as files you edit    │
-│    in your own editor.                       │
+│  · It may propose changes to its own         │
+│    instructions. You see them line by line,  │
+│    and can take them back.                   │
 │                                              │
-│  · Under 60 columns every view fits a        │
-│    phone, and takes taps.                    │
+│  · It searches the web, and tells you of a   │
+│    task that has gone quiet.                 │
 │                                              │
-│  · z shows more or less, in place of         │
-│    ctrl+z. The chief's errands and shift     │
-│    change are gone.                          │
-│                                              │
-│  v0.6.0                                      │
-│  Search on every agent and host, and a new   │
-│  look                                        │
-│  · Search (6) finds what was said in Codex   │
-│    and OpenCode too, and on your hosts.      │
-│  · attn reply reaches OpenCode agents. They  │
-│    restart onto a new version, and a         │
-│    session of yours opens in attn beside     │
-│    your own window.                          │
-│  · An agent's Overview is one column: its    │
-│    goal first, then what you asked and what  │
-│    it answered.                              │
-│  · Every popup looks and works the same,     │
-│    and New agent remembers the last host     │
-│    and agent you chose.                      │
+│  · On Linux, attn opens tabs and windows in  │
+│    Ghostty 1.4, and brings them forward on   │
+│    Hyprland.                                 │
 │                                              │
 ├──────────────────────────────────────────────┤
 │                                  esc  close  │
 ╰──────────────────────────────────────────────╯
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+                                                
+  ←→  column   ⏎  transcript →   d  details →   

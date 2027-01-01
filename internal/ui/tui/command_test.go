@@ -1422,7 +1422,7 @@ func TestPaletteGolden(t *testing.T) {
 // manyAgents is a board of n agents in four columns plus archived agents
 // matching the palette's words, with realistic title and folder lengths
 // (made up).
-func manyAgents(t *testing.T, n, archived int) Model {
+func manyAgents(t testing.TB, n, archived int) Model {
 	t.Helper()
 	f := loadFixture(t, "mixed")
 	words := []string{"fix", "token", "refresh", "race", "review", "parser", "bump", "protos", "nightly", "import", "deploy", "meters", "context"}
@@ -1446,37 +1446,49 @@ func manyAgents(t *testing.T, n, archived int) Model {
 	return m
 }
 
-// Ranking for a typed key, or browsing, takes a fraction of a millisecond
-// for hundreds of agents, and rebuilding every row (as a board change does)
-// about a millisecond: well within a frame. Each is timed at its fastest of
-// a few runs, which parallel tests slow down least.
-func TestPaletteIsQuickWithHundredsOfAgents(t *testing.T) {
-	m := manyAgents(t, 500, 200)
+// What a typed key, browsing and a board change do with hundreds of agents:
+// fractions of a millisecond for the first two, a few for the last.
+func BenchmarkPaletteWithHundredsOfAgents(b *testing.B) {
+	m := manyAgents(b, 500, 200)
 	if n := len(m.command.items); n < 700 {
+		b.Fatalf("%d rows offered", n)
+	}
+	for _, bb := range []struct {
+		name string
+		run  func()
+	}{
+		{"ranking", func() { rankItems(m.command.items, "tok ref", m.recent) }},
+		{"ranking letters in order", func() { rankItems(m.command.items, "tkrf", m.recent) }},
+		{"listing before you type", func() { paletteLines(m.command.items, "", m.recent) }},
+		{"offering", func() { m.paletteItems() }},
+	} {
+		b.Run(bb.name, func(b *testing.B) {
+			for b.Loop() {
+				bb.run()
+			}
+		})
+	}
+}
+
+// Offering many agents does as much for each as offering a few: twice the agents,
+// about twice the allocations, which no machine's speed changes.
+func TestPaletteGrowsWithItsAgents(t *testing.T) {
+	few, many := manyAgents(t, 250, 100), manyAgents(t, 500, 200)
+	if n := len(many.command.items); n < 700 {
 		t.Fatalf("%d rows offered", n)
 	}
 	for _, tt := range []struct {
-		name  string
-		limit time.Duration
-		run   func()
+		name string
+		run  func(Model)
 	}{
-		{"ranking", 2 * time.Millisecond, func() { rankItems(m.command.items, "tok ref", m.recent) }},
-		{"ranking letters in order", 2 * time.Millisecond, func() { rankItems(m.command.items, "tkrf", m.recent) }},
-		{"listing before you type", 2 * time.Millisecond, func() { paletteLines(m.command.items, "", m.recent) }},
-		{"offering", 5 * time.Millisecond, func() { m.paletteItems() }},
+		{"ranking", func(m Model) { rankItems(m.command.items, "tok ref", m.recent) }},
+		{"listing before you type", func(m Model) { paletteLines(m.command.items, "", m.recent) }},
+		{"offering", func(m Model) { m.paletteItems() }},
 	} {
-		quickest := time.Hour
-		for range 20 {
-			start := time.Now()
-			tt.run()
-			quickest = min(quickest, time.Since(start))
-		}
-		limit := tt.limit
-		if raceDetector {
-			limit *= 10
-		}
-		if quickest > limit {
-			t.Errorf("%s: %v at its quickest, over %v", tt.name, quickest, limit)
+		a, b := testing.AllocsPerRun(5, func() { tt.run(few) }), testing.AllocsPerRun(5, func() { tt.run(many) })
+		t.Logf("%s: %v, then %v", tt.name, a, b)
+		if b > 3*a+100 {
+			t.Errorf("%s: %v allocations with twice the agents, %v before", tt.name, b, a)
 		}
 	}
 }

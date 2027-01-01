@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/samsar/attn/internal/chief"
 	"github.com/samsar/attn/internal/client"
 	"github.com/samsar/attn/internal/mcpserver"
 	"github.com/samsar/attn/internal/model"
@@ -62,7 +63,7 @@ func (s *Server) tools() (*mcpserver.Catalog, error) {
 	defer s.mcp.mu.Unlock()
 	if s.mcp.cat == nil && s.mcp.err == nil {
 		c := client.InProcess(s.handler).As(mcpClient)
-		s.mcp.cat, s.mcp.err = mcpserver.NewCatalog(context.Background(), c, c.Acting(chiefActor), mcpserver.Options{Version: s.opts.Health.Version, Now: s.opts.Now, Home: s.opts.UserHome})
+		s.mcp.cat, s.mcp.err = mcpserver.NewCatalog(context.Background(), c, c.Acting(chiefActor), mcpserver.Options{Version: s.opts.Health.Version, Now: s.opts.Now, Home: s.opts.UserHome, Scrub: chief.ScrubRead})
 		if s.mcp.err != nil {
 			s.log.Error("attn couldn't build attn mcp's tools: every attn mcp serves its own", "err", s.mcp.err)
 		} else {

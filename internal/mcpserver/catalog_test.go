@@ -99,7 +99,7 @@ func TestCatalogLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "task_tools.golden", string(b)+"\n")
-	if len(chiefs.Tools) != len(yourTools)+13 || yours.Instructions != instructions || chiefs.Instructions != ChiefInstructions || yours.Relay != model.Relay {
+	if len(chiefs.Tools) != len(yourTools)+17 || yours.Instructions != instructions || chiefs.Instructions != ChiefInstructions || yours.Relay != model.Relay {
 		t.Errorf("the chief's %d tools, your instructions %q, the chief's %q", len(chiefs.Tools), yours.Instructions, chiefs.Instructions)
 	}
 	for _, actor := range []string{"helper", taskAgent, model.TaskActor} {
@@ -131,7 +131,7 @@ func TestCatalogLists(t *testing.T) {
 		t.Error("a description changed, the fingerprint didn't")
 	}
 	without, _ := cat.List(Chief, "memory_forget")
-	if without.Has("memory_forget") || !without.Has("memory_note") || len(without.Tools) != len(yourTools)+12 || without.Fingerprint == chiefs.Fingerprint {
+	if without.Has("memory_forget") || !without.Has("memory_note") || len(without.Tools) != len(yourTools)+16 || without.Fingerprint == chiefs.Fingerprint {
 		t.Errorf("the chief's list without memory_forget: %d tools, fingerprint %s", len(without.Tools), without.Fingerprint)
 	}
 	if same, _ := cat.List(Chief, "act"); same.Fingerprint != chiefs.Fingerprint {

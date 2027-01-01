@@ -26,11 +26,14 @@ import (
 // is, not restarted.
 const SaveWait = 10 * time.Minute
 
+// saveOpening begins every save prompt.
+const saveOpening = "attn will restart this session on a newer "
+
 // SavePrompt is what a restart that saves first types at the prompt of an agent
 // of a harness by that name, word in a sentence: plain words asking it to save
 // what it would want after the restart, then stop without starting other work.
 func SavePrompt(name, word string) string {
-	return "attn will restart this session on a newer " + name + " in a moment: it ends this " + word + " and " +
+	return saveOpening + name + " in a moment: it ends this " + word + " and " +
 		"resumes this conversation, which is kept, in a new one. Before that, save to your memory or notes anything " +
 		"you'd want after the restart that isn't written down yet, such as where you are and what's next. " +
 		"Don't start any other work. Once it's saved, stop."

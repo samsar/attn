@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -126,6 +127,22 @@ func (d *DB) Declined(ctx context.Context, hash string, since time.Time) (time.T
 	return fromMS(at.Int64), nil
 }
 
+func (d *DB) Answered(ctx context.Context, hash string) (model.ProposalState, time.Time, error) {
+	var (
+		state string
+		at    int64
+	)
+	err := d.reader.QueryRowContext(ctx, `SELECT state, ended_at FROM proposals WHERE hash = ? AND state IN ('accepted', 'declined')
+		ORDER BY ended_at DESC LIMIT 1`, hash).Scan(&state, &at)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", time.Time{}, nil
+	case err != nil:
+		return "", time.Time{}, fmt.Errorf("read how a proposal was answered: %w", err)
+	}
+	return model.ProposalState(state), fromMS(at), nil
+}
+
 func (d *DB) ProposalTallies(ctx context.Context, from, to time.Time) ([]store.ProposalTally, error) {
 	const what = "count the proposals"
 	rows, err := d.reader.QueryContext(ctx, `SELECT kind, state, COUNT(*) FROM proposals WHERE made_at >= ? AND made_at < ?
@@ -222,7 +239,8 @@ func (t txn) PutProposal(p store.Proposal) error {
 	_, err = t.exec("save proposal "+p.ID, `INSERT INTO proposals (`+proposalColumns+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
-			state = excluded.state, detail = excluded.detail, superseded_by = excluded.superseded_by, ended_at = excluded.ended_at`,
+			payload = CASE excluded.payload WHEN '{}' THEN '{}' ELSE payload END,
+			why = CASE excluded.why WHEN '' THEN '' ELSE why END, state = excluded.state, detail = excluded.detail, superseded_by = excluded.superseded_by, ended_at = excluded.ended_at`,
 		p.ID, agent, string(p.Kind), p.Target, p.Payload, p.Hash, p.Why, string(evidence), string(p.By), p.Ref, p.CardVersion,
 		p.Against, string(p.State), p.Detail, p.SupersededBy, p.Scrubbed, ms(p.MadeAt), ms(p.ExpiresAt), nullMS(p.EndedAt))
 	return err

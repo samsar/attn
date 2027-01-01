@@ -2,10 +2,10 @@
 // own home, through the harness's recipe for it, with attn mcp and none of
 // the user's own configuration. The home holds attn's prompt (prompt.md,
 // rewritten at each start), the user's (prompt.local.md, created empty
-// once and never rewritten), and its skills and workflows. Its
-// configuration lives outside the home, a folder per harness that only
-// attn writes, at each start, so the desk's file tools, confined to its
-// home, can't edit the list of servers it gets to run.
+// once, and written only as they accept a change to it), and its skills and
+// workflows. Its configuration lives outside the home, a folder per harness
+// that only attn writes, at each start, so the desk's file tools, confined to
+// its home, can't edit the list of servers it gets to run.
 package chief
 
 import (
@@ -129,6 +129,13 @@ func (d *Desk) Config() string { return filepath.Join(d.opts.Home.ChiefConfig(),
 
 // Off reports whether config.yaml says chief: off.
 func (d *Desk) Off() bool { return d.opts.Setting().Off }
+
+// Reviews reports whether the desk is told once a week that what you typed in all
+// your sessions is there to learn from.
+func (d *Desk) Reviews() bool {
+	c := d.opts.Setting()
+	return !c.Off && !c.NoReview
+}
 
 // Check returns why attn can't start the desk now, or nil, as Prepare
 // would, asking for the recipe without writing anything.

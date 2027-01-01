@@ -171,7 +171,7 @@ func parse(line []byte, offset, size int64, p parser) entries {
 	if raw.IsSidechain && !p.sidechain {
 		return out
 	}
-	p.at, p.cwd = parseTime(raw.Timestamp), raw.Cwd
+	p.at, p.cwd, p.suggested = parseTime(raw.Timestamp), raw.Cwd, raw.PromptSource == "suggestion_accepted"
 	switch raw.Type {
 	case "user":
 		p.user(raw)
@@ -218,10 +218,12 @@ type parser struct {
 	at     time.Time
 	cwd    string
 	// runes caps a record's text, sidechain says the line is of a subagent's
-	// own transcript, and whole that it is parsed for a search.
+	// own transcript, and whole that it is parsed for a search; suggested, that
+	// the prompt on it is one Claude suggested.
 	runes     int
 	sidechain bool
 	whole     bool
+	suggested bool
 }
 
 func (p parser) id() string { return fmt.Sprintf("%d.%d", p.offset, len(p.out.records)) }
@@ -244,7 +246,7 @@ func (p parser) text(kind model.RecordKind, notice model.NoticeKind, s string) {
 	if cut && p.whole {
 		whole, _ = textutil.Text(s, 0)
 	}
-	p.add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut}, "", words.Part{Text: whole, Shown: text})
+	p.add(model.Record{Kind: kind, Notice: notice, Text: text, Cut: cut, Suggested: kind == model.RecordPrompt && p.suggested}, "", words.Part{Text: whole, Shown: text})
 }
 
 // call adds the call of tool name with input.

@@ -89,15 +89,24 @@ func TestAgentsInAttnsOwnTmux(t *testing.T) {
 	}
 	a.send(t, "one"+shiftEnter+"two")
 	a.waitFor(t, "shift+enter told from enter", func(screen string) bool { return strings.Contains(screen, "TYPED[one[13;2utwo]") })
+	// The turn before is done too: what ends each turn is an end later than the last.
+	last := awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool { return a.Because == model.BecauseTurnDone })
+	turnOver := func() {
+		t.Helper()
+		last = awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool {
+			return !a.Attached && a.Because == model.BecauseTurnDone && a.Since.After(last.Since)
+		})
+	}
 	a.send(t, "\r")
 	a.send(t, "\x1c")
 	if err := a.exited(t); err != nil {
 		t.Errorf("detached: %v", err)
 	}
-	awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool { return !a.Attached })
+	turnOver()
 	if out, code := s.attn(t, "reply", agent.ID, "hello"); code != 0 {
 		t.Errorf("attn reply: exit %d\n%s", code, out)
 	}
+	turnOver()
 
 	// The system's tmux upgraded, then attn: the server as it was.
 	s.box.run(t, "sh", "-c", `printf '%s\n' '#!/bin/sh' 'echo "tmux 3.9"' > /usr/local/bin/tmux && chmod 755 /usr/local/bin/tmux`)
@@ -121,7 +130,7 @@ func TestAgentsInAttnsOwnTmux(t *testing.T) {
 	if out, code := s.attn(t, "host", "remove", "box", "--yes"); code == 0 || !strings.Contains(out, "holds 1 session") {
 		t.Errorf("remove while the agent runs: exit %d\n%s", code, out)
 	}
-	awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool { return !a.Attached && a.Because == model.BecauseTurnDone })
+	awaitRow(t, s.bin, s.env, agent.ID, func(a model.Agent) bool { return !a.Attached })
 	s.attn(t, "reply", agent.ID, "/exit", "--command")
 	s.awaitAgent(t, agent.ID, func(a model.Agent) bool { return a.Activity == model.ActivityEnded })
 	waitUntil(t, "attn's tmux there to end, hosting nothing", func() bool { return server() == "" })

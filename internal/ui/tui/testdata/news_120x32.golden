@@ -1,32 +1,32 @@
- ┌┐┼┼┌┐               ╭─ What's new  v0.6.1 ─────────────────────────────────────────────────────╮                      
- └┴└└┘└               │                                                                          │  2 hrs  7d ▰▰▱▱▱ 34% 
- ── 1 board  2 agent  │  A chief that runs your tasks, and a board that fits a phone             │  ─────────────────── 
-                      │                                                                          │  chived →    ?  keys 
-                      │  · Tell the chief (~) what you want done: it starts an agent for each    │
-  ◆ NEEDS YOU         │    task, hears from them, and brings you what only you can settle.       │                  0   
+ ┌┐┼┼┌┐               ╭─ What's new  v0.7.0 ─────────────────────────────────────────────────────╮                      
+ └┴└└┘└               │  A chief that learns how you work                                        │  2 hrs  7d ▰▰▱▱▱ 34% 
+ ── 1 board  2 agent  │                                                                          │  ─────────────────── 
+                      │  · As a task ends, the chief (~) may suggest a lesson to keep, as a      │  chived →    ?  keys 
+                      │    card in its view (4): y keeps it, r changes the words, x says no for  │
+  ◆ NEEDS YOU         │    good.                                                                 │                  0   
  ━━━━━━━━━━━━━━━━━━━  │                                                                          │  ━━━━━━━━━━━━━━━━━━━ 
-                      │  · Its view (4) shows one card at a time. Answer a decision there with   │                      
-      nothing needs   │    1 to 4, or r in your own words.                                       │  thing parked        
+                      │  · Once a week it goes through what you typed in all your sessions, and  │                      
+      nothing needs   │    suggests lessons, or rules and workflows for your library (7). This   │  thing parked        
+                      │    goes to Claude on your plan; chief: review: off stops it.             │                      
                       │                                                                          │                      
+                      │  · It may propose changes to its own instructions. You see them line by  │                      
+                      │    line, and can take them back.                                         │                      
+                      │                                                                          │                      
+                      │  · It searches the web, and tells you of a task that has gone quiet.     │                      
+                      │                                                                          │                      
+                      │  · On Linux, attn opens tabs and windows in Ghostty 1.4, and brings      │                      
+                      │    them forward on Hyprland.                                             │                      
+                      │                                                                          │                      
+                      │  v0.6.1                                                                  │                      
+                      │  A chief that runs your tasks, and a board that fits a phone             │                      
+                      │  · Tell the chief (~) what you want done: it starts an agent for each    │                      
+                      │    task, hears from them, and brings you what only you can settle.       │                      
+                      │  · Its view (4) shows one card at a time. Answer a decision there with   │                      
+                      │    1 to 4, or r in your own words.                                       │                      
                       │  · Your library (7) keeps your rules, workflows and notes, as files you  │                      
                       │    edit in your own editor.                                              │                      
-                      │                                                                          │                      
                       │  · Under 60 columns every view fits a phone, and takes taps.             │                      
-                      │                                                                          │                      
                       │  · z shows more or less, in place of ctrl+z. The chief's errands and     │                      
                       │    shift change are gone.                                                │                      
-                      │                                                                          │                      
-                      │  v0.6.0                                                                  │                      
-                      │  Search on every agent and host, and a new look                          │                      
-                      │  · Search (6) finds what was said in Codex and OpenCode too, and on      │                      
-                      │    your hosts.                                                           │                      
-                      │  · attn reply reaches OpenCode agents. They restart onto a new version,  │                      
-                      │    and a session of yours opens in attn beside your own window.          │                      
-                      │  · An agent's Overview is one column: its goal first, then what you      │                      
-                      │    asked and what it answered.                                           │                      
-                      │  · Every popup looks and works the same, and New agent remembers the     │                      
-                      │    last host and agent you chose.                                        │                      
-                      │                                                                          │                      
-                      ├──────────────────────────────────────────────────────────────────────────┤                      
  ───────────────────  │                                                              esc  close  │  ─────────────────── 
   /  search   N  new  ╰──────────────────────────────────────────────────────────────────────────╯         z  show less 

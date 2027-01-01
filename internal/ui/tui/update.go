@@ -132,6 +132,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onLineAnswered(msg)
 	case taskOffedMsg:
 		return m.onTaskOffed(msg)
+	case instructionsBackMsg:
+		return m.onInstructionsBack(msg)
 	case proposalAnsweredMsg:
 		return m.onProposalAnswered(msg)
 	case actedMsg:
@@ -695,7 +697,7 @@ func (m Model) onFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case !submit:
 		return m, nil
 	case f.proposal != nil:
-		return m, m.acceptCmd(*f.proposal, f.req.Process)
+		return m, m.acceptCmd(*f.proposal, model.AcceptRequest{Process: f.req.Process})
 	}
 	return m, m.actCmd(f.action, f.agent, f.req)
 }

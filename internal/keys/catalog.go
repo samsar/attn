@@ -100,6 +100,9 @@ const (
 	// NewChief starts a new chief's desk from the desk's page, like attn chief
 	// --new; the current one ends after its turn.
 	NewChief = "new_chief"
+	// TakeBackInstructions takes back the last change to the chief's
+	// instructions, from the desk's page.
+	TakeBackInstructions = "take_back_instructions"
 	// AcceptProposal does what the chief's proposal shows, as you: the first
 	// on an agent's Overview, or the one selected in the chief's view;
 	// DeclineProposal declines it.
@@ -301,6 +304,7 @@ var board = []model.Binding{
 	{Name: CallOffTask, Label: "Call off the task, or drop its agent", Defaults: []string{"X"}, Views: inChief},
 	{Name: FirstInChief, Label: "First in the chief's view", Defaults: []string{"home"}, Views: inChief},
 	{Name: NewChief, Label: "New chief desk", Defaults: []string{"n"}, Views: inChief},
+	{Name: TakeBackInstructions, Label: "Take back the change to the chief's instructions", Defaults: []string{"u"}, Views: inChief},
 	{Name: ForgetNote, Label: "Forget the note", Defaults: []string{"x"}, Views: inMemory},
 	{Name: OpenItem, Label: "Read the library's item", Defaults: []string{"enter"}, Views: inLibrary},
 	{Name: EditItem, Label: "Edit the library's item", Defaults: []string{"e"}, Views: inLibrary},

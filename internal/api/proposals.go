@@ -63,6 +63,15 @@ func (s *Server) propose(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
 		return
 	}
+	if req.Kind.OfNoAgent() {
+		if err := s.readOwn(r.Context(), &req); err != nil {
+			if !errors.Is(err, state.ErrNotFound) {
+				err = &state.Refusal{Kind: state.ErrInvalid, Reason: err.Error()}
+			}
+			s.proposalRefused(w, r, err)
+			return
+		}
+	}
 	made, err := s.opts.State.Propose(req, s.deskFrom(r.Context()), s.opts.Now())
 	s.hub.publish(s.opts.State.Seq())
 	if err != nil {
@@ -128,6 +137,23 @@ func (s *Server) acceptProposal(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, err.Error())
+		return
+	}
+	if p, own, err := s.opts.State.OwnProposal(r.PathValue("id"), model.ProposalAccepted); own || err != nil {
+		var a model.ProposalAnswer
+		if err == nil {
+			a, err = s.acceptOwn(r, p, req.Text)
+		}
+		s.hub.publish(s.opts.State.Seq())
+		if err != nil {
+			s.answerRefused(w, r, err)
+			return
+		}
+		s.writeJSON(w, r, a)
+		return
+	}
+	if req.Text != "" {
+		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, "text goes with a lesson")
 		return
 	}
 	// A status's action is decided on a fresh poll, as an action is.

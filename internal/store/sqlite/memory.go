@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/memory"
+	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/store"
 )
 
@@ -99,6 +100,12 @@ func (t txn) addNote(n store.NewNote) (store.MemoryNote, bool, error) {
 		return store.MemoryNote{}, false, fmt.Errorf("%s: %w", what, err)
 	}
 	if same != nil {
+		if n.Source == memory.SourceYou && same.Source != n.Source { // you say so too: it is yours from now
+			if _, err := t.exec(what, `UPDATE memory_notes SET source = ? WHERE id = ?`, string(n.Source), same.ID); err != nil {
+				return store.MemoryNote{}, false, err
+			}
+			same.Source = n.Source
+		}
 		return *same, true, nil
 	}
 	res, err := t.exec(what, `INSERT INTO memory_notes (scope, pos, at, text, source, ref) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -246,6 +253,66 @@ func (d *DB) Forget(ctx context.Context, scope memory.Scope, pos int, at time.Ti
 	return forgot, err
 }
 
+// forgetLessons takes the words out of the lessons you answered where cond
+// holds (one you kept has none since): what is left says that one was, so that it
+// isn't proposed again.
+func (t txn) forgetLessons(cond string, args ...any) error {
+	_, err := t.exec("forget lessons", `UPDATE proposals SET payload = '{}', why = '' WHERE kind = 'lesson' AND state <> 'open' AND `+cond, args...)
+	return err
+}
+
+// PutNote keeps n.
+func (t txn) PutNote(n store.NewNote) error {
+	_, _, err := t.addNote(n)
+	return err
+}
+
+// PutInstructions records v.
+func (t txn) PutInstructions(v store.InstructionsVersion) error {
+	_, err := t.exec("record the chief's instructions", `INSERT INTO chief_instructions (version, at, text, by, why) VALUES (?, ?, ?, ?, ?)`,
+		v.Version, ms(v.At), v.Text, string(v.By), v.Why)
+	return err
+}
+
+func (d *DB) NewestInstructions(ctx context.Context, most int) ([]store.InstructionsVersion, error) {
+	const what = "read the chief's instructions"
+	rows, err := d.reader.QueryContext(ctx, `SELECT version, at, text, by, why FROM chief_instructions ORDER BY version DESC LIMIT ?`, most)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer rows.Close()
+	var out []store.InstructionsVersion
+	for rows.Next() {
+		var (
+			v  store.InstructionsVersion
+			at int64
+			by string
+		)
+		if err := rows.Scan(&v.Version, &at, &v.Text, &by, &v.Why); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		v.At, v.By = fromMS(at), model.Author(by)
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return out, nil
+}
+
+func (d *DB) TasksUnder(ctx context.Context, from, to time.Time) (store.TaskTally, error) {
+	until := int64(math.MaxInt64)
+	if !to.IsZero() {
+		until = ms(to)
+	}
+	var n store.TaskTally
+	if err := d.reader.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(yours_at), COALESCE(SUM(ended = 'dropped'), 0) FROM tasks
+		WHERE created_at >= ? AND created_at < ? AND phase = 'ended' AND ended IN ('done', 'dropped')`, ms(from), until).Scan(&n.Ended, &n.Needed, &n.Dropped); err != nil {
+		return store.TaskTally{}, fmt.Errorf("count the tasks under the chief's instructions: %w", err)
+	}
+	return n, nil
+}
+
 // optimizeIndex merges the index's segments into one, so a deleted note's
 // words stay in no older segment.
 func (t txn) optimizeIndex() error {
@@ -254,17 +321,18 @@ func (t txn) optimizeIndex() error {
 }
 
 func (d *DB) ForgetScope(ctx context.Context, scope memory.Scope) (int, error) {
-	return d.forgetWhere(ctx, "forget a scope", `scope = ?`, string(scope))
+	return d.forgetWhere(ctx, "forget a scope", `scope = ?`, `against = ?`, string(scope))
 }
 
 func (d *DB) ForgetAll(ctx context.Context) (int, error) {
-	return d.forgetWhere(ctx, "forget every note", `1`)
+	return d.forgetWhere(ctx, "forget every note", `1`, `1`)
 }
 
 // forgetWhere deletes the notes where cond holds, and their words from the
-// index. It returns the notes it took that were still kept:
+// index, and takes the words out of the lessons where lessons holds, on the same
+// args. It returns the notes it took that were still kept:
 // a note forgotten before keeps its row, but was counted by its own forget.
-func (d *DB) forgetWhere(ctx context.Context, what, cond string, args ...any) (int, error) {
+func (d *DB) forgetWhere(ctx context.Context, what, cond, lessons string, args ...any) (int, error) {
 	took := 0
 	err := d.write(ctx, func(t txn) error {
 		took = 0
@@ -273,6 +341,9 @@ func (d *DB) forgetWhere(ctx context.Context, what, cond string, args ...any) (i
 			return fmt.Errorf("%s: %w", what, err)
 		}
 		if _, err := t.exec(what, `DELETE FROM memory_notes WHERE `+cond, args...); err != nil {
+			return err
+		}
+		if err := t.forgetLessons(lessons, args...); err != nil {
 			return err
 		}
 		return t.optimizeIndex()

@@ -16,6 +16,9 @@ type ChiefSetting struct {
 	Harness    string
 	Agents     int
 	StartsADay int
+	// NoReview: attn never tells the desk that a week of what you typed in all your
+	// sessions is there to learn from.
+	NoReview bool
 }
 
 // How many of the chief's agents are at work at once, and how many tasks it
@@ -62,6 +65,9 @@ type Chief struct {
 	// Desks are the earlier desks' conversations, the newest first, 10 at
 	// most, each resumable unless its transcript is gone.
 	Desks []ChiefDeskPast `json:"desks"`
+	// Instructions is the chief's own instructions, as you last accepted a change
+	// to them or wrote them; absent where nothing was ever in them.
+	Instructions *ChiefInstructions `json:"instructions,omitempty"`
 	// Proposals counts the chief's proposals that wait on you.
 	Proposals *ChiefProposals `json:"proposals,omitempty"`
 	// Says are the lines the chief has for you, the oldest first: one for a task
@@ -112,6 +118,33 @@ type TellPerson struct {
 	Why     string   `json:"why,omitempty"`
 	Choices []string `json:"choices,omitempty"`
 	Suggest int      `json:"suggest,omitempty"`
+}
+
+// ChiefInstructions is the chief's own instructions (prompt.local.md): the
+// version in force, and the one before it, which UndoInstructions brings back.
+type ChiefInstructions struct {
+	Now    InstructionsVersion  `json:"now"`
+	Before *InstructionsVersion `json:"before,omitempty"`
+}
+
+// InstructionsVersion is a version of the chief's instructions: its number, from
+// 1, since when (zero for the start), who wrote it and why, and how the tasks begun under it went: how
+// many ended, in how many of those you wrote to the agent or answered the chief,
+// and how many were dropped.
+type InstructionsVersion struct {
+	Version int64     `json:"version"`
+	At      time.Time `json:"at,omitzero"`
+	By      Author    `json:"by"`
+	Why     string    `json:"why,omitempty"`
+	Tasks   int       `json:"tasks"`
+	Needed  int       `json:"needed"`
+	Dropped int       `json:"dropped"`
+}
+
+// UndoInstructions is POST /v1/chief/instructions/undo, yours alone: the version
+// you saw in force (Version), whose place the one before it takes.
+type UndoInstructions struct {
+	Version int64 `json:"version"`
 }
 
 // ProposalsOpen is how many of the chief's proposals wait on you: none

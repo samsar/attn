@@ -11,7 +11,8 @@ import (
 	"github.com/samsar/attn/internal/state"
 )
 
-// The chief hears of its agents. RunNews types what the state has for the desk
+// The chief hears of its agents, and once a week that what you typed in all your
+// sessions is there to learn from (review.go). RunNews types what the state has for the desk
 // (state.WakeStep) at its prompt, starting the desk where none runs. The state
 // knows when the desk could take it; what may be typed there, unsent, only the
 // terminal knows, which RunNews asks first. Where that can't say that nothing is,
@@ -61,6 +62,7 @@ func (s *Server) tellNews(ctx context.Context) time.Time {
 		s.opts.State.WakeHeld(s.opts.Now())
 		return time.Time{}
 	}
+	s.offerReview(ctx)
 	step := s.opts.State.WakeStep(s.opts.Now())
 	switch {
 	case step.Start:

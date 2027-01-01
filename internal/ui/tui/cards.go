@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/samsar/attn/internal/keys"
+	"github.com/samsar/attn/internal/memory"
 	"github.com/samsar/attn/internal/model"
 )
 
@@ -88,10 +89,11 @@ type cardsView struct {
 	reply   *lineReply
 	sending int64
 	said    map[string]lineAnswer
+	change  changeRead
 }
 
 // lineReply is your own words for the chief, being typed, and the card they answer,
-// which stays as it is meanwhile.
+// a line's or a lesson's, which stays as it is meanwhile.
 type lineReply struct {
 	card chiefCard
 	box  field
@@ -337,8 +339,11 @@ func (m Model) onCardsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keys.AcceptProposal, keys.DeclineProposal:
 		return m.answer(name == keys.AcceptProposal)
 	case keys.AnswerChief:
-		if card.line != nil && !m.lineMoved(card) {
+		switch p := card.proposal; {
+		case card.line != nil && !m.lineMoved(card):
 			m.deck.reply = &lineReply{card: card, box: field{limit: maxReply}}
+		case p != nil && p.Lesson != nil && !m.proposalMoved(*p):
+			m.deck.reply = &lineReply{card: card, box: newField(p.Lesson.Text, memory.MaxText)}
 		}
 	case keys.OpenChiefItem:
 		return m.openCard()
@@ -348,6 +353,7 @@ func (m Model) onCardsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case keys.Details:
 		return m, m.openDesk()
+	case keys.TakeBackInstructions: // the desk's page's
 	default:
 		return m.onChiefSharedKey(name)
 	}
@@ -378,9 +384,19 @@ func (m Model) onReplyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case keys.Esc:
 		m.deck.reply = nil
 		m.guardLine(r.card.lineID()) // another may have come while you typed
+		if p, ok := m.proposalSelected(); ok && (r.card.proposal == nil || r.card.proposal.ID != p.ID) {
+			m.proposals.moved = p.ID
+		}
 		return m, nil
 	case "enter":
-		if text := strings.TrimSpace(r.box.value()); text != "" {
+		text := strings.TrimSpace(r.box.value())
+		switch {
+		case text == "":
+		case r.card.proposal != nil:
+			p, next, _ := m.answering()
+			m.proposals.pressed = answerMark{id: p.ID, next: next.ID}
+			return m, m.acceptCmd(*r.card.proposal, model.AcceptRequest{Text: text})
+		default:
 			return m.answerLine(r.card, text)
 		}
 		return m, nil
@@ -426,6 +442,14 @@ func (m Model) openCard() (tea.Model, tea.Cmd) {
 	c, ok := m.cardSelected()
 	switch {
 	case !ok:
+		return m, nil
+	case c.proposal != nil && isLong(*c.proposal):
+		m.readOn(*c.proposal)
+		return m, nil
+	case c.proposal != nil && c.proposal.Agent == "":
+		if t, ok := m.lessonTask(*c.proposal); ok {
+			return m.openTask(t)
+		}
 		return m, nil
 	case c.proposal != nil:
 		return m.openAgent(model.Agent{ID: c.proposal.Agent, Title: c.proposal.Title}, tabOverview)
@@ -475,7 +499,7 @@ func (m Model) onLineAnswered(msg lineAnsweredMsg) (tea.Model, tea.Cmd) {
 		m.addToast(toastErr, "The chief didn't get your answer: "+cleanErr(msg.err))
 		return m, m.requestFetch()
 	}
-	if r := m.deck.reply; r != nil && r.card.line.ID == msg.card.line.ID {
+	if r := m.deck.reply; r != nil && r.card.lineID() == msg.card.line.ID {
 		m.deck.reply = nil
 	}
 	if t := msg.card.task; t != nil {
@@ -585,7 +609,7 @@ func (m Model) cardTitle(c chiefCard) string {
 	case c.desk:
 		word = "THE CHIEF ASKS"
 	case c.proposal != nil:
-		word, name = "PROPOSAL", c.proposal.Title
+		word, name = proposalWord(*c.proposal), c.proposal.Title
 	case c.task.Held:
 		word = "ON HOLD"
 	default:
@@ -736,6 +760,9 @@ func (m Model) yoursParts(c chiefCard, w int) []cardPart {
 // proposalParts is one of the chief's proposals: what it would do, why, and the keys
 // that answer it.
 func (m Model) proposalParts(p model.Proposal, w int) []cardPart {
+	if p.Kind.OfNoAgent() {
+		return m.ownParts(p, w)
+	}
 	st := m.pal.styles()
 	what, now := p.Does, ""
 	if f := p.Field; f != nil {
@@ -867,6 +894,25 @@ func (m Model) cardsBody(w, h int) string {
 	return strings.Join(lines, "\n")
 }
 
+// cardSpace is what a card has: how wide its words are, and how many lines of them it
+// has at least and at most.
+type cardSpace struct{ inner, least, room int }
+
+// cardRoom is the space of the card over cards' list, in a body w×h.
+func (m Model) cardRoom(cards []chiefCard, w, h int) cardSpace {
+	cw := min(w, cardWide)
+	s, over := cardSpace{inner: cw - cardEdges}, 3
+	if h >= tallCards {
+		s.least = cardTall
+		over++
+	}
+	if h < bareCards {
+		s.inner, over = cw-2, 0
+	}
+	s.room = max(h-over-m.listLeast(cards, h), 1)
+	return s
+}
+
 // cardsLines is the view's rows, h of them, and what is on each.
 func (m Model) cardsLines(w, h int) ([]string, []cardHit) {
 	st, cw := m.pal.styles(), min(w, cardWide)
@@ -889,19 +935,14 @@ func (m Model) cardsLines(w, h int) ([]string, []cardHit) {
 			add(" "+l, none)
 		}
 	} else {
-		inner, least, over := cw-cardEdges, 0, 3
+		r := m.cardRoom(cards, w, h)
 		if h >= tallCards {
-			least = cardTall
 			add("", none)
-			over++
 		}
-		if h < bareCards {
-			inner, over = cw-2, 0
-		} else {
+		if h >= bareCards {
 			add(m.cardsHead(cards, card, cw), none)
 		}
-		room := max(h-over-m.listLeast(cards, h), 1)
-		body, picks := fitCard(m.cardParts(card, inner), min(least, room), room)
+		body, picks := fitCard(m.cardParts(card, r.inner), min(r.least, r.room), r.room)
 		if h >= bareCards {
 			lead := m.cardEdge(card)
 			body = strings.Split(framed(m.cardTitle(card), body, cw, lead), "\n")
@@ -1135,8 +1176,12 @@ func (m Model) listRow(c chiefCard, w int, selected bool) string {
 
 // cardsKeys are the status bar's keys: those of the card shown, the desk's, then back.
 func (m Model) cardsKeys() []string {
-	if m.deck.reply != nil {
-		return []string{"⏎", "send it to the chief", keys.Esc, "cancel"}
+	if r := m.deck.reply; r != nil {
+		sends := "send it to the chief"
+		if r.card.proposal != nil {
+			sends = "keep it so"
+		}
+		return []string{"⏎", sends, keys.Esc, "cancel"}
 	}
 	var pairs []string
 	c, ok := m.cardSelected()
@@ -1148,6 +1193,8 @@ func (m Model) cardsKeys() []string {
 	}
 	switch {
 	case !ok:
+	case c.proposal != nil && c.proposal.Kind.OfNoAgent():
+		pairs = m.ownKeys(*c.proposal)
 	case c.proposal != nil:
 		pairs = slices.Concat(m.keys.pair(keys.AcceptProposal, "accept"), m.keys.pair(keys.DeclineProposal, "decline"), m.keys.pair(keys.OpenChiefItem, "its agent →"))
 	case c.task != nil:

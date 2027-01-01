@@ -3,8 +3,19 @@
   "instructionFiles": "managed-only",
   "autoMemoryEnabled": false,
   "permissions": {
+    "allow": [
+      "WebSearch"
+    ],
     "ask": [
       "mcp__attn__memory_forget"
+    ],
+    "deny": [
+      "Edit(prompt.md)",
+      "Edit(prompt.local.md)",
+      "Edit(.claude/**)",
+      "Edit(CLAUDE.md)",
+      "Edit(CLAUDE.local.md)",
+      "Edit(.mcp.json)"
     ]
   },
   "hooks": {

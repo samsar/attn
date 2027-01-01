@@ -13,7 +13,8 @@ import (
 // chief: configures the chief of staff: off stops attn starting its desk and
 // its agents, on is the default, or settings by name (harness:, the harness
 // it runs on; agents:, how many of its agents may be at work at once;
-// starts_a_day:, how many tasks it may give in a day). Whether a harness can
+// starts_a_day:, how many tasks it may give in a day; review:, whether it goes
+// through what you typed in all your sessions once a week). Whether a harness can
 // host the desk is the daemon's call when it starts it, not the parser's, so
 // a newer attn's harness name still parses.
 const (
@@ -21,7 +22,8 @@ const (
 	chiefHarness    = "harness"
 	chiefAgents     = "agents"
 	chiefStartsADay = "starts_a_day"
-	chiefSettings   = "harness:, agents: and starts_a_day:"
+	chiefReview     = "review"
+	chiefSettings   = "harness:, agents:, starts_a_day: and review:"
 	// chiefErrands and chiefRotate are read, whatever they hold, and do
 	// nothing: attn doctor says that they can go (Settings.Unused).
 	chiefErrands = "errands"
@@ -51,7 +53,7 @@ func (p *parser) chief(n *yaml.Node) {
 }
 
 // chiefSettings reads chief:'s settings: harness:, a harness name; agents:
-// and starts_a_day:, counts; and those that do nothing.
+// and starts_a_day:, counts; review:, on or off; and those that do nothing.
 func (p *parser) chiefSettings(n *yaml.Node) {
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(n.Content); i += 2 {
@@ -73,6 +75,12 @@ func (p *parser) chiefSettings(n *yaml.Node) {
 			p.chiefCount(name.Value, value, model.ChiefAgents, &p.file.Chief.Agents)
 		case chiefStartsADay:
 			p.chiefCount(name.Value, value, model.ChiefStartsADay, &p.file.Chief.StartsADay)
+		case chiefReview:
+			if value.Kind != yaml.ScalarNode || isTagged(value) || value.Value != "on" && value.Value != "off" {
+				p.problem(value, "chief: review: give it on or off")
+				continue
+			}
+			p.file.Chief.NoReview = value.Value == "off"
 		case chiefErrands, chiefRotate:
 			p.file.Unused = append(p.file.Unused, "chief: "+name.Value+":")
 		default:

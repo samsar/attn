@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/samsar/attn/internal/memory"
+	"github.com/samsar/attn/internal/model"
 )
 
 // The chief's memory and desks, as attn.db keeps them: notes in a log per
@@ -59,6 +60,32 @@ type ChiefDesk struct {
 // ErrCheckpointBusy means a reader held the write-ahead log, so a
 // checkpoint couldn't empty it: try again later.
 var ErrCheckpointBusy = errors.New("a reader holds attn.db's write-ahead log")
+
+// InstructionsVersion is the chief's instructions as they were from At on: their
+// whole text, who wrote it, and why.
+type InstructionsVersion struct {
+	Version int64
+	At      time.Time
+	Text    string
+	By      model.Author
+	Why     string
+}
+
+// ByHand reports whether v was found in the file, not written there by attn.
+func (v InstructionsVersion) ByHand() bool { return v.By == model.AuthorYou && v.Why == "" }
+
+// TaskTally counts tasks that ended: all of them, those in which you wrote to the
+// agent or answered the chief about it, and those dropped.
+type TaskTally struct{ Ended, Needed, Dropped int }
+
+// Instructions keeps the versions of the chief's instructions.
+type Instructions interface {
+	// NewestInstructions returns the newest most versions, newest first.
+	NewestInstructions(ctx context.Context, most int) ([]InstructionsVersion, error)
+	// TasksUnder tallies the tasks given in [from, to) that ended, to the
+	// present where to is zero.
+	TasksUnder(ctx context.Context, from, to time.Time) (TaskTally, error)
+}
 
 // Memory keeps the chief's memory and desks.
 type Memory interface {

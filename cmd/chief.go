@@ -27,8 +27,9 @@ func newChiefCmd(d deps) *cobra.Command {
 		Long: `Open the chief of staff's desk in this terminal, as attn attach opens an
 agent attn started, starting it first if none runs: a Claude session attn
 hosts in its tmux, in its own home ($ATTN_HOME/chief), that reads attn
-through attn mcp and can't act. It can't run a command, fetch a page or
-search the web, reads and writes files in its home alone, and loads none
+through attn mcp and starts an agent for each task you give it. It can
+search the web, but not run a command or open a page. It reads and writes
+files in its home alone, and loads none
 of your instruction files, hooks, plugins, skills, MCP servers, claude.ai
 connectors or auto memory. It is on no column of the board: the board's
 top right says when it waits on you, and its key (~ by default, and ` + "`" + `
@@ -42,7 +43,8 @@ by itself: when attn's build, its prompt or the Claude installed changes,
 it restarts the desk at its next safe point, resuming the same
 conversation in the same tmux session, the chief's view saying so. attn
 writes its prompt, prompt.md, in its home at each start; yours,
-prompt.local.md beside it, comes after it, and attn never writes it; then
+prompt.local.md beside it, comes after it, and attn writes it only where you
+accept a change the chief proposes (attn chief instructions); then
 the newest notes of its memory, which it keeps across conversations (attn
 chief forget forgets them). The first time, Claude asks whether to trust
 the desk's folder: answer in the desk. It runs on Claude alone yet, and
@@ -55,7 +57,7 @@ attach chief opens the one running.`,
 		},
 	}
 	cmd.Flags().BoolVar(&fresh, "new", false, "begin a new conversation, once the desk running ends its turn, where the desk resumes its last one otherwise")
-	cmd.AddCommand(newForgetCmd(d))
+	cmd.AddCommand(newForgetCmd(d), newInstructionsCmd(d))
 	return cmd
 }
 

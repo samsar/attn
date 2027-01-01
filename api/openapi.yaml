@@ -2337,6 +2337,15 @@ paths:
         and sooner once its field is written, the agent's status set, the
         agent begins a turn of its own or leaves the board. A proposal's
         events are no news.
+
+        Or, of no agent: a `lesson`, a line to keep for future work, in one
+        project or everywhere, attn telling whether its words are your own; or
+        a change to the chief's `instructions`, whole lines of your part of
+        them taken out or put in. These wait 7 days. 3 lessons are open at
+        most, and one you answered isn't taken again; another change to the
+        instructions takes the open one's place. Or a draft for your `library`,
+        a rule or a workflow: 2 are open at most, one you answered isn't taken
+        again, and one whose name or title your library has is refused.
       requestBody:
         required: true
         content:
@@ -2400,6 +2409,10 @@ paths:
         attn hosts taking `process` as the action does. One accepted
         already is answered as it is. One whose field or agent moved on is
         expired as it is refused. The action's own refusals leave it open.
+        A lesson goes to the chief's memory, in your own words where `text`
+        has them; a change to its instructions is written to their file, and
+        the version before is kept; a draft becomes an item of your library,
+        never over another.
         The chief's actor is refused.
       parameters:
         - name: id
@@ -2451,7 +2464,7 @@ paths:
       summary: Decline a proposal
       description: |
         Declines it, changing nothing on its agent; the same one isn't
-        proposed again for 7 days. One declined already is answered as it
+        proposed again for 7 days, and a lesson never. One declined already is answered as it
         is. The chief's actor is refused.
       parameters:
         - name: id
@@ -2480,6 +2493,96 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "409":
           description: "Accepted, expired or superseded (`proposal-ended`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/chief/sessions:
+    get:
+      operationId: sessionsReview
+      summary: What you typed in all your sessions
+      description: |
+        What you typed in every session on this machine and its hosts, the
+        chief's own aside, in the
+        last `days`, by conversation, and what you typed in 3 conversations
+        or more over the last 90 days, near enough the same each time: what
+        the chief learns from, once a week. It is read from the search
+        index. Each text is one line, cut at 500 characters, its secrets,
+        what you pasted and code left out; commands alone, and what attn
+        typed for the chief or another agent sent, aren't among them. Past about 48,000 characters
+        the oldest are left out (`older`).
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+        - name: folder
+          in: query
+          description: One folder's sessions alone.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What you typed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionsReview"
+        "400":
+          description: Days it doesn't take.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/chief/instructions/undo:
+    post:
+      operationId: undoInstructions
+      summary: Take back the last change to the chief's instructions
+      description: |
+        Writes the version before `version`, the one in force, to your part
+        of the chief's instructions (`prompt.local.md` in its home), as a
+        version of yours; the desk goes by it from its next safe point. The
+        chief's actor is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UndoInstructions"
+      responses:
+        "200":
+          description: The chief as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Chief"
+        "400":
+          description: A body it doesn't take.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: "From the chief or an agent of its (`answer-is-yours`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          description: This daemon hosts no chief.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: "Another version is in force by now, or none came before (`proposal-stale`)."
           content:
             application/problem+json:
               schema:
@@ -2872,6 +2975,36 @@ paths:
                 $ref: "#/components/schemas/Problem"
         "422":
           description: "The key was used for another message (`idempotency-key-reused`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /v1/tasks/{id}/record:
+    get:
+      operationId: taskRecord
+      summary: What you said about a task
+      description: |
+        What you said about the task since it began, the newest 20, oldest
+        first: to its agent yourself, as far as its transcript can be read,
+        and your answers to what the chief asked you of it. What the chief
+        learns from, as it ends one.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The record.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskRecord"
+        "404":
+          description: No such task.
           content:
             application/problem+json:
               schema:
@@ -4803,6 +4936,8 @@ components:
           $ref: "#/components/schemas/ChiefLifecycle"
         memory:
           $ref: "#/components/schemas/ChiefMemory"
+        instructions:
+          $ref: "#/components/schemas/ChiefInstructions"
         desks:
           type: array
           description: The earlier desks' conversations, the newest first, 10 at most, the running one left out; empty, never absent.
@@ -4834,7 +4969,7 @@ components:
           description: Older ones match too; pass this as before to read them.
     Proposal:
       type: object
-      description: "A change the chief proposed, which waits on you: a field's (`field`) or a status (`status`)."
+      description: "A change the chief proposed, which waits on you: a field's (`field`), a status (`status`), or, about no agent, a lesson (`lesson`), its own instructions (`instructions`) or a draft for your library (`library`)."
       required: [id, agent, title, kind, target, does, why, evidence, by, made_at, expires_at, state]
       properties:
         id:
@@ -4843,13 +4978,13 @@ components:
           type: string
         title:
           type: string
-          description: The agent's title.
+          description: The agent's title, or a lesson's task's.
         kind:
           type: string
-          enum: [field, status]
+          enum: [field, status, lesson, instructions, library]
         target:
           type: string
-          description: The field's name, or empty for a status.
+          description: The field's name, a draft's place in your library (`workflows/review`), or empty.
         does:
           type: string
           description: What it would do, in words.
@@ -4857,6 +4992,12 @@ components:
           $ref: "#/components/schemas/FieldChange"
         status:
           $ref: "#/components/schemas/StatusChange"
+        lesson:
+          $ref: "#/components/schemas/Lesson"
+        instructions:
+          $ref: "#/components/schemas/InstructionsChange"
+        library:
+          $ref: "#/components/schemas/LibraryDraft"
         why:
           type: string
         evidence:
@@ -4924,6 +5065,184 @@ components:
           format: date-time
         note:
           type: string
+    Lesson:
+      type: object
+      description: A line to keep for future work. Absent from a proposal once you kept it, as memory has its words then.
+      required: [text]
+      properties:
+        text:
+          type: string
+        folder:
+          type: string
+          description: The project it holds in; absent for everywhere.
+        task:
+          type: string
+          description: The task it came of.
+        yours:
+          type: boolean
+          description: The words are your own, as you wrote them, which attn tells; a request's is ignored.
+    LibraryDraft:
+      type: object
+      description: An item the chief would add to your library. Absent from a proposal once you kept it, as your library has it then.
+      required: [kind, name, text]
+      properties:
+        kind:
+          type: string
+          enum: [rule, workflow]
+        name:
+          type: string
+          description: What its file is called, without its `.md`.
+        text:
+          type: string
+          description: The whole of it, markdown, 6000 characters at most.
+    InstructionsChange:
+      type: object
+      properties:
+        out:
+          type: string
+          description: The whole lines it takes out, as they stand; absent to add lines at the end.
+        in:
+          type: string
+          description: The lines it puts in.
+    ChiefInstructions:
+      type: object
+      description: Your part of the chief's instructions, as last changed.
+      required: [now]
+      properties:
+        now:
+          $ref: "#/components/schemas/InstructionsVersion"
+        before:
+          $ref: "#/components/schemas/InstructionsVersion"
+    InstructionsVersion:
+      type: object
+      required: [version, by, tasks, needed, dropped]
+      properties:
+        version:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+          description: Since when; absent for one from the start.
+        by:
+          $ref: "#/components/schemas/Author"
+        why:
+          type: string
+        tasks:
+          type: integer
+          description: How many of the tasks given under it ended, done or dropped.
+        needed:
+          type: integer
+          description: In how many of those you wrote to the agent, or answered the chief.
+        dropped:
+          type: integer
+    UndoInstructions:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          type: integer
+          format: int64
+          description: The version you saw in force.
+    SessionsReview:
+      type: object
+      description: What you typed in all your sessions since a time, and what of it you repeat.
+      required: [since, prompts, conversations, repeats, repeats_since]
+      properties:
+        since:
+          type: string
+          format: date-time
+        prompts:
+          type: integer
+          description: How many there are, those left out among them.
+        older:
+          type: integer
+          description: How many of them, the oldest, are left out for want of room.
+        conversations:
+          type: array
+          items:
+            type: object
+            required: [harness, said]
+            properties:
+              harness:
+                type: string
+              host:
+                type: string
+                description: The host it is on; absent for this machine.
+              title:
+                type: string
+              folder:
+                type: string
+              said:
+                type: array
+                description: What you typed in it, the oldest first.
+                items:
+                  type: object
+                  required: [at, text]
+                  properties:
+                    at:
+                      type: string
+                      format: date-time
+                    text:
+                      type: string
+        repeats:
+          type: array
+          description: What you typed in 3 conversations or more since `repeats_since`, 12 at most, those in the most conversations first.
+          items:
+            type: object
+            required: [text, times, conversations, folders, first, last]
+            properties:
+              text:
+                type: string
+                description: As you last typed it.
+              times:
+                type: integer
+              conversations:
+                type: integer
+              folders:
+                type: array
+                items:
+                  type: string
+              first:
+                type: string
+                format: date-time
+              last:
+                type: string
+                format: date-time
+        repeats_since:
+          type: string
+          format: date-time
+        note:
+          type: string
+          description: What may be missing, and why.
+    TaskRecord:
+      type: object
+      required: [said, messages]
+      properties:
+        said:
+          type: array
+          items:
+            type: object
+            required: [at, text]
+            properties:
+              at:
+                type: string
+                format: date-time
+              text:
+                type: string
+              asked:
+                type: string
+                description: What the chief had asked you, where it is an answer to it.
+              picked:
+                type: boolean
+                description: It is one of the answers the chief offered, in the chief's words.
+        older:
+          type: integer
+          description: How many older ones are left out.
+        messages:
+          type: integer
+          description: How many messages the chief sent its agent.
     ProposeRequest:
       type: object
       additionalProperties: false
@@ -4933,7 +5252,7 @@ components:
           type: string
         kind:
           type: string
-          description: "`field` or `status`."
+          description: "`field`, `status`, `lesson`, `instructions` or `library`; the last three with `agent` empty."
         field:
           type: string
         value:
@@ -4945,6 +5264,12 @@ components:
             type: string
         status:
           $ref: "#/components/schemas/StatusChange"
+        lesson:
+          $ref: "#/components/schemas/Lesson"
+        instructions:
+          $ref: "#/components/schemas/InstructionsChange"
+        library:
+          $ref: "#/components/schemas/LibraryDraft"
         why:
           type: string
         events:
@@ -4969,6 +5294,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        text:
+          type: string
+          description: For a lesson, your own words in place of those proposed.
         process:
           type: string
           enum: [end, keep]
@@ -6009,6 +6337,9 @@ components:
           description: The text was cut.
         tool:
           $ref: "#/components/schemas/ToolCall"
+        suggested:
+          type: boolean
+          description: A prompt you sent whose words the harness suggested.
     ToolCall:
       type: object
       required: [name]
@@ -8815,7 +9146,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [field, status]
+          enum: [field, status, lesson, instructions, library]
         made:
           type: integer
         accepted:

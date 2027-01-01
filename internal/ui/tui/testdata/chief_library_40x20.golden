@@ -1,0 +1,20 @@
+ chief          ◇ 1  ◆ 5  ● 3  ◌ 2  ‖ 2 
+ claude 5h 61% resets in 2 hrs  7d 34%  
+  For you                               
+ ╭─ ◆ FOR YOUR LIBRARY ───────────────╮ 
+ │ # Fresh review                     │ 
+ │                                    │ 
+ │ For any change of more than one    │ 
+ │ file, before its PR.               │ 
+ │                                    │ 
+ │ 1. Give the diff to a fresh agent, │ 
+ │ with nothing of your own opinion.  │ 
+ │ 2. It looks for bugs, regressions  │ 
+ │ and missing tests, not for nice-   │ 
+ │ to-haves.                          │ 
+ │ 3. You decide what to fix, and say │ 
+ │ what you left.                     │ 
+ │ 4. Once, unless something big…     │ 
+ │  ⏎   read the rest of it           │ 
+ ╰────────────────────────────────────╯ 
+  ⏎  read on   esc  board ←             

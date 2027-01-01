@@ -1,18 +1,18 @@
-╭─ What's new  v0.6.1 ─────────────────────────╮
-│  A chief that runs your tasks, and a board   │
-│  that fits a phone                           │
-│  · Tell the chief (~) what you want done:    │
-│    it starts an agent for each task, hears   │
-│    from them, and brings you what only you   │
-│    can settle.                               │
-│  · Its view (4) shows one card at a time.    │
-│    Answer a decision there with 1 to 4, or   │
-│    r in your own words.                      │
-│  · Your library (7) keeps your rules,        │
-│    workflows and notes, as files you edit    │
-│    in your own editor.                       │
-│  · Under 60 columns every view fits a        │
-│    phone, and takes taps.                    │
-│  · z shows more or less, in place of         │
+╭─ What's new  v0.7.0 ─────────────────────────╮
+│  A chief that learns how you work            │
+│  · As a task ends, the chief (~) may         │
+│    suggest a lesson to keep, as a card in    │
+│    its view (4): y keeps it, r changes the   │
+│    words, x says no for good.                │
+│  · Once a week it goes through what you      │
+│    typed in all your sessions, and suggests  │
+│    lessons, or rules and workflows for your  │
+│    library (7). This goes to Claude on your  │
+│    plan; chief: review: off stops it.        │
+│  · It may propose changes to its own         │
+│    instructions. You see them line by line,  │
+│    and can take them back.                   │
+│  · It searches the web, and tells you of a   │
+│    task that has gone quiet.                 │
 │                                  esc  close  │
 ╰──────────────────────────────────────────────╯

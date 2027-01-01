@@ -30,6 +30,34 @@ func (c *Client) Task(ctx context.Context, id string) (model.TaskDetail, error) 
 	return t, err
 }
 
+// TaskRecord is what you said about task id, and how often the chief wrote to its
+// agent.
+func (c *Client) TaskRecord(ctx context.Context, id string) (model.TaskRecord, error) {
+	var r model.TaskRecord
+	err := c.get(ctx, requestTimeout, taskPath(id)+"/record", &r)
+	return r, err
+}
+
+// SessionsReview is what you typed in all your sessions in the last days, in folder
+// alone where there is one, and what you repeat.
+func (c *Client) SessionsReview(ctx context.Context, days int, folder string) (model.SessionsReview, error) {
+	q := url.Values{"days": {strconv.Itoa(days)}}
+	if folder != "" {
+		q.Set("folder", folder)
+	}
+	var r model.SessionsReview
+	err := c.get(ctx, requestTimeout, "/v1/chief/sessions?"+q.Encode(), &r)
+	return r, err
+}
+
+// UndoInstructions puts the version of the chief's instructions before version, the
+// one in force, back in its place.
+func (c *Client) UndoInstructions(ctx context.Context, version int64) (model.Chief, error) {
+	var ch model.Chief
+	err := c.postJSON(ctx, "/v1/chief/instructions/undo", model.UndoInstructions{Version: version}, &ch)
+	return ch, err
+}
+
 // StartTask records a task and starts its agent, or queues it. Only a client
 // acting for the chief may. A start under a key already taken is the task that
 // key started.

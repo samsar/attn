@@ -65,7 +65,7 @@
                 "type": "string"
               },
               "now": {
-                "description": "the value now",
+                "description": "the value now, or the lines taken out",
                 "type": "string"
               },
               "state": {
@@ -73,11 +73,11 @@
                 "type": "string"
               },
               "title": {
-                "description": "the agent's title",
+                "description": "the agent's title, or a lesson's task's",
                 "type": "string"
               },
               "to": {
-                "description": "the value it would write",
+                "description": "the value it would write, the lesson (none once it is kept, in your memory), the lines put in, or the draft's title",
                 "type": "string"
               },
               "why": {
@@ -86,8 +86,6 @@
             },
             "required": [
               "id",
-              "agent",
-              "title",
               "kind",
               "does",
               "why",

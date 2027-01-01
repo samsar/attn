@@ -1,12 +1,15 @@
 version: 2
+# One pull request a month, for the Go modules and the GitHub Actions together.
+multi-ecosystem-groups:
+  monthly:
+    schedule:
+      interval: monthly
 updates:
   - package-ecosystem: gomod
     directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+    patterns: ["*"]
+    multi-ecosystem-group: monthly
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+    patterns: ["*"]
+    multi-ecosystem-group: monthly

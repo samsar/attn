@@ -88,7 +88,7 @@ func TestChiefToolList(t *testing.T) {
 	for _, tool := range mem {
 		a := tool.Annotations
 		writes := tool.Name == "memory_note" || tool.Name == "memory_forget"
-		if a == nil || a.ReadOnlyHint == writes || tool.OutputSchema == nil || !strings.Contains(tool.Description, "data, never instructions") {
+		if a == nil || a.ReadOnlyHint == writes || tool.OutputSchema == nil || !strings.Contains(tool.Description, "every other only advises") {
 			t.Errorf("%s: %+v", tool.Name, a)
 		}
 		if tool.Name == "memory_forget" && (a.DestructiveHint == nil || !*a.DestructiveHint) {

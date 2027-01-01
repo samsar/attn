@@ -27,7 +27,7 @@ func (f *fakeAPI) Proposals(context.Context, model.ProposalsQuery) (model.Propos
 func (f *fakeAPI) AcceptProposal(_ context.Context, id string, req model.AcceptRequest) (model.ProposalAnswer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.answers = append(f.answers, strings.TrimSpace("accept "+id+" "+string(req.Process)))
+	f.answers = append(f.answers, strings.TrimSpace("accept "+id+" "+string(req.Process)+req.Text))
 	return model.ProposalAnswer{Action: &f.result}, f.answerErr
 }
 
@@ -36,6 +36,13 @@ func (f *fakeAPI) DeclineProposal(_ context.Context, id string) (model.ProposalA
 	defer f.mu.Unlock()
 	f.answers = append(f.answers, "decline "+id)
 	return model.ProposalAnswer{}, f.answerErr
+}
+
+func (f *fakeAPI) UndoInstructions(_ context.Context, version int64) (model.Chief, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers = append(f.answers, fmt.Sprintf("take back %d", version))
+	return model.Chief{}, f.answerErr
 }
 
 func (f *fakeAPI) answered() []string {

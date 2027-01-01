@@ -344,7 +344,7 @@ func (k *Keys) take(exists bool, s Settings, problems []model.ConfigProblem) boo
 	if changed && len(problems) == 0 {
 		k.log.Info("config.yaml read", "yours", k.file.Yours, "mouse", k.inUse.Mouse, "theme", k.inUse.Theme,
 			"status_line", k.inUse.StatusLine, "view", k.inUse.View, "chief_off", k.inUse.Chief.Off, "chief_harness", k.inUse.Chief.Harness,
-			"chief_agents", k.inUse.Chief.MostAgents(), "chief_starts_a_day", k.inUse.Chief.MostADay(),
+			"chief_agents", k.inUse.Chief.MostAgents(), "chief_starts_a_day", k.inUse.Chief.MostADay(), "chief_review", !k.inUse.Chief.NoReview,
 			"ask_star", k.inUse.AskStar,
 			"transcripts_keep", k.inUse.Transcripts.Keeps(), "transcripts_max", k.inUse.Transcripts.MaxBytes(), "search", k.inUse.Search, "file", exists)
 	}

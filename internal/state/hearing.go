@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,10 @@ const (
 	// longTurn is how long one turn goes on before the desk is told, and told
 	// again each time it has gone on for as long.
 	longTurn = time.Hour
+	// quietAfter is how long after the desk was told that an agent stopped it is
+	// told that nothing came of it, and quietDoubles how many times each wait
+	// after that is twice the one before.
+	quietAfter, quietDoubles = 2 * time.Hour, 10
 	// newsInWake is how many tasks a wake names; it counts the rest.
 	newsInWake = 8
 	// newsTitleRunes is how much of a task's title a wake gives.
@@ -76,6 +81,28 @@ const (
 	toldBack     = "back"
 )
 
+// toldReview is the kind of news that is about no task: a week of what you typed in
+// all your sessions is there to go through.
+const toldReview = "review"
+
+// quietMark parts a kind from how many times the desk was told since that nothing
+// came of it: turn+2.
+const quietMark = "+"
+
+// toldOf is the kind that told keeps, and how many times the desk was told since
+// that nothing came of it.
+func toldOf(told string) (kind string, quiet int) {
+	kind, times, _ := strings.Cut(told, quietMark)
+	quiet, _ = strconv.Atoi(times)
+	return kind, quiet
+}
+
+// stopped reports whether kind says that an agent stopped with nothing asked of
+// the person: what comes next is the chief's to do.
+func stopped(kind string) bool {
+	return kind == toldTurn || kind == toldError || kind == toldExited
+}
+
 // hearing is what the state keeps of what the chief hears and says.
 type hearing struct {
 	// ended are the tasks that ended with nothing told of it to the desk.
@@ -112,6 +139,11 @@ type hearing struct {
 	// newest of all.
 	says    []store.ChiefSay
 	lastSay int64
+	// reviewed is when the chief last went through what you typed in all your
+	// sessions, or was told to, zero for never; and review says that it is to be
+	// told so now.
+	reviewed time.Time
+	review   bool
 }
 
 // newsWait is why a wake can't be typed, in words that follow "waits for", since
@@ -166,7 +198,10 @@ func (s *State) loadHeard(ctx context.Context) error {
 	if s.hears.says, err = s.store.OpenSays(ctx); err != nil {
 		return err
 	}
-	s.hears.lastSay, err = s.store.LastSay(ctx)
+	if s.hears.lastSay, err = s.store.LastSay(ctx); err != nil {
+		return err
+	}
+	s.hears.reviewed, err = s.store.ReviewedAt(ctx)
 	return err
 }
 
@@ -179,6 +214,11 @@ func (b *batch) writeHeard(tx store.Tx) error {
 	}
 	if b.prompted != nil {
 		if err := tx.PutDeskPrompt(*b.prompted); err != nil {
+			return err
+		}
+	}
+	if b.reviewed != nil {
+		if err := tx.PutReviewed(*b.reviewed); err != nil {
 			return err
 		}
 	}
@@ -217,6 +257,9 @@ func (s *State) keepHeard(b *batch) {
 		} else {
 			delete(s.hears.wakes, w.ID)
 		}
+	}
+	if b.reviewed != nil {
+		s.hears.reviewed, s.hears.review = *b.reviewed, false
 	}
 	for _, c := range b.says {
 		s.hears.says = slices.DeleteFunc(slices.Clone(s.hears.says), func(was store.ChiefSay) bool { return was.ID == c.ID })
@@ -321,10 +364,47 @@ func (s *State) newsOf(t store.Task, now time.Time) (taskNews, bool) {
 			return n, true
 		}
 	}
-	if n.kind == t.Told && n.kind != toldLong && s.agents[t.AgentID].sighted {
+	told, quiet := toldOf(t.Told)
+	switch {
+	case n.kind == "":
+		return n, false
+	case n.kind != told:
+		return n, true
+	case n.since.After(t.ToldAt) && (n.kind == toldLong || !s.agents[t.AgentID].sighted):
+		return n, true
+	case t.Phase == model.TaskStarted && stopped(n.kind):
+		return s.quietNews(t, n, quiet, now)
+	}
+	return n, false
+}
+
+// quietWait is how long after the desk was last told it is told again that nothing
+// came of it, having been told so quiet times.
+func quietWait(quiet int) time.Duration { return quietAfter << min(quiet, quietDoubles) }
+
+// quietNews is n, what t's agent stopped at, as news once more: the desk was told of
+// it, then quiet times that nothing came of it, and nothing has since. It counts
+// from when the desk was last told, or you last set the agent's status, which a
+// daemon started again still knows. What waits for you is no news: a card of the
+// chief's about it, or an agent you set aside; nor is one whose card you answered,
+// until the desk was told. Callers hold mu.
+func (s *State) quietNews(t store.Task, n taskNews, quiet int, now time.Time) (taskNews, bool) {
+	from, intent := t.ToldAt, s.recordOf(t.AgentID).Intent
+	if intent.At.After(from) {
+		from, quiet = intent.At, 0 // you set it going again
+	}
+	due := from.Add(quietWait(quiet))
+	if now.Before(due) || held(intent.Kind) ||
+		slices.ContainsFunc(s.hears.says, func(c store.ChiefSay) bool { return c.Task == t.ID }) {
 		return n, false
 	}
-	return n, n.kind != "" && (n.kind != t.Told || n.since.After(t.ToldAt))
+	still := now.Sub(t.ToldAt)
+	if a := s.agents[t.AgentID]; !a.sighted && !a.since.IsZero() {
+		still = max(still, now.Sub(a.since))
+	}
+	n.kind, n.since = n.kind+quietMark+strconv.Itoa(quiet+1), due
+	n.words = fmt.Sprintf("hasn't moved in %d hours: it %s", still/time.Hour, n.words)
+	return n, true
 }
 
 // movedOn notes, of each agent the desk was told something of, that it went back to
@@ -336,14 +416,15 @@ func (s *State) movedOn(now time.Time) {
 		if t.Phase != model.TaskStarted || s.agents[t.AgentID].activity != model.ActivityRunning {
 			continue
 		}
-		asked := t.Told == toldApproval || t.Told == toldQuestion || t.Told == toldDialog
+		told, _ := toldOf(t.Told)
+		asked := told == toldApproval || told == toldQuestion || told == toldDialog
 		// What the chief asked of it was settled there, by you: you answered what its
 		// agent asked, of which the chief told you since, or wrote to it. One that went
 		// on by itself settles nothing.
 		s.closeSays(b, now, func(c store.ChiefSay) bool {
 			return c.Task == id && (asked && c.At.After(t.ToldAt) || t.YoursAt.After(c.At))
 		})
-		switch t.Told {
+		switch told {
 		case toldTurn, toldApproval, toldQuestion, toldDialog, toldError, toldExited:
 			t.Told = ""
 			b.tasks = append(b.tasks, t)
@@ -499,7 +580,7 @@ func (s *State) WakeStep(now time.Time) WakeStep {
 // Callers hold mu.
 func (s *State) newsDue(now time.Time) (bool, time.Time) {
 	h, answered := &s.hears, len(s.answersNow()) > 0
-	if !s.polled || !answered && len(s.newsNow(now)) == 0 {
+	if !s.polled || !answered && !s.reviewWaits() && len(s.newsNow(now)) == 0 {
 		h.since, h.waits = time.Time{}, newsWait{}
 		return false, time.Time{}
 	}
@@ -556,6 +637,9 @@ func (s *State) BeginWake(run string, now time.Time) (Begun, bool) {
 		return Begun{}, false
 	}
 	text, told := s.wakeLine(s.answersNow(), s.newsNow(now))
+	if len(told) == 0 {
+		text, told = reviewLine, []store.WakeNews{{Kind: toldReview}}
+	}
 	key := fmt.Sprintf("%s%s:%d", wakeKeyPrefix, a.runID, now.UnixMilli())
 	op := store.Operation{
 		ID: operationID(key), Key: key, Kind: model.OperationReply, AgentID: a.rec.ID, RunKey: a.run, RunID: a.runID,
@@ -695,6 +779,13 @@ func (s *State) wakeEnded(b *batch, op store.Operation, now time.Time) error {
 				c.HeardAt = w.At
 				b.says = append(b.says, c)
 			}
+			if err := s.answeredTask(b, n.Task, w); err != nil {
+				return err
+			}
+			continue
+		}
+		if n.Kind == toldReview {
+			b.reviewed = new(w.At)
 			continue
 		}
 		t, err := s.taskIn(b, n.Task)
@@ -705,6 +796,23 @@ func (s *State) wakeEnded(b *batch, op store.Operation, now time.Time) error {
 			continue // the chief ended it since
 		}
 		t.Told, t.ToldAt = n.Kind, w.At
+		b.tasks = append(b.tasks, t)
+	}
+	return nil
+}
+
+// answeredTask has task id, which the desk was told your answer about in w, count as
+// told then, so that what its agent stopped at is quiet from there. Callers hold mu.
+func (s *State) answeredTask(b *batch, id string, w store.Wake) error {
+	if id == "" || slices.ContainsFunc(w.News, func(n store.WakeNews) bool { return n.Say == 0 && n.Task == id }) {
+		return nil
+	}
+	t, err := s.taskIn(b, id)
+	if err != nil {
+		return err
+	}
+	if told, _ := toldOf(t.Told); stopped(told) && t.ToldAt.Before(w.At) {
+		t.Told, t.ToldAt = told, w.At
 		b.tasks = append(b.tasks, t)
 	}
 	return nil
@@ -793,6 +901,32 @@ func (s *State) youTyped(hash string) bool {
 	return err == nil && !typed
 }
 
+// AttnTyped reports whether attn typed text at an agent's prompt itself: a line for the
+// desk, the chief's message, or what asks an agent to save before a restart. Where
+// attn can't tell, it did.
+func (s *State) AttnTyped(text string) bool {
+	if strings.HasPrefix(text, wakePrefix) || strings.HasPrefix(text, MessagePrefix) || strings.HasPrefix(text, saveOpening) {
+		return true
+	}
+	ctx, cancel := storeCtx()
+	defer cancel()
+	typed, err := s.store.AttnTyped(ctx, model.PromptHash(text))
+	return err != nil || typed
+}
+
+// AnswersAbout is your answers to what the chief asked you of task id, oldest first.
+func (s *State) AnswersAbout(id string) ([]model.PersonSaid, error) {
+	ctx, cancel := storeCtx()
+	defer cancel()
+	says, err := s.store.SaysAnswered(ctx, id)
+	out := make([]model.PersonSaid, 0, len(says))
+	for _, c := range says {
+		out = append(out, model.PersonSaid{At: c.AnsweredAt, Text: c.Answer, Asked: c.Text,
+			Picked: slices.ContainsFunc(c.Choices, func(s string) bool { return strings.EqualFold(s, c.Answer) })})
+	}
+	return out, err
+}
+
 // heardDesk takes in the desk as it shows now: that you went to it, which closes
 // the lines it has for you that offer no answers, and that the turn of a wake is over, which lights
 // nothing by itself. It reports whether that changed anything. Callers hold mu.
@@ -828,6 +962,15 @@ func (s *State) WentToDesk(now time.Time) {
 func (s *State) wentToDesk(now time.Time) bool {
 	b := newBatch()
 	s.closeSays(b, now, func(c store.ChiefSay) bool { return len(c.Choices) == 0 })
+	for _, c := range b.says {
+		t, ok := s.tasks[c.Task]
+		if told, _ := toldOf(t.Told); ok && stopped(told) {
+			if _, news := s.newsOf(t, now); !news {
+				t.Told, t.ToldAt = told, now // it waited for you until now
+				b.tasks = append(b.tasks, t)
+			}
+		}
+	}
 	if b.empty() {
 		return false
 	}
@@ -911,12 +1054,23 @@ func (s *State) untell(b *batch, w store.Wake) error {
 			b.says = append(b.says, c)
 			continue
 		}
+		if n.Kind == toldReview {
+			b.reviewed = new(w.At.Add(-reviewEvery)) // due again: that turn learned nothing
+			continue
+		}
 		t, err := s.taskIn(b, n.Task)
 		if err != nil {
 			return err
 		}
 		if t.Told == n.Kind && t.ToldAt.Equal(w.At) {
 			t.Told, t.ToldAt = "", time.Time{}
+			if kind, quiet := toldOf(n.Kind); quiet > 0 {
+				// It was told before that the agent stopped: this time's word is due again.
+				t.Told, t.ToldAt = kind, w.At.Add(-quietWait(quiet-1))
+				if quiet > 1 {
+					t.Told += quietMark + strconv.Itoa(quiet-1)
+				}
+			}
 			b.tasks = append(b.tasks, t)
 		}
 	}
@@ -990,6 +1144,14 @@ func (s *State) newsWaits(now time.Time) string {
 	}
 }
 
+// chiefAsked parts your answer from what the chief asked, in a request of yours that
+// was one.
+const chiefAsked = " (the chief asked: “"
+
+// WholeRequest reports whether text, a request of yours, is all your own words: not
+// an answer to what the chief asked, which has the chief's in it.
+func WholeRequest(text string) bool { return !strings.Contains(text, chiefAsked) }
+
 // WokenBy returns the request of the task a wake of that text was first about,
 // and your words in it, which what the desk does in the turn it began goes on
 // with. An answer of yours about no task begins a request of its own, with no id
@@ -1006,9 +1168,12 @@ func (s *State) WokenBy(asked string) (model.TaskRequest, bool) {
 		return model.TaskRequest{}, false
 	}
 	first := w.News[0]
+	if first.Kind == toldReview {
+		return model.TaskRequest{}, false // IsReviewLine's
+	}
 	if first.Task == "" {
 		c, err := s.store.Say(ctx, first.Say)
-		return model.TaskRequest{Text: c.Answer + " (the chief asked: “" + c.Text + "”)", At: c.AnsweredAt}, err == nil
+		return model.TaskRequest{Text: c.Answer + chiefAsked + c.Text + "”)", At: c.AnsweredAt}, err == nil
 	}
 	t, err := s.store.Task(ctx, first.Task)
 	if err != nil {

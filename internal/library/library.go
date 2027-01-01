@@ -243,7 +243,7 @@ func (l *Library) item(root *os.Root, kind, file string) (model.LibraryText, err
 	}
 	if it.Problem == "" {
 		it.Version = version(it.Text)
-		it.Title, it.About = cmp.Or(title(it.Text), stem), about(it.Text)
+		it.Title, it.About = Title(stem, it.Text), about(it.Text)
 	}
 	return it, nil
 }

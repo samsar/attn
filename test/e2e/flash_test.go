@@ -61,7 +61,8 @@ func TestNoFlashBetweenTheBoardAndTheAgent(t *testing.T) {
 // ctrl+\), then once more ended by /exit. tmux may redraw the agent as
 // ctrl+\ detaches, ending the hold the key began, and /exit begins none,
 // so a blank or main screen can show briefly until the board's frame,
-// which attn attach's exit brings. Each such moment's length is logged.
+// which attn attach's exit brings. Each such moment's length is logged, and
+// there may be none; that Replay would see one, TestReplay checks.
 // Nothing lands on the main screen or in the scrollback.
 func TestFlashWhileTheAgentWorks(t *testing.T) {
 	e := enterSetup(t)
@@ -84,9 +85,6 @@ func TestFlashWhileTheAgentWorks(t *testing.T) {
 		longest = max(longest, b.arrived(shown[next].At).Sub(b.arrived(s.At)))
 	}
 	t.Logf("the main screen could show for a moment in %d of %d switches back, for %v at most", moments, len(fast)+1, longest)
-	if moments == 0 {
-		t.Error("the agent's Claude exiting showed no moment of the main screen; want the moment it can't hold, so that this test sees one")
-	}
 	shellAsItWas(t, emu)
 }
 
@@ -110,15 +108,20 @@ func switching(t *testing.T, e enterTest, newEnv []string, fast []bool, exit boo
 	}
 	b := runOn(t, exec.Command(terminalApp, e.bin), e.env, emu)
 	shows := func(text string) func(string) bool { return func(s string) bool { return strings.Contains(s, text) } }
-	b.waitFor(t, "the board, the agent selected", shows("⏎  open here   o  open in a tab ↗"))
+	// The board may title its tab after the frame that shows it: a key sent between
+	// the two would go before the title.
+	titled := func(written []byte) bool { return bytes.Contains(written, []byte("\x1b]0;attn")) }
+	b.waitFor(t, "the board, the agent selected", func(s string) bool {
+		return shows("⏎  open here   o  open in a tab ↗")(s) && titled(b.written())
+	})
 	// back waits until the board has its terminal back: the screen as board
-	// says, and Bubble Tea's bracketed paste set again since tmux left the
-	// alternate screen.
+	// says, and since tmux left the alternate screen, its tab titled and Bubble
+	// Tea's bracketed paste set again.
 	back := func(board func(string) bool) {
 		b.waitFor(t, "the board back", func(s string) bool {
 			written := b.written()
 			left := bytes.LastIndex(written, []byte(ansi.ResetModeAltScreenSaveCursor))
-			return board(s) && left >= 0 && bytes.Contains(written[left:], []byte(ansi.SetModeBracketedPaste))
+			return board(s) && left >= 0 && titled(written[left:]) && bytes.Contains(written[left:], []byte(ansi.SetModeBracketedPaste))
 		})
 	}
 

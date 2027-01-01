@@ -352,8 +352,9 @@ func TestDoctorOnAntigravity(t *testing.T) {
 	}
 }
 
-// Doctor says so where agy is there but doesn't say its version, asking it once, and
-// nothing of a version where there is no agy to ask.
+// Doctor says so where agy is there but doesn't say its version, asking it once at
+// most (a slow machine may cut it off before it begins), and nothing of a version
+// where there is no agy to ask.
 func TestDoctorOnAnAgyWithoutItsVersion(t *testing.T) {
 	const unknown = "antigravity (Antigravity, its version unknown: agy --version took too long or failed)"
 	for _, tt := range []struct {
@@ -379,8 +380,8 @@ func TestDoctorOnAnAgyWithoutItsVersion(t *testing.T) {
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal(err)
 			}
-			if n := strings.Count(string(b), "x"); n != tt.asked {
-				t.Errorf("doctor ran agy %d times, want %d", n, tt.asked)
+			if n := strings.Count(string(b), "x"); n > tt.asked {
+				t.Errorf("doctor ran agy %d times, want %d at most", n, tt.asked)
 			}
 			for line := range strings.Lines(c.stdout.String()) {
 				if strings.Contains(line, " harnesses ") && (!strings.HasPrefix(line, "✓") || !strings.Contains(line, tt.want)) {

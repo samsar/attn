@@ -277,6 +277,146 @@ func TestLongTurnIsNews(t *testing.T) {
 	}
 }
 
+// What an agent stopped at, with nothing done about it since, is told again after 2
+// hours, then after twice as long each time, a restarted daemon counting on; an agent
+// that went on begins again.
+func TestQuietTask(t *testing.T) {
+	h := hearingOf(t, "fix")
+	h.at("fix", needsN, model.BecauseTurnDone, t0)
+	at := t0.Add(soon)
+	h.told(at)
+	tell := func(after time.Duration, want string) {
+		t.Helper()
+		if got := h.told(at.Add(after - time.Second)); got != "" {
+			t.Errorf("told %q before %s", got, after)
+		}
+		h.look(at.Add(after))
+		at = at.Add(after + soon)
+		if got := h.told(at); got != "attn: "+h.name("fix")+" "+want {
+			t.Errorf("after %s: %q, want %q", after, got, want)
+		}
+	}
+	tell(2*time.Hour, "hasn't moved in 2 hours: it ended its turn")
+	h.restart()
+	tell(4*time.Hour, "hasn't moved in 6 hours: it ended its turn")
+	tell(8*time.Hour, "hasn't moved in 14 hours: it ended its turn")
+
+	h.at("fix", model.ActivityRunning, "", at.Add(time.Minute))
+	at = at.Add(2 * time.Minute)
+	h.at("fix", needsN, model.BecauseError, at)
+	at = at.Add(soon)
+	if got := h.told(at); !strings.HasSuffix(got, "stopped on an error") {
+		t.Errorf("once it went on and stopped: %q", got)
+	}
+	tell(2*time.Hour, "hasn't moved in 2 hours: it stopped on an error")
+}
+
+// A wake that says a task is quiet, and whose turn fails, is told again as that, its
+// count going on; not where you paused the agent meanwhile.
+func TestQuietTaskWhoseTurnFails(t *testing.T) {
+	for _, pause := range []bool{false, true} {
+		h := hearingOf(t, "fix")
+		h.at("fix", needsN, model.BecauseTurnDone, t0.Add(time.Second))
+		at := t0.Add(time.Second + soon)
+		h.told(at)
+		for _, wait := range []time.Duration{2 * time.Hour, 4 * time.Hour} {
+			h.look(at.Add(wait))
+			at = at.Add(wait + soon)
+			line := h.typed(at)
+			if !strings.Contains(line, "hasn't moved in ") {
+				t.Fatalf("after %s: %q", wait, line)
+			}
+			h.takes(line, at.Add(time.Second))
+			because := model.BecauseTurnDone
+			if wait == 4*time.Hour {
+				because = model.BecauseError
+			}
+			h.deskAt(needsN, because, at.Add(2*time.Second))
+		}
+		h.deskAt(needsN, model.BecauseTurnDone, at.Add(3*time.Second))
+		if pause {
+			h.act("task:fix", model.ActionPark, model.ActionRequest{}, at.Add(4*time.Second))
+		}
+		h.look(at.Add(2 * time.Minute))
+		got := h.told(at.Add(4 * time.Minute))
+		if pause {
+			if got != "" {
+				t.Errorf("told %q of one you paused", got)
+			}
+			continue
+		}
+		if !strings.HasSuffix(got, "hasn't moved in 6 hours: it ended its turn") {
+			t.Errorf("told again %q", got)
+		}
+		if told := h.tasks[h.task("fix")].Told; told != "turn+2" {
+			t.Errorf("kept as %q", told)
+		}
+	}
+}
+
+// A task that waits for you isn't quiet: an approval, one the chief has a card about,
+// one it leaves alone, an agent you paused. It counts from when that is over.
+func TestQuietTaskWaitsForYou(t *testing.T) {
+	const paused = "paused"
+	for _, tt := range []struct {
+		name    string
+		because model.Because
+		do      func(h *heard, at time.Time)
+		over    func(h *heard, at time.Time)
+	}{
+		{"an approval", model.BecauseApproval, nil, nil},
+		{"left alone", model.BecauseTurnDone, func(h *heard, at time.Time) {
+			if err := h.LeaveTask(h.task("fix"), true, at); err != nil {
+				h.t.Fatal(err)
+			}
+		}, nil},
+		{"a card of the chief's", model.BecauseTurnDone, func(h *heard, at time.Time) {
+			h.say(model.TellPerson{Text: "Merge it?", Task: h.task("fix")}, at)
+		}, func(h *heard, at time.Time) { h.WentToDesk(at) }},
+		{"a card you answered", model.BecauseTurnDone, func(h *heard, at time.Time) {
+			h.say(model.TellPerson{Text: "Merge it?", Task: h.task("fix"), Choices: []string{"Yes", "No"}}, at)
+		}, func(h *heard, at time.Time) {
+			if err := h.AnswerSay(h.ChiefSays()[0].ID, "Yes", at); err != nil {
+				h.t.Fatal(err)
+			}
+			if got := h.told(at.Add(time.Second)); !strings.Contains(got, "the person answered") || strings.Contains(got, "hasn't moved") {
+				h.t.Errorf("told %q", got)
+			}
+		}},
+		{paused, model.BecauseTurnDone, func(h *heard, at time.Time) {
+			h.act("task:fix", model.ActionPark, model.ActionRequest{}, at)
+		}, func(h *heard, at time.Time) { h.act("task:fix", model.ActionResume, model.ActionRequest{}, at) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := hearingOf(t, "fix")
+			h.at("fix", needsN, tt.because, t0)
+			at := t0.Add(soon)
+			h.told(at)
+			if tt.do != nil {
+				tt.do(h, at.Add(time.Minute))
+			}
+			at = at.Add(30 * time.Hour)
+			h.look(at)
+			if got := h.told(at.Add(soon)); got != "" {
+				t.Errorf("told %q while it waits for the person", got)
+			}
+			if tt.over == nil {
+				return
+			}
+			at = at.Add(time.Minute)
+			tt.over(h, at)
+			h.look(at.Add(time.Hour))
+			if got := h.told(at.Add(time.Hour + soon)); got != "" {
+				t.Errorf("told %q within the hour", got)
+			}
+			h.look(at.Add(quietAfter + time.Minute))
+			if got := h.told(at.Add(quietAfter + time.Minute + soon)); !strings.Contains(got, "hasn't moved in ") {
+				t.Errorf("once it was quiet again: %q", got)
+			}
+		})
+	}
+}
+
 // Nothing is typed while the desk works, asks something, has a prompt on its way
 // or is about to be reloaded or replaced; the news waits, and is told after.
 func TestWakeWaitsForTheDesk(t *testing.T) {

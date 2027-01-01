@@ -200,7 +200,7 @@ func TestChiefsWords(t *testing.T) {
 		wantErr  string
 	}{
 		{"a message keeps its lines", "Keep both.\x1b[31m\r\nThen go on. \n", Message, "Keep both.\nThen go on.", ""},
-		{"a message with a secret", "use ghp_0123456789abcdefghijklmnopqrstuvwxyz", Message, "use [removed]", ""},
+		{"a message with a secret", "use ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz", Message, "use [removed]", ""},
 		{"an empty message", " \n ", Message, "", "text is required"},
 		{"a long message", strings.Repeat("x", 6001), Message, "", "text is 6001 characters, and may be 6000 at most"},
 		{"an outcome on one line", "PR 12\nis open", outcome, "PR 12 is open", ""},

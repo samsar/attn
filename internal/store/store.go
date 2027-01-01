@@ -438,6 +438,7 @@ type Store interface {
 	Tasks
 	Hearing
 	KeptTranscripts
+	Instructions
 	Write(ctx context.Context, fn func(Tx) error) error
 	// Backup copies the records as a backup of kind, before an
 	// irreversible change, and returns the copy's path.
@@ -526,8 +527,13 @@ type Tx interface {
 	PutChiefDesk(d ChiefDesk) error
 	// PutProposal stores p's current state, by id; its agent, kind, target,
 	// payload, hash, why, evidence, maker and what it was made against
-	// come from its first write.
+	// come from its first write, but that an empty payload ({}) or why takes
+	// those words out.
 	PutProposal(p Proposal) error
+	// PutNote appends n to its scope's log, as Memory.AddNote does.
+	PutNote(n NewNote) error
+	// PutInstructions records v, a version of the chief's instructions.
+	PutInstructions(v InstructionsVersion) error
 	// PutTaskRequest records what you asked for as its first task is given
 	// (one recorded already is left as it is).
 	PutTaskRequest(r TaskRequest) error
@@ -541,6 +547,9 @@ type Tx interface {
 	PutWake(w Wake) error
 	// PutDeskPrompt records p as the last prompt the desk took.
 	PutDeskPrompt(p DeskPrompt) error
+	// PutReviewed records when the chief went through what you typed in all your
+	// sessions, or was told to.
+	PutReviewed(at time.Time) error
 	// PutTaskMessage records m as it is sent, and FailTaskMessage why message
 	// id didn't arrive.
 	PutTaskMessage(m TaskMessage) error

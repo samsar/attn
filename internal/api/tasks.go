@@ -86,6 +86,10 @@ func (s *Server) startTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from, asked := s.askedOfDesk(r.Context())
+	if state.IsReviewLine(asked) {
+		writeProblem(w, r, http.StatusBadRequest, problemBadRequest, "the person asked for nothing in this turn: a week of what they typed starts no task. Suggest what it teaches with propose_lesson or propose_library")
+		return
+	}
 	n := state.NewTask{From: from}
 	// In a turn that attn's news of a task began, it goes on with what you asked
 	// for then.

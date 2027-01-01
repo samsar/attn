@@ -21,7 +21,9 @@ import (
 //     and --settings still apply), and confines file tools to the working
 //     directory, the desk's home;
 //   - --tools lists the desk's tools by name, so a tool a later Claude adds
-//     (or WebSearch, which --restricted keeps) is never granted unasked;
+//     is never granted unasked. WebSearch is among them and WebFetch isn't: a
+//     search sends its words to the search's provider, where a page's address
+//     could carry what the desk read of your agents to whoever serves it;
 //   - --strict-mcp-config with --mcp-config gives it attn mcp alone;
 //   - --settings is attn's file: attn's hooks so the board reads its
 //     status, claude.ai connectors off, managed instruction files only,
@@ -30,7 +32,9 @@ import (
 //     naming the tools attn mcp marks destructive (memory_forget), so Claude
 //     asks the user before each call even where they allowed attn's other
 //     tools (checked in 2.1.327's binary: "permissions.ask) forced this
-//     prompt");
+//     prompt"), permissions.allow naming WebSearch, which it would ask
+//     about each time, and permissions.deny naming its own instructions
+//     (deskDenied);
 //   - --system-prompt-file replaces Claude's prompt, and --name chief sets
 //     its prompt box and title;
 //   - --system-prompt-snapshot off keeps Claude from recording the prompt,
@@ -45,10 +49,19 @@ import (
 // desk's rules rest on options they may lack or read differently.
 const DeskVersion = "2.1.304"
 
-// deskTools are the desk's built-in tools: file tools, skills and asking
-// the user, by Claude 2.1.304's names. Leaving out ToolSearch turns tool
-// search off, so attn mcp's tools load directly.
-var deskTools = []string{"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "Skill", "AskUserQuestion"}
+// toolWebSearch is Claude's name for its search of the web.
+const toolWebSearch = "WebSearch"
+
+// deskTools are the desk's built-in tools: file tools, skills, asking the
+// user and searching the web, by Claude 2.1.304's names. Leaving out
+// ToolSearch turns tool search off, so attn mcp's tools load directly.
+var deskTools = []string{"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "Skill", "AskUserQuestion", toolWebSearch}
+
+// deskDenied keeps the desk's file tools off its own instructions, which change only
+// as the user accepts a change to them, and off Claude's own folder in its home, whose
+// skills, agents and settings would instruct it too. A path is from the desk's home,
+// and Edit's rules cover every tool that writes.
+var deskDenied = []string{"Edit(prompt.md)", "Edit(prompt.local.md)", "Edit(.claude/**)", "Edit(CLAUDE.md)", "Edit(CLAUDE.local.md)", "Edit(.mcp.json)"}
 
 // The desk's configuration files in its config folder, and its name.
 const (
@@ -212,12 +225,14 @@ func mcpConfig(name string, mcp harness.Command) ([]byte, error) {
 
 // deskSettingsFile returns the desk's --settings: claude.ai connectors off,
 // only the organization's managed instruction files (the user's and the
-// project's dropped), auto memory off, the user's tui when set, each of
-// attn mcp's tools in ask always asked, and attn's hooks as attn install
-// writes them.
+// project's dropped), auto memory off, the user's tui when set, searches of
+// the web allowed, each of attn mcp's tools in ask always asked, and attn's
+// hooks as attn install writes them.
 func deskSettingsFile(tui, attn string, ask []string) ([]byte, error) {
 	type permissions struct {
-		Ask []string `json:"ask"`
+		Allow []string `json:"allow"`
+		Ask   []string `json:"ask"`
+		Deny  []string `json:"deny"`
 	}
 	asked := make([]string, 0, len(ask))
 	for _, name := range ask {
@@ -229,7 +244,7 @@ func deskSettingsFile(tui, attn string, ask []string) ([]byte, error) {
 		AutoMemoryEnabled         bool        `json:"autoMemoryEnabled"`
 		TUI                       string      `json:"tui,omitempty"`
 		Permissions               permissions `json:"permissions"`
-	}{DisableClaudeAiConnectors: true, InstructionFiles: "managed-only", TUI: tui, Permissions: permissions{Ask: asked}}, "", "  ")
+	}{DisableClaudeAiConnectors: true, InstructionFiles: "managed-only", TUI: tui, Permissions: permissions{Allow: []string{toolWebSearch}, Ask: asked, Deny: deskDenied}}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("write the desk's settings: %w", err)
 	}

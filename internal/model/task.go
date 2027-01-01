@@ -174,6 +174,25 @@ type TaskMessage struct {
 	Failed string `json:"failed,omitempty"`
 }
 
+// TaskRecord is GET /v1/tasks/{id}/record: what you said about a task since it began,
+// the oldest first, cut to fit, with how many older ones it leaves out; and how many
+// messages the chief sent its agent.
+type TaskRecord struct {
+	Said     []PersonSaid `json:"said"`
+	Older    int          `json:"older,omitempty"`
+	Messages int          `json:"messages"`
+}
+
+// PersonSaid is something you said about a task: to its agent, or, where Asked is
+// what the chief asked you, to the chief.
+type PersonSaid struct {
+	At    time.Time `json:"at"`
+	Text  string    `json:"text"`
+	Asked string    `json:"asked,omitempty"`
+	// Picked means Text is one of the answers the chief offered, in its words.
+	Picked bool `json:"picked,omitempty"`
+}
+
 // StartTask is POST /v1/tasks, which only the chief may send. Elsewhere is
 // text from outside, a ticket or a page, that the agent is told to take as
 // data.

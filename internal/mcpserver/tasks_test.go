@@ -27,6 +27,8 @@ type fakeTasks struct {
 	// op is what a message comes to, and did what the other tools asked.
 	op  model.Operation
 	did []string
+	// record is what was said about a task as it ends.
+	record model.TaskRecord
 }
 
 func (f *fakeTasks) MessageTask(_ context.Context, id string, req model.MessageAgent, key string) (model.Operation, error) {
@@ -71,6 +73,10 @@ func (*fakeTasks) Tasks(context.Context) (model.Tasks, error) {
 		},
 		Limits: model.TaskLimits{Agents: 1, MaxAgents: 5, Today: 5, MaxADay: 30},
 	}, nil
+}
+
+func (f *fakeTasks) TaskRecord(context.Context, string) (model.TaskRecord, error) {
+	return f.record, nil
 }
 
 func (*fakeTasks) Task(_ context.Context, id string) (model.TaskDetail, error) {
@@ -158,7 +164,7 @@ func TestTaskTools(t *testing.T) {
 // What the chief does about a task once its agent runs, in the daemon's words where
 // it refuses, each under a key of its own.
 func TestTaskActs(t *testing.T) {
-	f := &fakeTasks{}
+	f := &fakeTasks{record: model.TaskRecord{Messages: 1, Said: []model.PersonSaid{{Text: "always rebase first"}, {Text: "the second", Asked: "Which way?"}}}}
 	cs := connectWith(t, fixture(), "", Options{Memory: &fakeMemory{}, Tasks: f})
 	say := map[string]any{"task": "t-1", "text": "Keep both."}
 	for _, tt := range []struct {
@@ -171,7 +177,9 @@ func TestTaskActs(t *testing.T) {
 		{model.Operation{State: model.OperationSent}, "message_agent", say, "Your message is typed; attn hasn't seen it take it yet. attn tells you when it ends its turn.\n"},
 		{model.Operation{State: model.OperationFailed, Detail: "it exited"}, "message_agent", say, "It didn't take your message: it exited.\n"},
 		{model.Operation{State: model.OperationUnconfirmed, Detail: "nothing said so"}, "message_agent", say, "Your message was typed, and attn can't say that it took it: nothing said so. Look at it with agent before you send it again.\n"},
-		{model.Operation{}, "end_task", map[string]any{"task": "t-1", "how": "done", "outcome": "PR 12 is open"}, "t-1 has ended: done.\n"},
+		{model.Operation{}, "end_task", map[string]any{"task": "t-1", "how": "done", "outcome": "PR 12 is open"}, "t-1 has ended: done.\nYou wrote to its agent once. What the person said about it themselves:\n" +
+			"  0001-01-01 00:00:00: “always rebase first”\n  0001-01-01 00:00:00: “the second”, when you asked “Which way?”\n" +
+			"Would any of it hold for work to come, and you don't have it yet? Then propose_lesson, one at most. Most tasks teach nothing.\n"},
 		{model.Operation{}, "leave_alone", map[string]any{"task": "t-1"}, "attn tells you nothing more of t-1, until you ask for it again.\n"},
 		{model.Operation{}, "leave_alone", map[string]any{"task": "t-1", "again": true}, "attn tells you of t-1 again.\n"},
 		{model.Operation{}, "tell_person", map[string]any{"text": "Two PRs wait for you"}, "The person sees it as a card until they come to you: Two PRs wait for you\n"},
@@ -187,6 +195,10 @@ func TestTaskActs(t *testing.T) {
 		"end t-1 done PR 12 is open true", "quiet t-1 true", "quiet t-1 false", "tell Two PRs wait for you", "tell Which?"}
 	if !slices.Equal(f.did, want) {
 		t.Errorf("asked %q, want %q", f.did, want)
+	}
+	f.record = model.TaskRecord{}
+	if got := textOfResult(t, call(t, cs, "end_task", map[string]any{"task": "t-1", "how": "done", "outcome": "PR 12 is open"})); got != "t-1 has ended: done.\nThe person had nothing to say about it. You didn't write to its agent.\n" {
+		t.Errorf("end_task, nothing said: %q", got)
 	}
 	for _, args := range []map[string]any{{"task": "t-1", "how": "failed", "outcome": "x"}, {"task": "t-1", "how": "done"}} {
 		if res := call(t, cs, "end_task", args); !res.IsError {

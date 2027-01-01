@@ -208,10 +208,16 @@ func underHome(path, home string) string {
 	return filepath.Clean(path)
 }
 
+// firstWords begin what a task's agent reads first.
+const firstWords = "This task is from the person's chief of staff, an agent that works for them."
+
+// IsFirstMessage reports whether text is what a task's agent reads first.
+func IsFirstMessage(text string) bool { return strings.HasPrefix(text, firstWords) }
+
 // firstMessage is what t's agent reads first.
 func firstMessage(t model.StartTask, asked string) string {
 	var b strings.Builder
-	b.WriteString("This task is from the person's chief of staff, an agent that works for them. They can see you on their board and may step in at any time.\n")
+	b.WriteString(firstWords + " They can see you on their board and may step in at any time.\n")
 	if asked != "" {
 		b.WriteString("\n**What they asked, in their words:**\n\n" + quoted(asked) + "\n")
 	}

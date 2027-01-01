@@ -27,6 +27,7 @@ import (
 type Tasks interface {
 	Tasks(ctx context.Context) (model.Tasks, error)
 	Task(ctx context.Context, id string) (model.TaskDetail, error)
+	TaskRecord(ctx context.Context, id string) (model.TaskRecord, error)
 	StartTask(ctx context.Context, req model.StartTask, key string) (model.Task, error)
 	MessageTask(ctx context.Context, id string, req model.MessageAgent, key string) (model.Operation, error)
 	EndTask(ctx context.Context, id string, req model.EndTask, key string) (model.Task, error)
@@ -62,9 +63,22 @@ type taskOut struct {
 	Needs    string    `json:"needs,omitempty"`
 	Outcome  string    `json:"outcome,omitempty" jsonschema:"what came of it, in your words as you ended it"`
 	Steps    []stepOut `json:"steps,omitempty" jsonschema:"the parts of the work, as its agent keeps them on its card"`
+	Record   *record   `json:"record,omitempty" jsonschema:"once you ended it: what the person had to say about it, and how often you wrote to its agent"`
 	Quiet    bool      `json:"left_alone,omitempty" jsonschema:"attn tells you nothing of it, as you asked"`
 	GivenAt  time.Time `json:"given_at"`
 	EndedAt  time.Time `json:"ended_at,omitzero"`
+}
+
+type record struct {
+	Said     []saidOut `json:"person_said" jsonschema:"what the person said about it, oldest first: to its agent themselves, or as an answer to you"`
+	Older    int       `json:"older,omitempty" jsonschema:"how many older ones are left out"`
+	Messages int       `json:"your_messages"`
+}
+
+type saidOut struct {
+	At    time.Time `json:"at"`
+	Text  string    `json:"text"`
+	Asked string    `json:"asked,omitempty" jsonschema:"what you had asked them"`
 }
 
 type stepOut struct {
@@ -178,7 +192,7 @@ func addTaskTools(s *mcp.Server, d *daemonLog, t Tasks) {
 	addTool(s, d, "tasks", "Your tasks", "What the person asked you for, newest first, and the tasks each became, in the order you gave them: every request with an open task, and the latest of the rest. Each task has its phase, its agent's id and status, where its card says it stands, its next step and what it needs, what a queued one waits for, and why one failed; and how many of your agents are at work and how many tasks you gave today, with the most of each. With id, that task alone, with the whole first message its agent was given.", h.list)
 	addChange(s, d, "start_task", "Start a task", "Give one task to a new Claude Code agent on this machine, in folder. Its first message is the person's own words of this turn, which attn adds, then your brief and done_when; its card has your title, goal and done_when. attn starts it, or queues it past the most agents config.yaml allows at once, or until the task after names is done; a queued task starts by itself. The answer says which, or why its agent didn't start. Give the tasks of one request in the order they matter. The same task given twice in a turn is one task. The person sees each on their board and may step in, and their permissions hold for it: it asks them for approvals as any agent does.", true, h.start)
 	addChange(s, d, "message_agent", "Write to an agent of yours", "Type a message at the prompt of a task's agent, which goes on with it: an answer to its question, or what is still missing before its done_when. Only while it waits at its prompt: it is refused, saying why, while the agent works, while it needs an approval or has a dialog or a question open (the person's to answer), and while the person has its terminal open. One message at a time; the agent ends its turn again when it is through, and attn tells you. A decision you asked the person for about that task (tell_person) is taken down as you write: ask it again if it still stands. 10 to one agent at most until the person next writes to you or to it: past that, tell_person where it stands, and wait for them.", false, h.message)
-	addChange(s, d, "end_task", "End a task", "End one of your tasks, as done once you checked its done_when against what its agent shows, or as dropped; with what came of it. Its agent's session ends with it, as when the person marks one done, and what it was running stops: work it wrote stays where it is. The person can bring it back. A task that waits its turn is called off. Refused while the person has the agent's terminal open, and, as done, while the agent works or waits on the person. A task that ended already takes the outcome alone.", true, h.end)
+	addChange(s, d, "end_task", "End a task", "End one of your tasks, as done once you checked its done_when against what its agent shows, or as dropped; with what came of it. Its agent's session ends with it, as when the person marks one done, and what it was running stops: work it wrote stays where it is. The person can bring it back. A task that waits its turn is called off. Refused while the person has the agent's terminal open, and, as done, while the agent works or waits on the person. A task that ended already takes the outcome alone. The answer has its record, what the person had to say themselves about it: where that would hold for work to come, propose_lesson.", true, h.end)
 	addChange(s, d, "leave_alone", "Leave a task alone", "Have attn tell you nothing more of one task's agent, where the person said to leave it alone; or, with again, tell you of it as before. The person still sees all of it.", true, h.leave)
 	addChange(s, d, "tell_person", "Tell the person", "Put a card before the person, and light your word at the top right of their screen: a decision only they can make, or work of theirs that is ready. An approval, a question or a dialog in an agent has a card already. For what can't wait until they come by themselves; not for progress. Name its task, where it is about one. For a decision, give the answers to pick from (choices), say why it matters (why) and which you suggest: it stays until they answer, you write to that task's agent or it ends, and attn types their answer at your prompt. One with no choices goes once they come to you. A new one about the same task takes the place of the one before. 30 a day at most.", true, h.tell)
 }
@@ -332,7 +346,44 @@ func (h taskTools) end(ctx context.Context, in endTaskIn) (string, taskOut, erro
 		return "", taskOut{}, err
 	}
 	o := taskRow(t)
-	return fmt.Sprintf("%s has ended: %s.\n", o.ID, o.Ended), o, nil
+	text := fmt.Sprintf("%s has ended: %s.\n", o.ID, o.Ended)
+	got, err := h.t.TaskRecord(ctx, in.Task)
+	if err != nil {
+		return text + "attn couldn't read what the person said about it.\n", o, nil //nolint:nilerr // the task has ended all the same
+	}
+	r := record{Said: []saidOut{}, Older: got.Older, Messages: got.Messages}
+	for _, p := range got.Said {
+		r.Said = append(r.Said, saidOut{At: p.At, Text: clean(p.Text), Asked: clean(p.Asked)})
+	}
+	o.Record = &r
+	return text + r.words(), o, nil
+}
+
+// words is r as the chief reads it.
+func (r record) words() string {
+	var b strings.Builder
+	wrote := "You didn't write to its agent."
+	if r.Messages == 1 {
+		wrote = "You wrote to its agent once."
+	} else if r.Messages > 1 {
+		wrote = fmt.Sprintf("You wrote to its agent %d times.", r.Messages)
+	}
+	if len(r.Said) == 0 {
+		return "The person had nothing to say about it. " + wrote + "\n"
+	}
+	b.WriteString(wrote + " What the person said about it themselves:\n")
+	if r.Older > 0 {
+		fmt.Fprintf(&b, "  (%d older left out)\n", r.Older)
+	}
+	for _, p := range r.Said {
+		fmt.Fprintf(&b, "  %s: “%s”", p.At.Format(time.DateTime), p.Text)
+		if p.Asked != "" {
+			fmt.Fprintf(&b, ", when you asked “%s”", p.Asked)
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("Would any of it hold for work to come, and you don't have it yet? Then propose_lesson, one at most. Most tasks teach nothing.\n")
+	return b.String()
 }
 
 func (h taskTools) leave(ctx context.Context, in leaveAloneIn) (string, taskOut, error) {

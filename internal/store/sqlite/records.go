@@ -633,7 +633,8 @@ func (d *DB) Prune(ctx context.Context, now time.Time, keep string) error {
 			ms(now.Add(-eventRetention)), keep); err != nil {
 			return err
 		}
-		if _, err := t.exec("prune proposals", `DELETE FROM proposals WHERE ended_at < ?`, ms(now.Add(-store.ProposalRetention))); err != nil {
+		if _, err := t.exec("prune proposals", `DELETE FROM proposals WHERE ended_at < ?
+			AND NOT (kind IN ('lesson', 'library') AND state IN ('accepted', 'declined'))`, ms(now.Add(-store.ProposalRetention))); err != nil {
 			return err
 		}
 		if _, err := t.exec("prune what attn told the chief", `DELETE FROM chief_wakes WHERE over_at < ?`, ms(now.Add(-store.WakeRetention))); err != nil {

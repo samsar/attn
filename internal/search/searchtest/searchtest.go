@@ -131,6 +131,14 @@ func (h *Home) Say(session, folder string, at time.Time, texts ...string) {
 	}
 }
 
+// Suggested adds text to session's transcript, a prompt Claude suggested and you took.
+func (h *Home) Suggested(session, folder string, at time.Time, text string) {
+	h.t.Helper()
+	h.write(h.Transcript(session), map[string]any{
+		"type": "user", "message": map[string]any{"role": "user", "content": text}, "cwd": folder, "entrypoint": "cli", "timestamp": at, "promptSource": "suggestion_accepted",
+	})
+}
+
 // Title has Claude name session's conversation.
 func (h *Home) Title(session, title string) {
 	h.t.Helper()

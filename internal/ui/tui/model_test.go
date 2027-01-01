@@ -45,7 +45,7 @@ type fixture struct {
 	Usage  model.Usage  `json:"usage"`
 }
 
-func loadFixture(t *testing.T, name string) fixture {
+func loadFixture(t testing.TB, name string) fixture {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name+".json"))
 	if err != nil {
@@ -1128,21 +1128,21 @@ func apps(term *fakeTerminal) *terminal.Tabs {
 }
 
 // boardModel is the board at w×h showing f, with nothing in flight.
-func boardModel(t *testing.T, f fixture, w, h int) Model {
+func boardModel(t testing.TB, f fixture, w, h int) Model {
 	t.Helper()
 	m, _ := apiModel(t, f, w, h)
 	return m
 }
 
 // apiModel is boardModel, with the fake it works through.
-func apiModel(t *testing.T, f fixture, w, h int) (Model, *fakeAPI) {
+func apiModel(t testing.TB, f fixture, w, h int) (Model, *fakeAPI) {
 	t.Helper()
 	m, api, _ := enterModel(t, f, w, h)
 	return m, api
 }
 
 // enterModel is apiModel, with the terminal app agents' tabs are in.
-func enterModel(t *testing.T, f fixture, w, h int) (Model, *fakeAPI, *fakeTerminal) {
+func enterModel(t testing.TB, f fixture, w, h int) (Model, *fakeAPI, *fakeTerminal) {
 	t.Helper()
 	api, term := &fakeAPI{f: f}, &fakeTerminal{}
 	m := newModel(t.Context(), api, apps(term), &fakeOpener{app: model.TerminalITerm2}, func() time.Time { return testNow })
@@ -1158,7 +1158,7 @@ type timedMsg struct {
 	msg tea.Msg
 }
 
-func send(t *testing.T, m Model, msg tea.Msg) Model {
+func send(t testing.TB, m Model, msg tea.Msg) Model {
 	t.Helper()
 	next, _ := m.Update(msg)
 	return next.(Model)
@@ -1194,7 +1194,7 @@ func key(k string) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: []rune(base)[0], Text: base}
 }
 
-func press(t *testing.T, m Model, pressed ...string) Model {
+func press(t testing.TB, m Model, pressed ...string) Model {
 	t.Helper()
 	for _, k := range pressed {
 		m = send(t, m, key(k))

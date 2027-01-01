@@ -373,6 +373,8 @@ The chief hears from them: attn types a line at its desk's prompt when one ends 
 
 **Proposals.** The chief writes where an agent stands, its next step, what it needs from you, its decisions and a goal where you wrote none. What only you change it proposes: a line you wrote, a title, a done-when, or a status (done, drop, waiting on something), with why and the events that show it. Each waits on you: on the agent's Overview, as a card in the chief's view, and counted at the top right of every screen (`◇ 3 proposals`). `y` does what it shows, as you (a status asks what its own key asks: drop asks first, and done on a working Claude asks whether to end it), and `x` declines it. Nothing changes until you accept. Where the list refreshes and another takes the place of the one you were reading (the chief replaced it, or it expired), the next `y` or `x` answers nothing and says so; the one after answers what now shows. After you answer one, only the one that was next to it takes its place without this. One expires once what it would change moves on (you write that line, the agent's status changes, it begins a turn, it leaves the board), or after a day; one you declined isn't proposed again for 7 days.
 
+**Lessons.** As a task ends, the chief may suggest something to keep for future work: a `LESSON` card with the exact words, whether they are yours or the chief's, and where they hold. `y` keeps it, `r` changes the words first, `x` declines it, and it isn't suggested again. Once a week it goes through what you typed in all your sessions, and what you keep saying may come back as a lesson, or as a `FOR YOUR LIBRARY` card: a rule or a workflow, whole, which `y` puts in your library. It may also propose a change to its own instructions, a card with the lines out and in. `d` shows how its tasks went since the last such change and before it, and `u` there takes it back.
+
 The **chief's view** (`4`, or `Chief` in the palette) shows one card at a time, what needs you first, over a list of the work.
 
 ```
@@ -546,6 +548,7 @@ Every key here is a default. Run `attn keys`, or ask attn mcp's `keys`, for the 
 | `p` | anywhere an agent is selected | Park |
 | `w` | anywhere an agent is selected | Waiting on… |
 | `u` | anywhere an agent is selected | Resume; in Archived, back to the board |
+| `u` | the chief's desk page | Take back the last change to the chief's instructions |
 | `D` | anywhere an agent is selected | Done |
 | `X` | anywhere an agent is selected | Drop (asks first) |
 | `e` | anywhere an agent is selected | Edit card |

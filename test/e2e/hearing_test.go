@@ -27,6 +27,9 @@ const (
 	plantedNews    = "the keys need you, plantednewszebra"
 	plantedAnswer  = "the second, plantedanswerzebra"
 	plantedStands  = "half done, plantedstandszebra"
+	plantedRule    = "- decide small things yourself, plantedrulezebra"
+	plantedDraft   = "# Review\n\nRead it, planteddraftzebra"
+	plantedReason  = "it came up twice, plantedreasonzebra"
 )
 
 // TestHearing has the chief hear from its agents and answer them, end to end, with
@@ -38,7 +41,8 @@ const (
 // tell_person lights the top of the board, which attn's own line didn't. A daemon
 // killed after the first's next turn ended leaves the next one with that alone to
 // tell, once. The first writes its own card through the attn mcp it was started
-// with, and end_task ends it with its outcome.
+// with, and end_task ends it with its outcome, and tells what you said about it, which
+// a lesson may keep.
 func TestHearing(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -216,7 +220,7 @@ func TestHearing(t *testing.T) {
 		}
 	}
 
-	if out, isErr := tool("end_task", map[string]any{"task": parser.ID, "how": "done", "outcome": plantedOutcome}); isErr {
+	if out, isErr := tool("end_task", map[string]any{"task": parser.ID, "how": "done", "outcome": plantedOutcome}); isErr || !strings.Contains(out, "“"+plantedAnswer+"”, when you asked “Which way?”") {
 		t.Errorf("end_task: %s", out)
 	}
 	d, err := c.Task(t.Context(), parser.ID)
@@ -234,8 +238,51 @@ func TestHearing(t *testing.T) {
 		t.Errorf("once you went to the desk: says %+v, %v", ch.Says, err)
 	}
 
+	// What you answered is a lesson it may suggest, in your words, which your yes
+	// keeps; a change to its instructions is written as you say yes, and taken back; and
+	// a draft goes to your library.
+	if out, isErr := tool("propose_lesson", map[string]any{"text": plantedAnswer, "task": parser.ID, "why": plantedReason}); isErr {
+		t.Errorf("propose_lesson: %s", out)
+	}
+	if out, isErr := tool("propose_instructions", map[string]any{"with": plantedRule, "why": plantedReason}); isErr {
+		t.Errorf("propose_instructions: %s", out)
+	}
+	if out, isErr := tool("sessions_review", map[string]any{"days": 30}); isErr || !strings.Contains(out, "Typed in 3 conversations or more") {
+		t.Errorf("sessions_review: %s", out)
+	}
+	if out, isErr := tool("propose_library", map[string]any{"kind": "workflow", "name": "review", "text": plantedDraft, "why": plantedReason}); isErr {
+		t.Errorf("propose_library: %s", out)
+	}
+	open, err := c.Proposals(t.Context(), model.ProposalsQuery{})
+	if err != nil || len(open.Proposals) != 3 {
+		t.Fatalf("its proposals: %+v, %v", open, err)
+	}
+	for _, p := range open.Proposals {
+		if p.Lesson != nil && !p.Lesson.Yours {
+			t.Errorf("your answer is the chief's words: %+v", p.Lesson)
+		}
+		if _, err := c.AcceptProposal(t.Context(), p.ID, model.AcceptRequest{}); err != nil {
+			t.Errorf("accept a %s: %v", p.Kind, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(h.Library(), "workflows", "review.md")); err != nil || string(got) != plantedDraft+"\n" {
+		t.Errorf("the draft in your library: %q, %v", got, err)
+	}
+	if out, isErr := tool("memory_wake", map[string]any{}); isErr || !strings.Contains(out, plantedAnswer) {
+		t.Errorf("memory_wake, once you kept it: %s", out)
+	}
+	if out, isErr := tool("propose_lesson", map[string]any{"text": plantedAnswer, "why": plantedReason}); !isErr {
+		t.Errorf("the same lesson again: %s", out)
+	}
+	if out, code := attn(t, bin, env, "chief", "instructions"); code != 0 || !strings.HasPrefix(out, plantedRule+"\n") || !strings.Contains(out, "version 2, the chief's, accepted") {
+		t.Errorf("attn chief instructions: exit %d\n%s", code, out)
+	}
+	if out, code := attn(t, bin, env, "chief", "instructions", "--undo"); code != 0 || !strings.Contains(out, "(nothing in them)") {
+		t.Errorf("attn chief instructions --undo: exit %d\n%s", code, out)
+	}
+
 	stopDaemon(t, bin, env, h, daemonPID(t, h))
-	checkLog(t, h, []string{plantedAsk, plantedBrief, plantedMessage, plantedOutcome, plantedNews, plantedAnswer, plantedStands, "Task parser"})
+	checkLog(t, h, []string{plantedRule, plantedDraft, plantedReason, plantedAsk, plantedBrief, plantedMessage, plantedOutcome, plantedNews, plantedAnswer, plantedStands, "Task parser"})
 }
 
 // ownCard calls the card tool of the one server the MCP config at path names, as

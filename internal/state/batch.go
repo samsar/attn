@@ -60,9 +60,16 @@ type batch struct {
 	// lines the chief has for you, to store as they are now.
 	wakes    []store.Wake
 	prompted *store.DeskPrompt
+	// reviewed is when the chief went through what you typed in all your sessions,
+	// or was told to, where it did now.
+	reviewed *time.Time
 	messages []store.TaskMessage
 	unsent   map[string]string
 	says     []store.ChiefSay
+	// notes are the lessons you kept, for the chief's memory, and instructions the
+	// versions of its instructions, in order.
+	notes        []store.NewNote
+	instructions []store.InstructionsVersion
 	// respond, when set, builds the response stored with the idempotency key,
 	// once the events have their seqs; request is filled in with it.
 	respond func(b *batch) ([]byte, error)
@@ -104,7 +111,8 @@ func (b *batch) empty() bool {
 		len(b.ended) == 0 && len(b.convs) == 0 && len(b.merges) == 0 && len(b.ops) == 0 && len(b.hosted) == 0 &&
 		len(b.args) == 0 && len(b.samples) == 0 && len(b.hostLogs) == 0 && len(b.forget) == 0 &&
 		len(b.desks) == 0 && len(b.proposals) == 0 && len(b.taskRequests) == 0 && len(b.tasks) == 0 && len(b.wakes) == 0 &&
-		len(b.messages) == 0 && len(b.unsent) == 0 && b.prompted == nil && len(b.says) == 0 && b.request == nil
+		len(b.messages) == 0 && len(b.unsent) == 0 && b.prompted == nil && b.reviewed == nil && len(b.says) == 0 &&
+		len(b.notes) == 0 && len(b.instructions) == 0 && b.request == nil
 }
 
 // save writes rec, except its card.
@@ -198,6 +206,16 @@ func (b *batch) write(tx store.Tx) error {
 	}
 	for _, l := range b.hostLogs {
 		if err := tx.PutHostLog(l); err != nil {
+			return err
+		}
+	}
+	for _, n := range b.notes {
+		if err := tx.PutNote(n); err != nil {
+			return err
+		}
+	}
+	for _, v := range b.instructions {
+		if err := tx.PutInstructions(v); err != nil {
 			return err
 		}
 	}

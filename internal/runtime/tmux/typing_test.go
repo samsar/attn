@@ -150,6 +150,37 @@ func TestNotedKeysArrive(t *testing.T) {
 	}
 }
 
+// Keys that arrive together, as over a slow ssh, are keys and no paste: ctrl+\
+// leaves the agent, which gets those before it alone, and they are noted as typed.
+func TestKeysThatArriveTogether(t *testing.T) {
+	s, b := server(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "r-0000000000ba"
+	dir := t.TempDir()
+	if _, err := s.Create(t.Context(), Spec{ID: id, Dir: dir, Argv: []string{self}, Env: agentEnv(), Typing: true}); err != nil {
+		t.Fatal(err)
+	}
+	readReport(t, dir)
+	tm := shown(t, s, id)
+	tm.send(t, "\rhello\x1c")
+	if err := tm.exited(t); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the keys to reach the agent", func() bool { return inputOf(dir) != "" })
+	if got := inputOf(dir); got != "\rhello" {
+		t.Errorf("the agent got %q", got)
+	}
+	if !b.SaysPaste() {
+		return // an older tmux notes nothing
+	}
+	if err := s.AtRest(t.Context(), id, Rest{Prompted: time.Now().Add(time.Hour)}); !errors.Is(err, ErrTyped) {
+		t.Errorf("what came after the Enter: %v, want ErrTyped", err)
+	}
+}
+
 // What attn types at rest is one paste and Enter, in a terminal that shows it too;
 // until the agent took a prompt since, no more is typed.
 func TestSendAtRest(t *testing.T) {

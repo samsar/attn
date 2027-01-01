@@ -197,6 +197,8 @@ func (m Model) onDeskKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.askResume()
 	case keys.NewChief:
 		return m.askChief(true)
+	case keys.TakeBackInstructions:
+		return m, m.takeBackInstructions()
 	case keys.AnswerChief, keys.OpenTask, keys.Details, keys.AcceptProposal, keys.DeclineProposal:
 	default:
 		return m.onChiefSharedKey(name)
@@ -388,6 +390,9 @@ func (m Model) deskLines() deskLaid {
 	}
 	if lines := m.newDeskLines(text); len(lines) > 0 {
 		parts = append(parts, part{label: "new desk", color: m.pal.accent, lines: lines})
+	}
+	if lines := m.instructionsLines(text); len(lines) > 0 {
+		parts = append(parts, part{label: "works by", color: m.pal.waiting, lines: lines})
 	}
 	n := len(m.chief.Desks)
 	if n > 0 {

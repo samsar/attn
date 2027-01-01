@@ -88,7 +88,7 @@ func TestChief(t *testing.T) {
 	deskHome, config := h.Chief(), filepath.Join(h.ChiefConfig(), "claude")
 	recipe := []string{
 		"--restricted",
-		"--tools", "Read,Edit,Write,Glob,Grep,NotebookEdit,Skill,AskUserQuestion",
+		"--tools", "Read,Edit,Write,Glob,Grep,NotebookEdit,Skill,AskUserQuestion,WebSearch",
 		"--strict-mcp-config", "--mcp-config", filepath.Join(config, "mcp.json"),
 		"--settings", filepath.Join(config, "settings.json"),
 		"--system-prompt-file", filepath.Join(config, "system-prompt.md"),

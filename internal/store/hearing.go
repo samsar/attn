@@ -28,6 +28,7 @@ type Wake struct {
 // WakeNews is what a wake told of one task: Kind is what the task is kept as
 // told (Task's Told).
 type WakeNews struct {
+	// Task is "" where it told of none: of an answer, or of the week to go through.
 	Task string `json:"task"`
 	Kind string `json:"kind"`
 	// Say is the line of the chief's whose answer it told, 0 for none.
@@ -83,6 +84,9 @@ type Hearing interface {
 	WakeWith(ctx context.Context, text string) (Wake, error)
 	// DeskPrompt returns the last prompt the desk took; ErrNotFound for none.
 	DeskPrompt(ctx context.Context) (DeskPrompt, error)
+	// ReviewedAt returns when the chief last went through what you typed in all your
+	// sessions, or was told to; zero for never.
+	ReviewedAt(ctx context.Context) (time.Time, error)
 	// TaskMessages returns what the chief told task id's agent, the oldest
 	// first.
 	TaskMessages(ctx context.Context, id string) ([]TaskMessage, error)
@@ -96,6 +100,8 @@ type Hearing interface {
 	OpenSays(ctx context.Context) ([]ChiefSay, error)
 	// Say returns line id; ErrNotFound for none.
 	Say(ctx context.Context, id int64) (ChiefSay, error)
+	// SaysAnswered returns the lines about task that you answered, oldest first.
+	SaysAnswered(ctx context.Context, task string) ([]ChiefSay, error)
 	// LastSay returns the id of the newest line of all, 0 for none.
 	LastSay(ctx context.Context) (int64, error)
 	// SaysSince counts the lines said at or after since.
