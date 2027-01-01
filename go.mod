@@ -11,7 +11,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/clipperhouse/uax29/v2 v2.7.0
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/google/jsonschema-go v0.4.3
 	github.com/klauspost/compress v1.21.0
