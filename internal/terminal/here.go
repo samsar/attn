@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/samsar/attn/internal/executable"
 	"github.com/samsar/attn/internal/model"
@@ -27,6 +29,9 @@ type Tmux interface {
 	// detaching any other terminal showing run, with its status line as
 	// setting and view have it.
 	Move(ctx context.Context, v tmux.Viewer, run string, setting model.StatusLine, view model.View) error
+	// Title is what a run titles its terminal now, which the window showing
+	// it takes for its own.
+	Title(ctx context.Context, run string) (string, error)
 }
 
 // Here is the terminal the board runs in, which opens hosted agents: in a
@@ -36,7 +41,9 @@ type Tmux interface {
 // except the board's split, which the board zooms, and shows it in the
 // board's terminal if none does; o goes there too, split included, and
 // opens a tab if none does; b shows it in the board's single split in
-// place of the split's agent, detaching any tab showing it.
+// place of the split's agent, detaching any tab showing it. Where the app
+// can't split, the split is a window of its own (OpensWindows), the same
+// otherwise.
 // It is safe for concurrent use, since the board calls it from its
 // commands. The zero Here opens nothing.
 type Here struct {
@@ -99,10 +106,26 @@ const viewersTimeout = 2 * time.Second
 // word of where the agent is.
 const focusAhead = 500 * time.Millisecond
 
-// CanOpen reports whether attn opens tabs and splits in the board's terminal.
+// CanOpen reports whether attn opens tabs in the board's terminal.
 func (h *Here) CanOpen() bool {
 	_, ok := h.Open[h.Place.App]
 	return ok
+}
+
+// CanSplit reports whether attn opens agents and shells beside the board, in
+// splits or, where OpensWindows, in windows. It opens tabs too then.
+func (h *Here) CanSplit() bool {
+	_, ok := h.Open[h.Place.App].(Splitter)
+	return ok || h.OpensWindows()
+}
+
+// OpensWindows reports whether what opens beside the board is a window, since
+// its terminal can't be told to split.
+func (h *Here) OpensWindows() bool {
+	app := h.Open[h.Place.App]
+	_, splits := app.(Splitter)
+	_, ok := app.(WindowOpener)
+	return ok && !splits
 }
 
 // App is the terminal app the board runs in; "" when attn can't tell.
@@ -221,7 +244,7 @@ func (h *Here) GoTo(ctx context.Context, a model.Agent) error {
 // showing it. A tab its app wouldn't show (inFront) is
 // still kept.
 func (h *Here) OpenTab(ctx context.Context, id string) error {
-	ref, err := h.open(ctx, Command{Verb: Attach, ID: id}, Opener.OpenTab)
+	ref, err := h.openTab(ctx, Command{Verb: Attach, ID: id})
 	if ref.ID != "" && inFront(err) {
 		h.keepTab(id, ref)
 	}
@@ -264,11 +287,11 @@ func (h *Here) Split(ctx context.Context, a model.Agent, setting model.StatusLin
 	if err := hosted(a); err != nil {
 		return err
 	}
-	if a.Remote() && h.CanOpen() {
-		_, err := h.open(ctx, Command{Verb: Attach, ID: a.ID, Beside: h.Place.TTY}, Opener.Split)
+	if a.Remote() && h.CanSplit() {
+		_, err := h.splitBoard(ctx, Command{Verb: Attach, ID: a.ID, Beside: h.Place.TTY})
 		return err
 	}
-	if !h.CanOpen() || h.Tmux == nil {
+	if !h.CanSplit() || h.Tmux == nil {
 		return ErrCantOpen
 	}
 	split, ok, err := h.boardSplit(ctx)
@@ -297,7 +320,7 @@ func (h *Here) Split(ctx context.Context, a model.Agent, setting model.StatusLin
 // openSplit splits the board's own pane, running attn attach --beside the
 // board's terminal, and keeps the id Ghostty gives it.
 func (h *Here) openSplit(ctx context.Context, a model.Agent) error {
-	ref, err := h.open(ctx, Command{Verb: Attach, ID: a.ID, Beside: h.Place.TTY}, Opener.Split)
+	ref, err := h.splitBoard(ctx, Command{Verb: Attach, ID: a.ID, Beside: h.Place.TTY})
 	if err == nil && ref.ID != "" {
 		h.mu.Lock()
 		h.split = ref
@@ -355,13 +378,13 @@ func (h *Here) focusSplit(ctx context.Context, a model.Agent, split tmux.Viewer)
 // attn shell would only say so in a split held open for it. A shell's
 // split is never the board's split, which shows agents.
 func (h *Here) Shell(ctx context.Context, a model.Agent) error {
-	if !h.CanOpen() {
+	if !h.CanSplit() {
 		return ErrCantOpen
 	}
 	if err := h.folderThere(ctx, a.Cwd); err != nil {
 		return err
 	}
-	_, err := h.open(ctx, Command{Verb: Shell, ID: a.ID}, Opener.Split)
+	_, err := h.splitBoard(ctx, Command{Verb: Shell, ID: a.ID})
 	return err
 }
 
@@ -495,15 +518,42 @@ func (h *Here) appOf(v tmux.Viewer) (model.Terminal, bool) {
 	return place.App, ok
 }
 
-// focusOn focuses v, a terminal in app showing agent a's run: in iTerm2
-// and Rex by the id attn attach recorded and its tty; in Ghostty as
-// focusInGhostty finds it.
+// focusOn focuses v, a terminal in app showing agent a's run: by the id attn
+// attach recorded and its tty; in a Ghostty that isn't a TTYFinder (macOS's,
+// which before 1.4 tells no ttys) as focusInGhostty finds it.
 func (h *Here) focusOn(ctx context.Context, a model.Agent, app model.Terminal, v tmux.Viewer) error {
-	if app == model.TerminalGhostty {
+	ref := Ref{TTY: v.TTY, ID: v.ID}
+	switch _, byTTY := h.Focus[app].(TTYFinder); {
+	case byTTY:
+		ref.Title = h.titleOf(ctx, a) // its window's, among several (Windowed)
+	case app == model.TerminalGhostty:
 		return h.focusInGhostty(ctx, a, v)
 	}
-	_, err := h.Focus[app].Focus(ctx, Ref{TTY: v.TTY, ID: v.ID})
+	_, err := h.Focus[app].Focus(ctx, ref)
 	return err
+}
+
+// titleOf is the title a's window has, less its harness's mark, which changes
+// as it works: the one a's run gives its terminal, or, where attn's tmux
+// doesn't say, the one a's harness is known to give it.
+func (h *Here) titleOf(ctx context.Context, a model.Agent) string {
+	if h.Tmux != nil {
+		asked, cancel := context.WithTimeout(ctx, viewersTimeout)
+		defer cancel()
+		if title, err := h.Tmux.Title(asked, a.RunID); err == nil && unmarked(title) != "" {
+			return unmarked(title)
+		}
+	}
+	return refOf(a).Title
+}
+
+// unmarked is title without a first word that is only a mark, as "✳ Fix it".
+func unmarked(title string) string {
+	mark, rest, ok := strings.Cut(title, " ")
+	if ok && !strings.ContainsFunc(mark, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		return strings.TrimSpace(rest)
+	}
+	return title
 }
 
 // focusInGhostty focuses the Ghostty terminal that v, a client of agent
@@ -560,17 +610,32 @@ func (h *Here) focusBoardSplit(ctx context.Context, ghostty Terminal, said strin
 	return fmt.Errorf("the split beside the board isn't a terminal Ghostty has: %w", ErrNotFound)
 }
 
-// open runs cmd, with attn's path and home, in a tab or split of the
-// board's terminal, opened by how using the board's tty and pane, and
-// returns the Ref that finds it again.
-func (h *Here) open(ctx context.Context, cmd Command, how func(Opener, context.Context, Ref, Command) (Ref, error)) (Ref, error) {
+// openTab runs cmd, with attn's path and home, in a tab of the board's
+// terminal, and returns the Ref that finds it again.
+func (h *Here) openTab(ctx context.Context, cmd Command) (Ref, error) {
 	o, ok := h.Open[h.Place.App]
 	if !ok {
 		return Ref{}, ErrCantOpen
 	}
 	cmd.Attn, cmd.Home = h.Attn, h.Home
-	return how(o, ctx, Ref{TTY: h.Place.TTY, ID: h.Pane}, cmd)
+	return o.OpenTab(ctx, h.board(), cmd)
 }
+
+// splitBoard is openTab in a split beside the board's own pane, or in a window
+// where the app can't split.
+func (h *Here) splitBoard(ctx context.Context, cmd Command) (Ref, error) {
+	cmd.Attn, cmd.Home = h.Attn, h.Home
+	switch o := h.Open[h.Place.App].(type) {
+	case Splitter:
+		return o.Split(ctx, h.board(), cmd)
+	case WindowOpener:
+		return o.OpenWindow(ctx, h.board(), cmd)
+	}
+	return Ref{}, ErrCantOpen
+}
+
+// board is what finds the board's own terminal.
+func (h *Here) board() Ref { return Ref{TTY: h.Place.TTY, ID: h.Pane} }
 
 func (h *Here) keepTab(id string, ref Ref) {
 	const (

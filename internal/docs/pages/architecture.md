@@ -148,7 +148,7 @@ Fixtures recorded from real `claude agents --json` output, hook streams and tran
 
 - **Adopted agents.** Enter focuses the agent's own tab. The node places each run by its tty and the terminal app in its process ancestry (`internal/terminal/locate`). The hooks report the tab's id where the app gives one (iTerm2's session, Rex's pane), and the driver finds the tab by that id first, or else searches every tab in one request.
 - **Hosted agents.** Enter hands the board's own terminal to `attn attach --board <id>`, and `ctrl+\` brings the board back as it was. A hosted agent is open in one place at most. `b` shows it in a split beside the board, and `o` in a tab.
-- **iTerm2** and **Ghostty** are driven through `osascript`, with a timeout, a process-group kill and the values passed as `argv`. Ghostty finds a terminal by its tty where the build exposes it, else by folder and title. **Rex** is driven through its own CLI (`rex`), with no AppleScript.
+- **iTerm2** and **Ghostty** are driven through `osascript`, with a timeout, a process-group kill and the values passed as `argv`. Ghostty finds a terminal by its tty where the build exposes it, else by folder and title. On Linux, attn runs `ghostty +new-tab` and `+new-window`, switches tabs over the session bus, and on Hyprland brings the window forward with `hyprctl` (`internal/desktop`). **Rex** is driven through its own CLI (`rex`), with no AppleScript.
 - Every Enter is bounded to 5 s. A failure becomes a toast saying where the agent is and, for a hosted one, the `attn attach` command that opens it by hand.
 
 ## The chief of staff
@@ -263,7 +263,7 @@ internal/store                   the records the state keeps and the interface i
 internal/store/sqlite            the store on SQLite: migrations, backups, pruning, the stats copy
 internal/store/sqlite/sqlitetest test support: a throwaway, migrated attn.db
 internal/terminal                the terminal drivers' contract, tabs and splits that run attn, the board's handover to an agent or your editor
-internal/terminal/ghostty        the Ghostty driver, through AppleScript
+internal/terminal/ghostty        the Ghostty driver, through AppleScript, or on Linux its command and the session bus
 internal/terminal/iterm2         the iTerm2 driver, through AppleScript
 internal/terminal/kitty          the kitty driver, through kitten @
 internal/terminal/locate         where a process runs: its tty, and the terminal app above it

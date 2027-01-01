@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/samsar/attn/internal/client"
+	"github.com/samsar/attn/internal/desktop"
 	"github.com/samsar/attn/internal/model"
 	"github.com/samsar/attn/internal/terminal"
 	"github.com/samsar/attn/internal/terminal/ghostty"
@@ -131,7 +133,7 @@ func putTerminalBack(out io.Writer, final tea.Model) error {
 }
 
 // driver is a terminal app attn drives: it focuses agents' tabs there, and
-// opens tabs and splits.
+// opens tabs, and splits where it is a terminal.Splitter.
 type driver interface {
 	terminal.Terminal
 	terminal.Opener
@@ -139,7 +141,8 @@ type driver interface {
 
 // drivers are the terminal apps attn drives from a board at place, Rex through
 // r, and the board's own window or pane of kitty's or WezTerm's, "" elsewhere.
-// iTerm2 and Ghostty are scripted, which only macOS does.
+// iTerm2 and Ghostty are scripted on macOS; Ghostty on Linux is asked over the
+// session bus.
 func drivers(r rex.Terminal, place locate.Place, getenv func(string) string) (map[model.Terminal]driver, string) {
 	var pane string
 	if place.App == model.TerminalKitty || place.App == model.TerminalWezTerm {
@@ -167,8 +170,53 @@ func drivers(r rex.Terminal, place locate.Place, getenv func(string) string) (ma
 	if terminal.Scriptable {
 		all[model.TerminalITerm2] = iterm2.New(terminal.Osascript)
 		all[model.TerminalGhostty] = ghostty.New(terminal.Osascript)
+	} else {
+		all[model.TerminalGhostty] = linuxGhostty(getenv)
 	}
 	return all, pane
+}
+
+// linuxGhostty is the adapter for Ghostty on Linux. Its command is the one
+// beside the Ghostty the board runs in, where that says so, else on PATH.
+func linuxGhostty(getenv func(string) string) ghostty.Linux {
+	cli := terminal.FindCLI("ghostty", exec.LookPath, filepath.Join(getenv("GHOSTTY_BIN_DIR"), "ghostty"))
+	const bus = "DBUS_SESSION_BUS_ADDRESS"
+	var env []string
+	if address := getenv(bus); address != "" {
+		env = append(env, bus+"="+address)
+	}
+	return ghostty.NewLinux(ghostty.LinuxConfig{
+		Bus: ghostty.SessionBus{}, Run: terminal.RunCLI(cli), Env: env,
+		Surface: func(pid int, tty string) (string, error) { return locate.ChildVar(pid, tty, ghostty.SurfaceVar) },
+	})
+}
+
+// windowed is app as the board focuses agents in it: Ghostty on Linux with its
+// windows brought forward too, where the desktop is one attn knows, Hyprland,
+// and app itself elsewhere.
+func windowed(app driver, getenv func(string) string) terminal.Terminal {
+	l, ok := app.(ghostty.Linux)
+	instance := getenv(desktop.HyprlandVar)
+	if !ok || instance == "" {
+		return app
+	}
+	return terminal.Windowed{
+		Terminal: l,
+		Desktop: desktop.Hyprland{
+			Run: terminal.RunCLI(terminal.FindCLI("hyprctl", exec.LookPath)),
+			Env: []string{desktop.HyprlandVar + "=" + instance},
+		},
+		ProcessOn: func(tty string) (int, error) { return locate.ProcessOn(model.TerminalGhostty, tty) },
+	}
+}
+
+// opensNothing reports whether app can't open tabs for a board at place, though
+// it focuses them: Ghostty on Linux, where the board's isn't the one that
+// answers on the session bus. Asked once, as the board starts, since that
+// doesn't change while the board's Ghostty runs.
+func opensNothing(app driver, place locate.Place) bool {
+	l, ok := app.(ghostty.Linux)
+	return ok && (place.App != model.TerminalGhostty || !l.Drives(context.Background(), place.TTY))
 }
 
 // rexAt is the Rex adapter for a board at place, and the board's own Rex
@@ -202,8 +250,11 @@ func RexWindow(ctx context.Context, pane string) (string, error) {
 // GhosttyTab is Ghostty's id for the terminal you are typing in (the focused
 // one in its front window), which attn attach records so the board can find
 // it: Ghostty puts no id in a terminal's environment. Only this package
-// scripts terminal apps.
+// scripts terminal apps. It is "" on Linux, where a terminal is found by its tty.
 func GhosttyTab(ctx context.Context) (string, error) {
+	if !terminal.Scriptable {
+		return "", nil
+	}
 	return ghostty.New(terminal.Osascript).Current(ctx)
 }
 
@@ -227,7 +278,10 @@ func Here(attn, home string, tm terminal.Tmux, where func(pid int) (locate.Place
 	}
 	focus, open := terminal.Apps{}, terminal.Openers{}
 	for name, app := range apps {
-		focus[name], open[name] = app, app
+		focus[name] = windowed(app, getenv)
+		if !opensNothing(app, place) {
+			open[name] = app
+		}
 	}
 	h := &terminal.Here{Focus: focus, Tmux: tm, Locate: where, Shells: shells}
 	if attn == "" {

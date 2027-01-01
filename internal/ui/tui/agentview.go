@@ -164,7 +164,7 @@ func (m Model) needsYou(a model.Agent) (label, what, where string) {
 	case m.showsHere(a) && m.offered(a):
 		where = cmp.Or(m.keys.says(keys.GoToTab, "bring it here"), "it's open in a terminal")
 	case m.zooms(a):
-		where = cmp.Or(m.keys.says(keys.GoToTab, "zooms it"), "it's open in the split beside the board")
+		where = cmp.Or(m.keys.says(keys.GoToTab, "zooms it"), "it's open in the "+m.besideIs()+" beside the board")
 	case openElsewhere(a):
 		where = cmp.Or(m.keys.says(goes, "goes to it ↗"), "it's open in a terminal")
 	case m.splits(a):

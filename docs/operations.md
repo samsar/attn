@@ -392,10 +392,12 @@ Enter on a card brings the agent's tab to the front and marks it read. For agent
 | Terminal | How attn finds a session's tab | What to know |
 |---|---|---|
 | iTerm2 | The `ITERM_SESSION_ID` its hooks report, else its tty | macOS asks once whether attn may control it |
-| Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. On Linux Ghostty takes no such commands, so attn can't reach its tabs there |
+| Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. For Linux, see below |
 | Rex | `REX_SESSION`/`REX_BLOCK` from its hooks, else its tty | Switching to another tab or session needs Rex's Remote Control (Settings › Rex Server) |
 | kitty | `KITTY_PID` and `KITTY_WINDOW_ID` from its hooks, else its tty, in every kitty running | For a board in kitty, and only once `kitty.conf` has the two lines below |
 | WezTerm | `WEZTERM_PANE` from its hooks, else its tty | It brings a tab forward in its own window only: where that isn't the board's, the toast says to switch to it |
+
+**Ghostty on Linux** needs Ghostty 1.4 or later. `b` and `s` open a window there, since Ghostty can't be told what to run in a split; your desktop places it, so a tiling one puts it beside the board. attn opens tabs and windows only in the Ghostty that answers on your session bus: from one started as `ghostty -e …`, or with a `class` of its own, a toast gives the command. On Hyprland, attn also brings an agent's window forward, on any workspace. On other desktops, that window may stay behind.
 
 kitty takes no commands until you say so. Add these to `kitty.conf` and restart kitty; attn then has the socket of each kitty from the board's own:
 

@@ -116,9 +116,12 @@ type Focuser interface {
 // internal/terminal's Here, or a test fake. Its errors are all
 // internal/terminal's, for the board's fallbacks.
 type Opener interface {
-	// CanOpen reports whether the board's terminal opens tabs and splits;
-	// App names that terminal.
+	// CanOpen reports whether the board's terminal opens tabs, and CanSplit
+	// agents and shells beside the board too, in splits, or in windows where
+	// OpensWindows; App names that terminal.
 	CanOpen() bool
+	CanSplit() bool
+	OpensWindows() bool
 	App() model.Terminal
 	// InPlace reports whether the board shows a hosted agent in its own
 	// terminal, in place of itself. Handover is attn attach on an agent or run
@@ -328,6 +331,8 @@ func notGoneTo(said string, err error) (toastKind, string) {
 		return toastErr, said + ". Rex isn't open"
 	case errors.Is(err, terminal.ErrNotRaised):
 		return toastInfo, said + ". " + notRaised
+	case errors.Is(err, terminal.ErrWindowBehind):
+		return toastInfo, said + ". " + windowBehind
 	case errors.Is(err, terminal.ErrNotListening):
 		return toastInfo, said + ". " + notListening
 	case errors.Is(err, context.DeadlineExceeded):
@@ -343,7 +348,7 @@ func notGoneTo(said string, err error) (toastKind, string) {
 // agent that's its tab (for a background session, the tab of the session
 // that handed it over); for an attn-hosted one, or one an attn tmux run
 // shows (asOpened), the terminal showing it or a new tab in the board's
-// terminal, which only iTerm2 and Ghostty open; elsewhere it says how to
+// terminal, where attn opens tabs (CanOpen); elsewhere it says how to
 // open it. One at a time. It withdraws any toast offering to bring the agent
 // here (withdraw), so the tab it opens once the other terminal lets go is
 // one Enter goes to, never one it closes. An agent on another host has no
@@ -500,6 +505,8 @@ func fallback(a model.Agent, err error) (toastKind, string) {
 		return toastErr, "Rex isn't open: " + title + " is in front in its Rex session, " + where
 	case errors.Is(err, terminal.ErrNotRaised):
 		return toastInfo, title + "'s tab is in front in another window, " + where + ". " + notRaised
+	case errors.Is(err, terminal.ErrWindowBehind):
+		return toastInfo, title + "'s tab is in front in another window, " + where + ". " + windowBehind
 	case errors.Is(err, terminal.ErrNotListening):
 		return toastInfo, title + " is " + where + ". " + notListening
 	case errors.Is(err, context.DeadlineExceeded): // openBudget, or a call within it, ran out
@@ -605,8 +612,17 @@ func (m Model) tabPair(a model.Agent) []string {
 
 // splits reports whether the split key opens a beside the board: an
 // attn-hosted agent, or one an attn tmux run shows (asOpened), in a
-// terminal that splits.
-func (m Model) splits(a model.Agent) bool { return asOpened(a).Hosted() && m.here.CanOpen() }
+// terminal that splits, or opens windows for it.
+func (m Model) splits(a model.Agent) bool { return asOpened(a).Hosted() && m.here.CanSplit() }
+
+// besideIs is the word for what opens beside the board: a split, or a window
+// where its terminal can't split.
+func (m Model) besideIs() string {
+	if m.here.OpensWindows() {
+		return "window"
+	}
+	return "split"
+}
 
 // besideMsg is the result of opening a split beside the board: the agent
 // in attn attach, or a shell in its folder in attn shell; unzoom means the
@@ -647,7 +663,7 @@ func (m Model) onBeside(verb terminal.Verb) (tea.Model, tea.Cmd) {
 	case verb == terminal.Attach && !asOpened(a).Hosted():
 		m.addToast(toastInfo, "Only the agents attn started open beside the board: "+quote(clean.Title)+" is "+where(clean))
 		return m, nil
-	case !m.here.CanOpen():
+	case !m.here.CanSplit():
 		m.addToast(m.openFallback(cleanAgent(target(a, verb)), verb, true, terminal.ErrCantOpen))
 		return m, nil
 	}
@@ -716,13 +732,13 @@ func (m Model) openFallback(a model.Agent, verb terminal.Verb, beside bool, err 
 	}
 	what := "a tab"
 	if beside {
-		what = "a split"
+		what = "a " + m.besideIs()
 	}
 	switch {
 	case errors.Is(err, terminal.ErrRunEnded):
 		return toastInfo, title + " has ended: attn's tmux no longer runs it"
 	case errors.Is(err, terminal.ErrShownNotFocused):
-		return notFocused(title, app, err)
+		return notFocused(title, app, m.besideIs(), err)
 	case errors.Is(err, terminal.ErrShownElsewhere):
 		return toastInfo, m.elsewhere(title, false)
 	case errors.Is(err, terminal.ErrNoFolder) && a.Cwd == "":
@@ -757,12 +773,14 @@ func (m Model) openFallback(a model.Agent, verb terminal.Verb, beside bool, err 
 	return toastErr, "Couldn't open " + what + " in " + app + ": " + command
 }
 
-// notFocused says that title is in the split beside the board, which attn
-// couldn't bring forward in app, and why, in the board's own words. It never
-// gives the opening command, which would pull it out of the split.
-func notFocused(title, app string, err error) (toastKind, string) {
-	shown := title + " is in the split beside the board, but attn couldn't bring it to the front: "
+// notFocused says that title is in the split (or window: beside) beside the
+// board, which attn couldn't bring forward in app, and why, in the board's own
+// words. It never gives the opening command, which would pull it out of there.
+func notFocused(title, app, beside string, err error) (toastKind, string) {
+	shown := title + " is in the " + beside + " beside the board, but attn couldn't bring it to the front: "
 	switch {
+	case errors.Is(err, terminal.ErrWindowBehind):
+		return toastInfo, shown + "switch to it yourself"
 	case errors.Is(err, terminal.ErrNotPermitted):
 		return toastErr, shown + "macOS doesn't let attn control " + app +
 			": allow it in System Settings › Privacy & Security › Automation, under the terminal attn runs in"
@@ -853,8 +871,11 @@ func asked(app string) string {
 }
 
 // scripted reports whether attn drives app by AppleScript, rather than by the
-// app's own command.
+// app's own command or, for Ghostty on Linux, the session bus.
 func scripted(app string) bool {
+	if app == model.TerminalGhostty.Name() {
+		return terminal.Scriptable
+	}
 	return app != model.TerminalRex.Name() && app != model.TerminalKitty.Name() && app != model.TerminalWezTerm.Name()
 }
 
@@ -864,10 +885,11 @@ func scripted(app string) bool {
 // and a board outside Rex can't tell.
 const remoteControlOff = "If Rex shows another tab, turn on Remote Control in Rex's Settings, under Rex Server: Rex switches tabs for attn only with it on"
 
-// notRaised and notListening are the toasts' words where WezTerm won't raise a
-// window, and where kitty takes no commands yet.
+// notRaised, windowBehind and notListening are the toasts' words where WezTerm
+// won't raise a window, where the desktop didn't, and where kitty takes no commands yet.
 const (
 	notRaised    = "WezTerm brings a tab forward in its own window only: switch to that window yourself"
+	windowBehind = "attn couldn't bring that window forward: switch to it yourself"
 	notListening = "To let attn switch and open kitty tabs, add allow_remote_control socket-only and listen_on unix:/tmp/kitty to kitty.conf, and restart kitty"
 )
 

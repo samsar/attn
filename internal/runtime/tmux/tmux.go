@@ -649,6 +649,28 @@ func (s *Server) Clients(ctx context.Context) ([]Viewer, error) {
 	return s.clients(ctx, c.Path)
 }
 
+// Title is the title run id gives its terminal, which every terminal showing
+// it takes (config's set-titles-string), "" for a run it doesn't host. It
+// returns ErrNoServer when no server runs.
+func (s *Server) Title(ctx context.Context, id string) (string, error) {
+	if !s.alive(ctx) {
+		return "", noServer(ctx)
+	}
+	c, err := s.client(ctx)
+	if err != nil {
+		return "", err
+	}
+	// -u, or tmux prints what isn't ASCII as _.
+	out, err := s.opts.Run(ctx, procutil.Cmd{
+		Path: c.Path, Args: append([]string{"-u"}, s.args("display-message", "-p", "-t", paneTarget(id), "#{pane_title}")...),
+		Env: s.env, Dir: s.dir, Timeout: commandTimeout, MaxStdout: maxStdout, MaxStderr: maxStderr,
+	})
+	if err != nil {
+		return "", fmt.Errorf("read the title of run %s: %w", id, err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
 func (s *Server) clients(ctx context.Context, bin string) ([]Viewer, error) {
 	out, err := s.tmux(ctx, bin, "list-clients", "-F", viewerFormat)
 	if err != nil {

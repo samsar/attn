@@ -11,7 +11,7 @@ operations#opencode (Operations › OpenCode), without vulnerability
 
 operations#terminals (Operations › Terminals), without vulnerability
   | iTerm2 | The `ITERM_SESSION_ID` its hooks report, else its tty | macOS asks once whether attn may control it |
-  | Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. On Linux Ghostty takes no such commands, so attn can't reach its tabs there |
+  | Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. For Linux, see below |
   …u (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501).
 
 operations#hooks (Operations › Hooks), without vulnerability
@@ -66,7 +66,7 @@ attn's own docs, of this build (attn v0.4.0-test): a command they name is the pe
         "id": "operations#terminals",
         "lines": [
           "| iTerm2 | The `ITERM_SESSION_ID` its hooks report, else its tty | macOS asks once whether attn may control it |",
-          "| Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. On Linux Ghostty takes no such commands, so attn can't reach its tabs there |",
+          "| Ghostty | Its tty. Ghostty 1.3.x, which reports no tty, matches folder and Claude's title | The same. For Linux, see below |",
           "…u (`attn · 3 need you`), then the agents attn can't tell of (`attn · 3 need you · 1 unknown`): most count once their card has said `unknown` for 40 s. In iTerm2 3.7.5 or later it also reports what needs you as the tab's status (OSC 7501)."
         ],
         "missing": [

@@ -198,7 +198,7 @@ func (m Model) folderLineWith(a model.Agent, w int, manyH bool) string {
 	folder, place := folderOf(a, room, manyH), ""
 	// A host's name makes its cards' places wider than any form's widest,
 	// so each is checked against its own folder too.
-	for _, form := range []placeForm{placeFormAt(room - minFolder - len(placeGap)), shortPlace} {
+	for _, form := range []placeForm{m.placeFormAt(room - minFolder - len(placeGap)), shortPlace} {
 		p := m.place(a, form)
 		if p != "" && room-len(placeGap)-lipgloss.Width(p) >= min(placeFolder, lipgloss.Width(folder)) {
 			place = p
@@ -275,7 +275,7 @@ func (m Model) lineBody(a model.Agent, glyph string, title lipgloss.Style, since
 	if len(forms) > 0 {
 		room -= 1 + forms[len(forms)-1].slot()
 	}
-	place := m.place(a, placeFormAt(room-minTitle))
+	place := m.place(a, m.placeFormAt(room-minTitle))
 	if place != "" {
 		room -= lipgloss.Width(place)
 		a.Title = cut(a.Title, room)
@@ -349,25 +349,21 @@ type placeForm int
 
 const (
 	noPlace placeForm = iota
-	// shortPlace: "in a tab", "in a split", "detached".
+	// shortPlace: "in a tab", "in a split" (or "in a window", as besideIs
+	// has it), "detached".
 	shortPlace
 	// longPlace: "attached in a tab", "attached in a split", "detached".
 	longPlace
 )
 
-// The widest each place form gets: the split wording.
-var (
-	shortPlaceWidth = lipgloss.Width("in a split")
-	longPlaceWidth  = lipgloss.Width("attached in a split")
-)
-
 // placeFormAt is the widest place form that fits room cells for any place,
-// so a column's cards match.
-func placeFormAt(room int) placeForm {
+// so a column's cards match. The widest place is what opens beside the board.
+func (m Model) placeFormAt(room int) placeForm {
+	widest := model.Agent{Attached: true, AttachedIn: model.PlaceSplit}
 	switch {
-	case room >= longPlaceWidth:
+	case room >= lipgloss.Width(placeWords(widest, longPlace, m.besideIs())):
 		return longPlace
-	case room >= shortPlaceWidth:
+	case room >= lipgloss.Width(placeWords(widest, shortPlace, m.besideIs())):
 		return shortPlace
 	}
 	return noPlace
@@ -408,7 +404,7 @@ func (m Model) place(a model.Agent, form placeForm) string {
 		if a.Attached {
 			c = m.pal.cyan
 		}
-		words = append(words, lipgloss.NewStyle().Foreground(c).Render(placeWords(a, form)))
+		words = append(words, lipgloss.NewStyle().Foreground(c).Render(placeWords(a, form, m.besideIs())))
 	}
 	return strings.Join(words, faint.Render(folderSep))
 }
@@ -455,12 +451,13 @@ func (m Model) machineColor(a model.Agent) color.Color {
 	return m.pal.faint
 }
 
-// placeWords is where attn-hosted a is shown, in form: the tab, split or
+// placeWords is where attn-hosted a is shown, in form: the tab, split (called
+// beside, besideIs's word) or
 // board tab a terminal shows it in, or detached; plain "attached" when the
 // daemon doesn't say which. A board that shows an agent in its own place is
 // out of sight, so "in a board" is another board's card, or this one's for
 // the poll after it returns.
-func placeWords(a model.Agent, form placeForm) string {
+func placeWords(a model.Agent, form placeForm, beside string) string {
 	if !a.Attached {
 		return "detached"
 	}
@@ -469,7 +466,7 @@ func placeWords(a model.Agent, form placeForm) string {
 	case model.PlaceTab:
 		where = "in a tab"
 	case model.PlaceSplit:
-		where = "in a split"
+		where = "in a " + beside
 	case model.PlaceBoard:
 		where = "in a board"
 	default:

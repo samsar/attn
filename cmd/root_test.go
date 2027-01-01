@@ -281,6 +281,8 @@ func (f *fakeTmux) Viewers(context.Context, string) ([]tmux.Viewer, error) {
 
 func (f *fakeTmux) Clients(context.Context) ([]tmux.Viewer, error) { return f.viewers, f.listErr }
 
+func (*fakeTmux) Title(context.Context, string) (string, error) { return "", nil }
+
 func (*fakeTmux) Move(context.Context, tmux.Viewer, string, model.StatusLine, model.View) error {
 	return nil
 }

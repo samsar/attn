@@ -126,6 +126,8 @@ type fakeTmux struct {
 	moves   []moved
 	lines   []model.StatusLine
 	views   []model.View
+	// titles are what runs title their terminals; Title fails for any other.
+	titles map[string]string
 }
 
 // moved records a Move request: v, to run.
@@ -158,6 +160,13 @@ func (f *fakeTmux) Clients(ctx context.Context) ([]tmux.Viewer, error) {
 		}
 	}
 	return all, nil
+}
+
+func (f *fakeTmux) Title(_ context.Context, run string) (string, error) {
+	if title, ok := f.titles[run]; ok {
+		return title, nil
+	}
+	return "", tmux.ErrNoSession
 }
 
 func (f *fakeTmux) Move(_ context.Context, v tmux.Viewer, run string, setting model.StatusLine, view model.View) error {
@@ -1160,5 +1169,126 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("waited 10s for %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// tabsByTTY is a terminal app that opens tabs but no splits, and finds its
+// terminals by tty, as Ghostty on Linux.
+type tabsByTTY struct{ app *fakeApp }
+
+func (f tabsByTTY) CanFocus(ref Ref) bool                              { return f.app.CanFocus(ref) }
+func (f tabsByTTY) Focus(ctx context.Context, ref Ref) (string, error) { return f.app.Focus(ctx, ref) }
+func (tabsByTTY) FindsByTTY()                                          {}
+func (f tabsByTTY) OpenTab(ctx context.Context, board Ref, cmd Command) (Ref, error) {
+	return f.app.OpenTab(ctx, board, cmd)
+}
+
+// In a terminal that opens tabs alone, o opens one, and goes to the terminal
+// showing the agent by its tty, whoever opened it; b and s open nothing.
+func TestTabsWithoutSplits(t *testing.T) {
+	a := hostedAgent()
+	a.Cwd = t.TempDir()
+	tm := &fakeTmux{}
+	h, _, app := here(model.TerminalGhostty, tm)
+	app.id = ""
+	h.Focus[model.TerminalGhostty], h.Open[model.TerminalGhostty] = tabsByTTY{app}, tabsByTTY{app}
+	if !h.CanOpen() || h.CanSplit() {
+		t.Fatalf("CanOpen %v, CanSplit %v", h.CanOpen(), h.CanSplit())
+	}
+	if err := h.Enter(t.Context(), a); err != nil || len(app.opened) != 1 || app.opened[0].split {
+		t.Fatalf("Enter: %v, opened %+v", err, app.opened)
+	}
+	if err := h.Split(t.Context(), a, model.StatusLineOn, model.ViewZen); !errors.Is(err, ErrCantOpen) {
+		t.Errorf("Split: %v", err)
+	}
+	remote := a
+	remote.Host = "box"
+	if err := h.Split(t.Context(), remote, model.StatusLineOn, model.ViewZen); !errors.Is(err, ErrCantOpen) {
+		t.Errorf("Split, on another host: %v", err)
+	}
+	if err := h.Shell(t.Context(), a); !errors.Is(err, ErrCantOpen) {
+		t.Errorf("Shell: %v", err)
+	}
+
+	h.Locate = func(int) (locate.Place, error) { return locate.Place{App: model.TerminalGhostty}, nil }
+	tm.viewers[a.RunID] = []tmux.Viewer{{TTY: "/dev/pts/7", PID: 700}}
+	for name, do := range map[string]func(*Here, context.Context, model.Agent) error{"Enter": (*Here).GoTo, "o": (*Here).Enter} {
+		app.focused = nil
+		if err := do(h, t.Context(), a); err != nil || !slices.Equal(app.focused, []Ref{{TTY: "/dev/pts/7", Title: a.Title}}) {
+			t.Errorf("%s on one a terminal shows: %v, focused %+v", name, err, app.focused)
+		}
+	}
+	if len(app.opened) != 1 {
+		t.Errorf("opened %+v", app.opened)
+	}
+}
+
+// windowApp is a terminal app that opens tabs and windows but no splits, as
+// Ghostty on Linux.
+type windowApp struct{ tabsByTTY }
+
+func (f windowApp) OpenWindow(_ context.Context, board Ref, cmd Command) (Ref, error) {
+	return f.app.open(true, board, cmd)
+}
+
+// Where the app can't split, b and s open a window, running what a split would:
+// the one window is switched to the next agent in place, then brought forward by
+// the title that agent's run gives it, less its harness's mark.
+func TestWindowsBesideTheBoard(t *testing.T) {
+	a, other := hostedAgent(), otherAgent()
+	a.Cwd = t.TempDir()
+	tm := &fakeTmux{titles: map[string]string{other.RunID: "◐ Fix the build"}}
+	h, _, app := here(model.TerminalGhostty, tm)
+	app.id = ""
+	h.Focus[model.TerminalGhostty], h.Open[model.TerminalGhostty] = windowApp{tabsByTTY{app}}, windowApp{tabsByTTY{app}}
+	h.Locate = func(int) (locate.Place, error) { return locate.Place{App: model.TerminalGhostty}, nil }
+	if !h.CanSplit() || !h.OpensWindows() {
+		t.Fatalf("CanSplit %v, OpensWindows %v", h.CanSplit(), h.OpensWindows())
+	}
+	tm.viewers[a.RunID] = nil
+	if err := h.Split(t.Context(), a, model.StatusLineOn, model.ViewZen); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Shell(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	board := Ref{TTY: boardTTY}
+	want := []opening{
+		{split: true, board: board, cmd: Command{Attn: attnPath, Verb: Attach, ID: a.ID, Beside: boardTTY}},
+		{split: true, board: board, cmd: Command{Attn: attnPath, Verb: Shell, ID: a.ID}},
+	}
+	for i := range app.opened {
+		app.opened[i].cmd.Home = ""
+	}
+	if !slices.Equal(app.opened, want) {
+		t.Fatalf("opened %+v, want %+v", app.opened, want)
+	}
+
+	window := tmux.Viewer{TTY: "/dev/pts/7", PID: 700, Beside: boardTTY}
+	tm.viewers[a.RunID] = []tmux.Viewer{window}
+	if err := h.Split(t.Context(), other, model.StatusLineOn, model.ViewZen); err != nil {
+		t.Fatal(err)
+	}
+	if len(tm.moves) != 1 || tm.moves[0].run != other.RunID || len(app.opened) != 2 || !slices.Equal(app.focused, []Ref{{TTY: window.TTY, Title: "Fix the build"}}) {
+		t.Errorf("another agent: moves %+v, opened %d, focused %+v", tm.moves, len(app.opened), app.focused)
+	}
+
+	app.focusErr = ErrWindowBehind
+	if err := h.Split(t.Context(), other, model.StatusLineOn, model.ViewZen); !errors.Is(err, ErrShownNotFocused) || !errors.Is(err, ErrWindowBehind) {
+		t.Errorf("the window stays behind: %v", err)
+	}
+	if splits, _, _ := here(model.TerminalITerm2, tm); splits.OpensWindows() || !splits.CanSplit() {
+		t.Error("an app that splits opens windows")
+	}
+}
+
+func TestUnmarked(t *testing.T) {
+	for title, want := range map[string]string{
+		"✳ Fix it": "Fix it", "⠂ Fix it": "Fix it", "Fix it": "Fix it", "OC | Fix it": "OC | Fix it",
+		"2 things": "2 things", "✳": "✳", "✳ ": "", "": "",
+	} {
+		if got := unmarked(title); got != want {
+			t.Errorf("%q: %q, want %q", title, got, want)
+		}
 	}
 }

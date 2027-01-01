@@ -244,6 +244,7 @@ func TestLinuxTerminalToasts(t *testing.T) {
 		want string
 	}{
 		{model.TerminalWezTerm, terminal.ErrNotRaised, "“M5 weekly digest”'s tab is in front in another window, on ttys001, in curio. " + notRaised},
+		{model.TerminalGhostty, terminal.ErrWindowBehind, "“M5 weekly digest”'s tab is in front in another window, on ttys001, in curio. " + windowBehind},
 		{model.TerminalKitty, terminal.ErrNotListening, "“M5 weekly digest” is on ttys001, in curio. " + notListening},
 		{model.TerminalKitty, terminal.CLIFailed("kitty", "kitten", &procutil.ExitError{Code: 1, Stderr: "Error: boom"}), "Couldn't switch to kitty (kitten exited 1): “M5 weekly digest” is on ttys001, in curio"},
 		{model.TerminalKitty, context.DeadlineExceeded, "kitty didn't answer in time: “M5 weekly digest” is on ttys001, in curio"},

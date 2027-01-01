@@ -966,6 +966,7 @@ type noViewers struct{}
 
 func (noViewers) Viewers(context.Context, string) ([]tmux.Viewer, error) { return nil, nil }
 func (noViewers) Clients(context.Context) ([]tmux.Viewer, error)         { return nil, nil }
+func (noViewers) Title(context.Context, string) (string, error)          { return "", nil }
 func (noViewers) Move(context.Context, tmux.Viewer, string, model.StatusLine, model.View) error {
 	return nil
 }
@@ -1166,5 +1167,78 @@ func TestHostedOpenGolden(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {120, 32}, {160, 40}, {200, 50}} {
 		m, _, _ := openElsewhereModel(t, size[0], size[1], nil)
 		golden(t, fmt.Sprintf("hosted_open_%dx%d", size[0], size[1]), m)
+	}
+}
+
+// In a terminal that opens windows in place of splits (Ghostty on Linux), b, s
+// and u work and are hinted as where it splits, and what is said of one calls it
+// a window: its card, and why it couldn't open or come forward.
+func TestWindowsForSplits(t *testing.T) {
+	m, _, here := hostedModel(t, model.TerminalGhostty, 200, 50)
+	here.windows = true
+	a, _ := m.current()
+	if !m.splits(a) || !m.resumesBeside(resumable(a)) {
+		t.Errorf("hints b %v, u %v", m.splits(a), m.resumesBeside(resumable(a)))
+	}
+	for _, tt := range []struct {
+		key  string
+		err  error
+		text string
+	}{
+		{"b", nil, ""},
+		{"s", nil, ""},
+		{"b", errors.New("boom"), "Couldn't open a window in Ghostty: attn attach a-000000000002 opens “token refresh, safely” in a terminal"},
+		{"b", fmt.Errorf("%w: %w", terminal.ErrShownNotFocused, terminal.ErrWindowBehind),
+			"“token refresh, safely” is in the window beside the board, but attn couldn't bring it to the front: switch to it yourself"},
+	} {
+		here.err, here.opened = tt.err, nil
+		after := run(t, m, cmdOf(t, m, tt.key))
+		var got []string
+		for _, toast := range after.toasts {
+			got = append(got, toast.text)
+		}
+		if strings.Join(got, "|") != tt.text || len(here.opened) != 1 {
+			t.Errorf("%s, %v: toasts %q, opened %q; want %q", tt.key, tt.err, got, here.opened, tt.text)
+		}
+	}
+	a.Attached, a.AttachedIn = true, model.PlaceSplit
+	if got := ansi.Strip(m.place(a, longPlace)); got != "attached in a window" {
+		t.Errorf("its card says %q", got)
+	}
+}
+
+// In a terminal that opens tabs but no splits or windows, o opens a tab
+// and is hinted; b and s say how to open it, and b isn't hinted.
+func TestTabsWithoutSplits(t *testing.T) {
+	m, _, here := hostedModel(t, model.TerminalGhostty, 120, 32)
+	here.noSplits = true
+	a, _ := m.current()
+	if !m.opensTab(a) || m.splits(a) {
+		t.Errorf("hints a tab %v, a split %v", m.opensTab(a), m.splits(a))
+	}
+	for key, text := range map[string]string{
+		"b": "attn attach a-000000000002 opens “token refresh, safely” in a terminal: attn can't split panes in Ghostty",
+		"s": "attn shell a-000000000002 opens a shell in the folder of “token refresh, safely”: attn can't split panes in Ghostty",
+	} {
+		m, cmd := pressCmd(t, m, key)
+		if cmd != nil || len(here.opened) != 0 || len(m.toasts) != 1 || m.toasts[0].text != text {
+			t.Errorf("%s: cmd %v, opened %q, toasts %+v; want %q", key, cmd != nil, here.opened, m.toasts, text)
+		}
+	}
+	m = run(t, m, cmdOf(t, m, "o"))
+	if len(here.opened) != 1 || len(m.toasts) != 0 {
+		t.Errorf("o opened %q, toasts %+v", here.opened, m.toasts)
+	}
+	ended := resumable(a)
+	if m.resumesBeside(ended) {
+		t.Error("u opens a split")
+	}
+}
+
+// macOS's permission is spoken of only where attn scripts the app: never for
+// Ghostty on Linux.
+func TestAskedOfGhostty(t *testing.T) {
+	if got := asked(model.TerminalGhostty.Name()); (got != "") != terminal.Scriptable {
+		t.Errorf("asked = %q, where attn scripts apps: %v", got, terminal.Scriptable)
 	}
 }

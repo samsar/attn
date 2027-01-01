@@ -43,6 +43,7 @@ type tmuxServer interface {
 	Clients(ctx context.Context) ([]tmux.Viewer, error)
 	SetViewer(ctx context.Context, id string, v tmux.Viewer) error
 	Move(ctx context.Context, v tmux.Viewer, id string, setting model.StatusLine, view model.View) error
+	Title(ctx context.Context, id string) (string, error)
 }
 
 // noteTimeout bounds noting the tab a run is shown in (the terminal waits

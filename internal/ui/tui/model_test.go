@@ -947,13 +947,18 @@ type fakeOpener struct {
 	mu         sync.Mutex
 	app        model.Terminal
 	inAttnTmux bool
-	shownIn    model.Place
-	opened     []string
-	err        error
-	hangs      bool
-	stuck      chan struct{}
-	attach     []string
-	handovers  []*terminal.Handover
+	// noSplits is a terminal that opens tabs alone.
+	noSplits bool
+	// windows is one that opens windows in place of splits, as Ghostty on
+	// Linux.
+	windows   bool
+	shownIn   model.Place
+	opened    []string
+	err       error
+	hangs     bool
+	stuck     chan struct{}
+	attach    []string
+	handovers []*terminal.Handover
 	// signs is the script SignIn hands over to, as /bin/sh's, or "" for one
 	// that ends at once; signIns are its handovers.
 	signs   string
@@ -1002,6 +1007,10 @@ func (f *fakeOpener) Reattach(_ context.Context, tab terminal.Tab, id string) er
 func (f *fakeOpener) CanOpen() bool {
 	return f.app == model.TerminalITerm2 || f.app == model.TerminalGhostty || f.app == model.TerminalRex
 }
+
+func (f *fakeOpener) CanSplit() bool { return f.CanOpen() && !f.noSplits }
+
+func (f *fakeOpener) OpensWindows() bool { return f.CanSplit() && f.windows }
 
 func (f *fakeOpener) App() model.Terminal { return f.app }
 

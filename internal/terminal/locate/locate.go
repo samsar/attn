@@ -41,6 +41,74 @@ func TTY(pid int) (string, error) {
 	return p.TTY, err
 }
 
+// ChildVar returns variable name in the environment of parent's child on tty,
+// on this machine: what a terminal app runs in one of its terminals, where
+// Linux has no login between them. It is "" when parent has no child there, or
+// none that sets name.
+func ChildVar(parent int, tty, name string) (string, error) {
+	return childVar(parent, tty, name, platform.Processes, platform.ProcInfo, platform.ProcVar)
+}
+
+func childVar(parent int, tty, name string, list func() ([]platform.Proc, error), info func(int) (platform.Proc, error), procVar func(int, string) (string, error)) (string, error) {
+	all, err := list()
+	if err != nil {
+		return "", err
+	}
+	for _, p := range all {
+		if p.PPID != parent || p.Dead {
+			continue
+		}
+		// One that ends meanwhile, or that this user may not see, is passed over.
+		if p, err := info(p.PID); err != nil || p.TTY != tty {
+			continue
+		}
+		if value, err := procVar(p.PID, name); err == nil && value != "" {
+			return value, nil
+		}
+	}
+	return "", nil
+}
+
+// ProcessOn returns the process of app that the terminal tty is in, on this
+// machine, 0 where tty is in none: the ancestor of what runs on tty, whichever
+// of app's processes that is.
+func ProcessOn(app model.Terminal, tty string) (int, error) {
+	return processOn(app, tty, platform.Processes, platform.ProcInfo)
+}
+
+func processOn(app model.Terminal, tty string, list func() ([]platform.Proc, error), info func(int) (platform.Proc, error)) (int, error) {
+	all, err := list()
+	if err != nil {
+		return 0, err
+	}
+	byPID := make(map[int]platform.Proc, len(all))
+	for _, p := range all {
+		byPID[p.PID] = p
+	}
+	for _, p := range all {
+		if p.Dead {
+			continue
+		}
+		// One that ends meanwhile, or that this user may not see, is passed over.
+		if p, err := info(p.PID); err != nil || tty == "" || p.TTY != tty {
+			continue
+		}
+		for range maxAncestry {
+			parent, ok := byPID[p.PPID]
+			if !ok || parent.PID <= 1 {
+				break
+			}
+			p = parent
+			if in := appOf(p.Comm); in == app {
+				return p.PID, nil
+			} else if in != "" {
+				break // a tmux in it, say, whose terminals aren't its own
+			}
+		}
+	}
+	return 0, nil
+}
+
 // Process returns where pid runs, from the kernel's process table; proc
 // reads one process (platform.ProcInfo, or a test's fake). The terminal
 // is the nearest known ancestor, so an agent in tmux is in tmux whatever

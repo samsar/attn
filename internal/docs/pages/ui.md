@@ -253,7 +253,7 @@ Done and drop take the agent off the board, to Archived. It comes back by itself
 Three more keys open an agent outside the board, where the board runs in one of those:
 
 - `o` opens an agent attn hosts in a tab of its own, or goes to the tab it is in.
-- `b` opens an agent attn hosts in a split beside the board. The board has one such split, and `b` on another agent switches it there.
+- `b` opens an agent attn hosts in a split beside the board. The board has one such split, and `b` on another agent switches it there. In Ghostty on Linux it is a window, not a split.
 - `s` opens a shell in the agent's folder, beside the board. It works for any agent, ended ones too.
 
 An agent attn hosts is open in one place at a time.

@@ -68,6 +68,9 @@ var (
 	// running after its app quits. The tab is still focused for when the
 	// app opens.
 	ErrAppClosed = errors.New("the app isn't open")
+	// ErrWindowBehind means the agent's tab is in front of its window, but the
+	// desktop didn't bring that window forward (Windowed).
+	ErrWindowBehind = errors.New("its window stayed behind")
 	// ErrNotListening means the app takes commands only once its own settings
 	// say so: kitty, with no listen_on in kitty.conf.
 	ErrNotListening = errors.New("the app takes no commands: its settings don't let it")
@@ -137,21 +140,44 @@ type Terminal interface {
 	Focus(ctx context.Context, ref Ref) (string, error)
 }
 
-// Opener opens tabs and splits in one terminal app, each running attn
-// itself (cmd), never anything from an agent's title or folder.
+// TTYFinder is a Terminal that finds any of its terminals by tty alone, one
+// attn didn't open too, so Here needs no ids kept for it.
+type TTYFinder interface {
+	Terminal
+	FindsByTTY()
+}
+
+// Opener opens tabs in one terminal app, each running attn itself (cmd),
+// never anything from an agent's title or folder.
 type Opener interface {
 	// OpenTab opens a tab running cmd in the window of the board, whose
 	// own terminal is board, and brings it to the front. It returns the
 	// Ref that finds the tab again.
 	OpenTab(ctx context.Context, board Ref, cmd Command) (Ref, error)
+}
+
+// Splitter is an Opener whose app opens splits too, which Ghostty on Linux
+// doesn't.
+type Splitter interface {
+	Opener
 	// Split splits the board's own pane, at board, running cmd in the new
 	// pane beside it, which it focuses. It returns the Ref that finds the
 	// pane again.
 	Split(ctx context.Context, board Ref, cmd Command) (Ref, error)
 }
 
-// Openers are the terminal apps attn opens tabs and splits in, keyed
-// by terminal.
+// WindowOpener is an Opener whose app can't split, and opens a window instead,
+// which the desktop places as it does any: on a tiling one beside the board's.
+// Ghostty on Linux is one.
+type WindowOpener interface {
+	Opener
+	// OpenWindow opens a window running cmd, in the app the board at board
+	// runs in, and returns the Ref that finds it again.
+	OpenWindow(ctx context.Context, board Ref, cmd Command) (Ref, error)
+}
+
+// Openers are the terminal apps attn opens tabs in, and splits or windows
+// beside the board where one is a Splitter or a WindowOpener, keyed by terminal.
 type Openers map[model.Terminal]Opener
 
 // Apps are the terminal apps attn can focus agents in, keyed by
@@ -225,7 +251,7 @@ func (t *Tabs) refOf(a model.Agent) Ref {
 // inFront reports whether err, of focusing a tab, leaves the tab found: it is in
 // front where its app has it, though the app may not have come forward.
 func inFront(err error) bool {
-	return err == nil || errors.Is(err, ErrRemoteControlOff) || errors.Is(err, ErrAppClosed) || errors.Is(err, ErrNotRaised)
+	return err == nil || errors.Is(err, ErrRemoteControlOff) || errors.Is(err, ErrAppClosed) || errors.Is(err, ErrNotRaised) || errors.Is(err, ErrWindowBehind)
 }
 
 // keep records how focusing a's tab went: the id it was found by, kept

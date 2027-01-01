@@ -100,6 +100,11 @@ test-e2e:
 	$(GO) test -count=1 -tags=e2e -run '^(TestProcessesAreTheTestsOwn|TestTheProgramUnderRosetta)$$' ./internal/platform
 	$(GO) test -race -count=1 -timeout=$(E2E_TIMEOUT) -tags=e2e ./test/e2e/...
 
+## test-desktop: drive a real Ghostty on a headless desktop of the test's own; needs ghostty, sway, wtype, dbus, tmux and jq (Linux)
+.PHONY: test-desktop
+test-desktop:
+	GO="$(GO)" test/desktop/run.sh
+
 ## test-linux: make test and make test-e2e in Linux containers, arm64 and amd64 (test-linux-<arch> for one); needs Docker
 # Each container runs as its own user, with only the tree mounted,
 # read-only, and builds into its own volumes (attn-test-linux-*; remove

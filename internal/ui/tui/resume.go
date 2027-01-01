@@ -37,7 +37,7 @@ type resumedMsg struct {
 // attn-hosted agent back from Archived. On the board, u on a held agent
 // whose Claude runs only changes its state.
 func (m Model) resumesBeside(a model.Agent) bool {
-	if !m.here.CanOpen() || !slices.Contains(a.Actions, model.ActionResume) {
+	if !m.here.CanSplit() || !slices.Contains(a.Actions, model.ActionResume) {
 		return false
 	}
 	return !live(a) || a.Hosted() && !a.State.OnBoard()

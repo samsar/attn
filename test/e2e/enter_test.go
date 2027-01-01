@@ -568,6 +568,13 @@ type enterTest struct {
 func enterSetup(t *testing.T) enterTest {
 	t.Helper()
 	boardOnMacOS(t)
+	return enterAnywhere(t)
+}
+
+// enterAnywhere is enterSetup on Linux too, for a test that brings its own
+// terminal app (ghostty_desktop_test.go).
+func enterAnywhere(t *testing.T) enterTest {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

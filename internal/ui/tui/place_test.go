@@ -160,7 +160,7 @@ func checkFolderLine(t *testing.T, a model.Agent, w int, line string) {
 	}
 	text, place := strings.TrimSuffix(line, cardMargin), ""
 	for _, form := range []placeForm{longPlace, shortPlace} {
-		if words := placeWords(a, form); strings.HasSuffix(text, placeGap+words) {
+		if words := placeWords(a, form, "split"); strings.HasSuffix(text, placeGap+words) {
 			text, place = strings.TrimSuffix(text, words), words
 			break
 		}
@@ -174,7 +174,7 @@ func checkFolderLine(t *testing.T, a model.Agent, w int, line string) {
 		t.Errorf("%s at %d cells: %q, the folder neither whole nor cut", a.Folder, w, line)
 	case w >= 21 && place == "":
 		t.Errorf("%s at %d cells: %q, no place", a.Folder, w, line)
-	case w >= 33 && place != placeWords(a, longPlace):
+	case w >= 33 && place != placeWords(a, longPlace, "split"):
 		t.Errorf("%s at %d cells: %q, want the place in full", a.Folder, w, line)
 	}
 }

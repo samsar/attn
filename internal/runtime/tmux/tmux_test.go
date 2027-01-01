@@ -402,6 +402,13 @@ func TestViewers(t *testing.T) {
 	if got := attached(); !maps.Equal(got, map[string]bool{id: true, other: false}) {
 		t.Errorf("listed while a terminal shows %s: %v", id, got)
 	}
+	// Its title, glyphs whole, whatever the locale attn runs in.
+	const title = "✳ Fix it · émile"
+	runIn(t, Command{Path: b.Path, Args: []string{"-u", "-S", s.Socket(), "select-pane", "-t", paneTarget(id), "-T", title}}, []string{"PATH=/usr/bin:/bin", "TERM=xterm-256color"})
+	waitFor(t, "the run's title", func() bool { got, err := s.Title(t.Context(), id); return err == nil && got == title })
+	if got, err := s.Title(t.Context(), "r-ffffffffffff"); got != "" || err != nil {
+		t.Errorf("the title of a run it doesn't host: %q, %v", got, err)
+	}
 
 	tm.send(t, "\x1c")
 	if err := tm.exited(t); err != nil {
@@ -430,6 +437,9 @@ func TestViewers(t *testing.T) {
 	kill(t, s, b.Path)
 	if _, err := s.Viewers(t.Context(), id); !errors.Is(err, ErrNoServer) {
 		t.Errorf("no server: %v, want ErrNoServer", err)
+	}
+	if _, err := s.Title(t.Context(), id); !errors.Is(err, ErrNoServer) {
+		t.Errorf("a title, with no server: %v, want ErrNoServer", err)
 	}
 }
 
